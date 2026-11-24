@@ -21,6 +21,7 @@ public final class ShopifyCatalog implements PlatformCatalog {
     catalog.operation(ordersCreate());
     catalog.operation(ordersGet());
     catalog.operation(ordersList());
+    catalog.operation(disputesList());
     catalog.operation(ordersUpdate());
     catalog.operation(ordersCancel());
     catalog.operation(productsGet());
@@ -580,6 +581,31 @@ public final class ShopifyCatalog implements PlatformCatalog {
                         "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyAdapter.java",
                         128,
                         "private Object list("))))
+        .build();
+  }
+
+  private static BuiltinOperation disputesList() {
+    String adapter = "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyDisputes.java";
+    return operation("shopify.disputes.list")
+        .summary("读取 Shopify Payments 拒付和争议")
+        .description("按店铺分页读取拒付状态与时间。缺少支付争议读取权限时，查询订单可见的拒付及时间线。")
+        .category("支付争议")
+        .quota("90/min")
+        .retries(2)
+        .tags("read")
+        .params(object(
+            "type", "object", "additionalProperties", false,
+            "required", array("store"),
+            "properties", object(
+                "store", object("type", "string", "pattern", "^[a-z0-9][a-z0-9-]*\\.myshopify\\.com$"),
+                "limit", object("type", "integer", "minimum", 1, "maximum", 25, "default", 25),
+                "after", object("type", "string", "minLength", 1, "maxLength", 4096),
+                "mode", object("type", "string", "enum", array("payments", "orders")))))
+        .review(new CapabilityReview(adapter, "按店铺读取争议来源、状态、订单和权威事件时间。",
+            "通过 Shopify Admin GraphQL 翻页，沿用店铺已有应用授权。",
+            "订单模式受订单可见范围限制，无法唯一匹配的时间保留为空。", "ready",
+            List.of(), CapabilityReview.Depth.ENHANCED, "保留支付争议和订单时间线的字段来源。",
+            "依赖店铺已授予的权限。", List.of(new CapabilityReview.Evidence(adapter, 71, "list"))))
         .build();
   }
 

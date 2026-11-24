@@ -98,6 +98,8 @@ public class ShopifyAdapter implements PlatformAdapter {
               "mock",
               false);
       case "orders.list", "products.list", "returns.list", "refunds.list" -> list(c, key, p);
+      case "disputes.list" ->
+          new ShopifyDisputes(c.store(), (query, variables) -> request(c, query, variables)).list(p);
       case "orders.update" -> {
         var input = JsonUtils.obj("id", p.get("order_id"));
         for (String field : List.of("note", "tags", "email"))
@@ -204,12 +206,15 @@ public class ShopifyAdapter implements PlatformAdapter {
   }
 
   private Map<String, Object> graphql(Client c, String query, Map<String, Object> variables) {
-    var result =
-        http.object(
-            "POST", c.url(), c.headers(), JsonUtils.obj("query", query, "variables", variables));
+    var result = request(c, query, variables);
     if (!JsonUtils.list(result.get("errors")).isEmpty())
       throw new GatewayException(502, "upstream_error", "Shopify GraphQL 调用失败，请核对应用权限与参数", false);
     return JsonUtils.map(result.get("data"));
+  }
+
+  private Map<String, Object> request(Client c, String query, Map<String, Object> variables) {
+    return http.object(
+        "POST", c.url(), c.headers(), JsonUtils.obj("query", query, "variables", variables));
   }
 
   private Object getOrder(Client c, Map<String, Object> p) {
