@@ -96,12 +96,16 @@ public class GatewayExecutor {
       var enabled = store.one("SELECT enabled FROM gateway_system WHERE key=?", system);
       if (enabled == null || !JsonUtils.bool(enabled.get("enabled")))
         throw GatewayException.forbidden("系统未注册或已停用");
-      String effectiveQuota = authorization.check(system, op);
+      boolean directory = NasDirectoryGrant.caller(system);
+      var validated = directory ? registry.validate(op, params) : null;
+      String effectiveQuota = directory
+          ? authorization.checkDirectory(system, op, validated, AuthenticationService.authenticatedApiKeyId())
+          : authorization.check(system, op);
       quota.consume(system + ":" + key, effectiveQuota);
       for (var p : registry.contract().path("platforms"))
         if (p.path("platform").asText().equals(platform) && !p.path("platform_quota").isNull())
           quota.consume("platform:" + platform, p.path("platform_quota").asText());
-      var validated = registry.validate(op, params);
+      if (!directory) validated = registry.validate(op, params);
       boolean csOrderWriteback = switch (key) {
         case "shopify.orders.update" -> writePolicy.authorizeCsOrderUpdate(
                   system, JsonUtils.str(validated, "store").trim(),

@@ -21,11 +21,27 @@ public class AuthorizationService {
   }
 
   public String check(String system, OperationDefinition operation) {
+    if (NasDirectoryGrant.caller(system)) throw GatewayException.forbidden("目录调用方需要验证操作范围");
+    return check(system, operation, null);
+  }
+
+  public String checkDirectory(String system, OperationDefinition operation, Map<String, Object> params, String apiKeyId) {
+    if (!NasDirectoryGrant.caller(system) || apiKeyId.isBlank()) throw GatewayException.forbidden("目录调用方需要有效 API Key");
+    return check(system, operation, params);
+  }
+
+  private String check(String system, OperationDefinition operation, Map<String, Object> params) {
     List<Map<String, Object>> grants;
     try {
       grants = store.rows("SELECT * FROM gateway_grant WHERE system=?", system);
     } catch (org.springframework.dao.DataAccessException e) {
       throw GatewayException.forbidden("授权策略暂不可用，已拒绝调用");
+    }
+    if (params != null) {
+      grants = grants.stream().filter(g -> "deny".equals(g.get("effect")) ||
+              ("scoped".equals(g.get("effect")) && operation.key().equals(g.get("operation_pattern"))
+              && NasDirectoryGrant.permits(operation.key(), JsonUtils.str(g, "scope_bucket"), JsonUtils.str(g, "scope_prefix"), params)))
+          .toList();
     }
     var decision = decision(operation, grants);
     if (!JsonUtils.bool(decision.get("allowed")))
@@ -54,7 +70,9 @@ public class AuthorizationService {
     var denied = matched.stream().filter(g -> JsonUtils.str(g, "effect").equals("deny")).toList();
     var allowed =
         matched.stream()
-            .filter(g -> JsonUtils.str(g, "effect").equals("allow"))
+            .filter(g -> JsonUtils.str(g, "effect").equals("allow") ||
+                ("scoped".equals(g.get("effect")) && operation.key().equals(g.get("operation_pattern"))
+                    && NasDirectoryGrant.caller(JsonUtils.str(g, "system"))))
             .filter(
                 g ->
                     !operation.sensitive() || names.contains(JsonUtils.str(g, "operation_pattern")))
@@ -148,13 +166,18 @@ public class AuthorizationService {
         effect = JsonUtils.str(body, "effect", "allow");
     if (store.one("SELECT id FROM gateway_system WHERE key=? FOR UPDATE", system) == null)
       throw GatewayException.invalid("系统不存在");
-    if (!Set.of("allow", "deny").contains(effect)
+    boolean directory = NasDirectoryGrant.caller(system);
+    boolean scoped = effect.equals("scoped");
+    String bucket = JsonUtils.str(body, "scope_bucket"), prefix = JsonUtils.str(body, "scope_prefix");
+    if (scoped && (!directory || !NasDirectoryGrant.OPERATIONS.contains(pattern) || !NasDirectoryGrant.validScope(bucket, prefix)))
+      throw GatewayException.invalid("目录授权需要明确的 NAS 操作、桶和目录");
+    if (!(directory ? Set.of("scoped", "deny") : Set.of("allow", "deny")).contains(effect)
         || !pattern.matches("\\*|[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*(?:\\.\\*)?"))
       throw GatewayException.invalid("授权规则格式无效");
     if (!pattern.contains("*")) {
       var op = registry.grantTarget(pattern);
       if (op.sensitive()
-          && effect.equals("allow")
+          && !effect.equals("deny")
           && !JsonUtils.bool(body.get("confirm_sensitive")))
         throw GatewayException.invalid("敏感操作需要 confirm_sensitive=true");
     }
@@ -168,6 +191,8 @@ public class AuthorizationService {
             pattern,
             "effect",
             effect,
+            "scope_bucket", directory ? bucket : null,
+            "scope_prefix", directory ? prefix : null,
             "quota",
             quota.isBlank() ? null : quota,
             "expires_at",
@@ -221,7 +246,7 @@ public class AuthorizationService {
             "operation_pattern",
             key,
             "effect",
-            enabled ? "allow" : "deny",
+            enabled ? (NasDirectoryGrant.caller(system) ? "scoped" : "allow") : "deny",
             "confirm_sensitive",
             confirm));
     return upsert(body, actor);
