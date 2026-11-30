@@ -219,7 +219,9 @@ def substitutions(args):
         '_PROMOTION_SNAPSHOT': getattr(args, 'promotion_snapshot', ''),
         '_PROMOTION_SECRETS': (
             dictionary_flag({**migration_secrets, 'PROMOTION_SNAPSHOT_KEY': promotion_key}) if promotion_key else ''),
-        '_AUTH_FLAG': '--allow-unauthenticated' if args.public else '--no-allow-unauthenticated',
+        '_AUTH_FLAG': (
+            '--preserve-access' if args.preserve_access
+            else '--allow-unauthenticated' if args.public else '--no-allow-unauthenticated'),
         '_MIN_INSTANCES': '1' if args.discord_listener else '0', '_MAX_INSTANCES': str(args.max_instances),
         '_CPU_FLAG': '--no-cpu-throttling' if args.discord_listener else '--cpu-throttling',
         '_REMOVE_ENV_VARS': ','.join(sorted(STALE_ALIASES | set(secrets) | other_admin | RETIRED_LITERALS)),
@@ -279,7 +281,9 @@ def parser():
     result.add_argument('--env', action='append', default=[], metavar='NAME=VALUE')
     result.add_argument('--secret', action='append', default=[], metavar='ENV=NAME:VERSION')
     result.add_argument('--secret-bindings-file', default='', metavar='deploy/gcp/NAME.json')
-    result.add_argument('--public', action='store_true', help='允许浏览器到达服务，网关与管理端仍执行应用认证')
+    access = result.add_mutually_exclusive_group()
+    access.add_argument('--public', action='store_true', help='允许浏览器到达服务，网关与管理端仍执行应用认证')
+    access.add_argument('--preserve-access', action='store_true', help='更新已有服务时沿用 Cloud Run 访问策略')
     result.add_argument('--dry-run', action='store_true', help='仅校验本地 SQL 并输出发布计划，不调用云端')
     return result
 

@@ -62,10 +62,15 @@ class DeploymentArgumentsTests(unittest.TestCase):
             self.assertEqual('false', environment[name])
         self.assertEqual('--allow-unauthenticated', values['_AUTH_FLAG'])
         self.assertEqual('--no-allow-unauthenticated', MODULE.substitutions(arguments())['_AUTH_FLAG'])
+
         self.assertIn('SPRING_DATASOURCE_PASSWORD', values['_REMOVE_ENV_VARS'].split(','))
         for alias in ['POSTGRES_URL', 'POSTGRES_USERNAME', 'POSTGRES_PASSWORD']:
             self.assertIn(alias, values['_REMOVE_ENV_VARS'].split(','))
             self.assertIn(alias, values['_REMOVE_SECRET_VARS'].split(','))
+
+    def test_preserve_existing_access_is_explicit(self):
+        values = MODULE.substitutions(arguments('--preserve-access'))
+        self.assertEqual('--preserve-access', values['_AUTH_FLAG'])
 
     def test_nested_dictionaries_preserve_commas_json_and_unicode(self):
         values = MODULE.substitutions(arguments(

@@ -33,7 +33,10 @@ def service():
 
 
 def snapshot():
-    return {'containers': [{'image': IMAGE, 'env': [{'name': 'COMMON_RELEASE_BUILD_ID', 'value': BUILD}]}]}
+    return {
+        'conditions': [{'type': 'Ready', 'state': 'CONDITION_SUCCEEDED'}],
+        'containers': [{'image': IMAGE, 'env': [{'name': 'COMMON_RELEASE_BUILD_ID', 'value': BUILD}]}],
+    }
 
 
 class ReleaseTests(unittest.TestCase):
@@ -104,6 +107,40 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn('--no-traffic', cli.call_args_list[2].args[0])
         self.assertIn('首次创建须串行', output.getvalue())
 
+    def test_preserve_access_omits_iam_and_ingress_flags(self):
+        args = self.arguments()
+        args.gcloud_args.append('--preserve-access')
+        current = dict(service(), invokerIamDisabled=True, ingress='INGRESS_TRAFFIC_ALL')
+        with patch.object(MODULE, 'cli', side_effect=[STAMP, 'fixture-token', '']) as cli:
+            with patch.object(MODULE, 'api', side_effect=[current, current, snapshot(), {'done': True}]) as api:
+                with redirect_stdout(io.StringIO()):
+                    MODULE.release(args)
+        command = cli.call_args_list[2].args[0]
+        self.assertFalse(any('unauthenticated' in flag or 'invoker-iam' in flag
+                             or flag.startswith('--ingress') or flag == '--preserve-access'
+                             for flag in command))
+        self.assertEqual({'updateMask': 'traffic,annotations'}, api.call_args.kwargs['query'])
+
+    def test_preserve_access_refuses_to_create_a_service(self):
+        args = self.arguments()
+        args.gcloud_args.append('--preserve-access')
+        with patch.object(MODULE, 'cli', side_effect=[STAMP, 'fixture-token']) as cli:
+            with patch.object(MODULE, 'api', return_value=None):
+                with self.assertRaisesRegex(MODULE.ReleaseFailure, '需要已存在'):
+                    MODULE.release(args)
+        self.assertEqual(2, cli.call_count)
+
+    def test_preserve_access_stops_before_promotion_if_access_changes(self):
+        args = self.arguments()
+        args.gcloud_args.append('--preserve-access')
+        current = dict(service(), invokerIamDisabled=True, ingress='INGRESS_TRAFFIC_ALL')
+        updated = dict(current, invokerIamDisabled=False)
+        with patch.object(MODULE, 'cli', side_effect=[STAMP, 'fixture-token', '']):
+            with patch.object(MODULE, 'api', side_effect=[current, updated]) as api:
+                with self.assertRaisesRegex(MODULE.ReleaseFailure, '访问策略发生变化'):
+                    MODULE.release(args)
+        self.assertEqual(['GET', 'GET'], [call.args[0] for call in api.call_args_list])
+
     def test_older_build_stops_before_revision_deployment(self):
         current = service()
         current['annotations'].update({MODULE.BUILD_TIME: '2026-11-12T11:00:00Z', MODULE.BUILD_ID: 'newer-build'})
@@ -126,17 +163,26 @@ class ReleaseTests(unittest.TestCase):
         current = service()
         current['latestCreatedRevision'] = RESOURCE + '/revisions/other-build'
         with patch.object(MODULE, 'api') as api:
-            with self.assertRaisesRegex(MODULE.ReleaseFailure, '最新就绪'):
+            with self.assertRaisesRegex(MODULE.ReleaseFailure, '最新创建'):
                 MODULE.promote(current, REVISION, IMAGE, 'token', STAMP, BUILD)
         api.assert_not_called()
 
     def test_wrong_digest_or_build_marker_never_changes_traffic(self):
-        for wrong in [dict(snapshot(), containers=[{'image': IMAGE + 'wrong'}]),
-                      {'containers': [{'image': IMAGE, 'env': [{'name': 'COMMON_RELEASE_BUILD_ID', 'value': 'other'}]}]}]:
-            with self.subTest(wrong=wrong), patch.object(MODULE, 'api', return_value=wrong) as api:
-                with self.assertRaises(MODULE.ReleaseFailure):
+        wrong_digest = dict(snapshot(), containers=[{'image': IMAGE + 'wrong'}])
+        wrong_marker = snapshot()
+        wrong_marker['containers'][0]['env'][0]['value'] = 'other'
+        for wrong, message in [(wrong_digest, '镜像 digest'), (wrong_marker, '构建标识')]:
+            with self.subTest(message=message), patch.object(MODULE, 'api', return_value=wrong) as api:
+                with self.assertRaisesRegex(MODULE.ReleaseFailure, message):
                     MODULE.promote(service(), REVISION, IMAGE, 'token', STAMP, BUILD)
                 self.assertEqual(1, api.call_count)
+
+    def test_unready_candidate_never_changes_traffic(self):
+        candidate = dict(snapshot(), conditions=[{'type': 'Ready', 'state': 'CONDITION_PENDING'}])
+        with patch.object(MODULE, 'api', return_value=candidate) as api:
+            with self.assertRaisesRegex(MODULE.ReleaseFailure, '尚未就绪'):
+                MODULE.promote(service(), REVISION, IMAGE, 'token', STAMP, BUILD)
+        self.assertEqual(1, api.call_count)
 
     def test_etag_conflicts_are_not_retried(self):
         for status in [409, 412]:

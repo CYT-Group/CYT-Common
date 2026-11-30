@@ -19,6 +19,7 @@ LEGACY_MIGRATIONS = {
     'V5__custom_response_contract.sql': (5,),
     'V6__discord_gateway.sql': (6,),
     'V7__payment_dispute_closures.sql': (7,),
+    'V8__shopify_dispute_read.sql': (8,),
 }
 NAME = re.compile(r'V(\d{8})_(\d{3})__([a-z][a-z0-9_]*)\.sql\Z')
 COMMANDS = ('migrate', 'info', 'validate', 'lint')
@@ -50,7 +51,7 @@ def check_migrations(directory):
         else:
             match = NAME.fullmatch(path.name)
             if not match:
-                raise ValueError('保留既有 V1–V7；新增 SQL 命名为 VYYYYMMDD_NNN__英文说明.sql：' + path.name)
+                raise ValueError('保留现有历史迁移文件名。新增 SQL 命名为 VYYYYMMDD_NNN__英文说明.sql：' + path.name)
             datetime.strptime(match[1], '%Y%m%d')
             version = (int(match[1]), int(match[2]))
             if version[1] == 0:

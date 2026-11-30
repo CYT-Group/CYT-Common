@@ -126,6 +126,17 @@ def release(args):
     command = list(args.gcloud_args)
     if command and command[0] == '--':
         command.pop(0)
+    preserve_access = '--preserve-access' in command
+    if preserve_access:
+        if not existing:
+            raise ReleaseFailure('保留访问策略需要已存在的 Cloud Run 服务')
+        command.remove('--preserve-access')
+        access_flags = {
+            '--allow-unauthenticated', '--no-allow-unauthenticated',
+            '--invoker-iam-check', '--no-invoker-iam-check', '--ingress', '--no-default-url', '--default-url',
+        }
+        if any(value.split('=', 1)[0] in access_flags for value in command):
+            raise ReleaseFailure('保留访问策略时不能同时传入访问策略参数')
     index = next((i for i, value in enumerate(command) if value.startswith('--update-env-vars=')), None)
     if index is None:
         raise ReleaseFailure('缺少受控的运行环境配置')
@@ -179,6 +190,10 @@ def release(args):
         print('首次创建服务会立即接收流量；首次创建须串行执行。', flush=True)
     cli(deployment)
     service = api('GET', resource, token)
+    if preserve_access and (
+            bool(service.get('invokerIamDisabled')) != bool(existing.get('invokerIamDisabled'))
+            or service.get('ingress') != existing.get('ingress')):
+        raise ReleaseFailure('Cloud Run 访问策略发生变化，停止切流')
     promote(service, revision, digest_image, token, created_at, args.build_id)
     print('已按构建镜像 digest 校验并发布 revision：' + revision)
 

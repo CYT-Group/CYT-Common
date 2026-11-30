@@ -129,6 +129,9 @@ Windows 自动调用 Google Cloud SDK 的 Python 入口，避免 `.cmd` 二次�
 `GATEWAY_AUDIENCE`（接收服务 URL）、服务账号白名单及 `GATEWAY_SA_SYSTEM_MAP`；入口不会自动推断这三项。
 不能依赖旧 Python 网关按邮箱名称推断系统。
 
+日常更新已有的线上 `cyt-common` 服务时，显式指定 `--service cyt-common --preserve-access`。
+该模式沿用现有 Cloud Run Invoker IAM 检查及 ingress 设置。
+
 ## 平台配置与运行方式
 
 非敏感变量使用多个 `--env NAME=VALUE`，凭据使用多个 `--secret ENV_NAME=SECRET_NAME:VERSION`。
@@ -157,7 +160,7 @@ Discord REST 操作可按原网关契约使用。若需要在 Cloud Run 运行�
 
 ## 数据库与失败边界
 
-SQL 仍来自 `CYT-Common-API/src/main/resources/db/migration/`，保留已有 V1–V7。
+SQL 来自 `CYT-Common-API/src/main/resources/db/migration/`，保留已有 V1–V8。
 Cloud Run 不在应用启动时升级数据库；独立 Job 使用与测试服一致的 Flyway `11.20.2-alpine`、
 历史校验、禁止自动 baseline、乱序和 clean 的策略。新空库执行全部版本，已纳管的 PostgreSQL 库只执行新增版本。
 有业务表但无 Flyway 历史的库必须先核验接管方案，不能通过自动 baseline 跳过结构检查。

@@ -75,6 +75,7 @@ class PublicCapabilitiesTest {
         "tiktok.tracking.get",
         "tiktok.returns.list",
         "shopify.orders.cancel",
+        "shopify.disputes.list",
         "stripe.disputes.closures",
         "stripe.disputes.closure_history",
         "stripe.disputes.order_reference",

@@ -4,11 +4,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.util.JsonUtils;
+import group.cyt.common.module.registry.service.OperationRegistry;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 
 class ShopifyDisputesTest {
   private static final String STORE = "fixture.myshopify.com";
+
+  @Test
+  void productionRegistryRoutesTheReadOnlyOperation() {
+    var registry = new OperationRegistry(null);
+    var operation = registry.get("shopify.disputes.list");
+    assertTrue(operation.readOnly());
+    assertEquals(25, registry.validate(operation, Map.of("store", STORE)).get("limit"));
+    assertThrows(
+        GatewayException.class,
+        () -> registry.validate(operation, Map.of("store", "untrusted.example")));
+  }
 
   private Map<String, Object> data(String field, Object value) {
     return JsonUtils.obj("data", JsonUtils.obj("shop", Map.of("myshopifyDomain", STORE), field, value));
