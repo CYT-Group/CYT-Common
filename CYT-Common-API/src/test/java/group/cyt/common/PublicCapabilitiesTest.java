@@ -43,11 +43,21 @@ class PublicCapabilitiesTest {
               "tags",
               "path")) assertEquals(item.path(field), row.path(field), key + ":" + field);
       assertEquals(item.path("timeout_s").asDouble(), row.path("timeout_s").asDouble(), key);
+      var operationSchema = row.path("schema");
+      if (key.equals("shopify.orders.update")) {
+        // Order contact email is a Java-only optional field outside the shared Python snapshot.
+        operationSchema = operationSchema.deepCopy();
+        var email = ((ObjectNode) operationSchema.path("properties")).remove("email");
+        assertNotNull(email);
+        assertEquals(
+            JsonUtils.tree(Map.of("type", "string", "format", "email", "maxLength", 254)),
+            normalize(email, email));
+      }
       String schema =
           JsonUtils.write(
               JsonUtils.sorted(
                   JsonUtils.MAPPER.convertValue(
-                      normalize(row.path("schema"), row.path("schema")), Object.class)));
+                      normalize(operationSchema, operationSchema), Object.class)));
       assertEquals(item.path("schema_sha256").asText(), JsonUtils.sha(schema), key + " schema");
     }
     assertTrue(actual.isEmpty());

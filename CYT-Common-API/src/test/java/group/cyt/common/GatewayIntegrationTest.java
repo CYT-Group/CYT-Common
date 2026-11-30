@@ -780,6 +780,28 @@ class GatewayIntegrationTest {
   }
 
   @Test
+  void shopifyOrderUpdateValidatesContactEmailAtGateway() {
+    String key = createSystem("test_shopify_email", true);
+    String path = "/integrations/shopify/orders/update";
+    var params =
+        JsonUtils.obj("order_id", "gid://shopify/Order/1", "email", "buyer+orders@example.com");
+    var accepted = request(HttpMethod.POST, path, params, key);
+    assertEquals(200, accepted.getStatusCode().value());
+    assertEquals(true, JsonUtils.at(accepted.getBody(), "meta.mock"));
+
+    for (String invalid : List.of("", "invalid-email")) {
+      params.put("email", invalid);
+      var rejected = request(HttpMethod.POST, path, params, key);
+      assertEquals(422, rejected.getStatusCode().value());
+      assertEquals("invalid_params", JsonUtils.at(rejected.getBody(), "error.type"));
+    }
+
+    params.remove("email");
+    params.put("note", "fixture");
+    assertEquals(200, request(HttpMethod.POST, path, params, key).getStatusCode().value());
+  }
+
+  @Test
   void idempotencyReplaysAndRejectsChangedPayload() {
     String key = createSystem("test_idem", true);
     Map<String, Object> body =

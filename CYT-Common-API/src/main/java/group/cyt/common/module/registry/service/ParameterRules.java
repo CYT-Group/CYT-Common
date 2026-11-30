@@ -133,6 +133,7 @@ public final class ParameterRules {
     if (key.equals("shopify.orders.update")
         && p.get("note") == null
         && p.get("tags") == null
+        && p.get("email") == null
         && p.get("shipping_address") == null) throw GatewayException.invalid("至少提供一项订单变更");
     if (Set.of(
             "shopify.refunds.create", "shopify.refunds.execute_plan", "shopify.store_credit.credit")

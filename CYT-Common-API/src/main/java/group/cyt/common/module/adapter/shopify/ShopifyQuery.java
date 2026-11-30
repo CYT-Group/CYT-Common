@@ -7,7 +7,7 @@ enum ShopifyQuery {
 
 query Order($id: ID!) {
   order(id: $id) {
-    id name createdAt updatedAt note tags
+    id name createdAt updatedAt note tags email
     displayFinancialStatus displayFulfillmentStatus cancelReason cancelledAt
     totalPriceSet { shopMoney { amount currencyCode } }
     totalShippingPriceSet { shopMoney { amount currencyCode } }
@@ -32,7 +32,7 @@ query Order($id: ID!) {
 query Orders($first: Int!, $query: String, $after: String, $sortKey: OrderSortKeys, $reverse: Boolean) {
   orders(first: $first, query: $query, after: $after, sortKey: $sortKey, reverse: $reverse) {
     edges { node {
-      id name createdAt updatedAt note tags
+      id name createdAt updatedAt note tags email
       displayFinancialStatus displayFulfillmentStatus
       cancelReason cancelledAt
       totalPriceSet { shopMoney { amount currencyCode } }
@@ -121,7 +121,7 @@ query Product($id: ID!) {
 
 mutation OrderUpdate($input: OrderInput!) {
   orderUpdate(input: $input) {
-    order { id name note tags updatedAt
+    order { id name note tags email updatedAt
       shippingAddress { name address1 address2 city province zip countryCodeV2 phone } }
     userErrors { field message }
   }

@@ -71,6 +71,23 @@ class ShopifyOrderReadContractTest {
   }
 
   @Test
+  void orderUpdateSendsAndReturnsTheOrderContactEmail() {
+    var http = mock(UpstreamHttp.class);
+    var email = "new@example.invalid";
+    var updatedOrder = JsonUtils.obj("id", ID, "email", email, "updatedAt", VERSION);
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(JsonUtils.obj("data",
+        JsonUtils.obj("orderUpdate", JsonUtils.obj("order", updatedOrder, "userErrors", List.of()))));
+
+    var result = JsonUtils.map(adapter(http).invoke(operation("orders.update"),
+        JsonUtils.obj("store", STORE, "order_id", ID, "email", email), "fixture"));
+    var body = ArgumentCaptor.forClass(Map.class);
+    verify(http).object(anyString(), anyString(), anyMap(), body.capture());
+    assertEquals(Map.of("id", ID, "email", email), JsonUtils.map(body.getValue().get("variables")).get("input"));
+    assertTrue(body.getValue().get("query").toString().contains("email updatedAt"));
+    assertEquals(updatedOrder, result.get("order"));
+  }
+
+  @Test
   void cancellationChecksSnapshotAndMapsEachRefundMode() {
     var cancel = new OperationDefinition("shopify.orders.cancel", "shopify", "", "", "", true, true,
         30, 0, "", false, List.of("write"), "", 0, "", null);

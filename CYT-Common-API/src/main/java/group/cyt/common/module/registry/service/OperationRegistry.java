@@ -197,7 +197,14 @@ public class OperationRegistry {
             k ->
                 JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012)
                     .getSchema(op.schema()));
-    var errors = validator.validate(input);
+    var errors =
+        validator.validate(
+            input,
+            context -> {
+              // Draft 2020-12 treats formats as annotations unless assertions are enabled.
+              if (op.key().equals("shopify.orders.update"))
+                context.getExecutionConfig().setFormatAssertionsEnabled(true);
+            });
     if (!errors.isEmpty())
       throw GatewayException.invalid("入参校验失败")
           .detail(errors.stream().map(e -> JsonUtils.obj("message", e.getMessage())).toList());

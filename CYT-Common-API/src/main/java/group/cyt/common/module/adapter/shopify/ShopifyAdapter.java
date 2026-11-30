@@ -100,7 +100,7 @@ public class ShopifyAdapter implements PlatformAdapter {
       case "orders.list", "products.list", "returns.list", "refunds.list" -> list(c, key, p);
       case "orders.update" -> {
         var input = JsonUtils.obj("id", p.get("order_id"));
-        for (String field : List.of("note", "tags"))
+        for (String field : List.of("note", "tags", "email"))
           if (p.get(field) != null) input.put(field, p.get(field));
         if (p.get("shipping_address") != null)
           input.put("shippingAddress", address(JsonUtils.map(p.get("shipping_address"))));

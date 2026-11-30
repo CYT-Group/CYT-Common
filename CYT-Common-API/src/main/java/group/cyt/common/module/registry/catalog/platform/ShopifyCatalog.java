@@ -580,7 +580,7 @@ public final class ShopifyCatalog implements PlatformCatalog {
 
   private static BuiltinOperation ordersUpdate() {
     return operation("shopify.orders.update")
-        .summary("更新订单备注 / 标签 / 收货地址")
+        .summary("更新订单备注 / 标签 / 收货地址 / 联系邮箱")
         .description("覆盖写：tags 传什么就是什么，不是追加。已发货订单改地址会被 Shopify 拒绝。")
         .since("2026-10")
         .category("订单")
@@ -717,6 +717,12 @@ public final class ShopifyCatalog implements PlatformCatalog {
                         "Order Id",
                         "type",
                         "string"),
+                    "email",
+                    object(
+                        "type", "string",
+                        "maxLength", 254,
+                        "format", "email",
+                        "description", "单笔订单的联系邮箱（覆盖写）"),
                     "note",
                     object(
                         "anyOf",
