@@ -40,6 +40,7 @@ public final class StripeCatalog implements PlatformCatalog {
 
   private static BuiltinOperation disputesList() {
     return operation("stripe.disputes.list")
+        .requestExample(object("account", "default", "limit", 20))
         .summary("读取 Stripe 支付争议")
         .description("只读拉取、账号独立路由、标准分页；缺授权明确失败，不返回模拟数据。")
         .quota("30/min")
@@ -131,7 +132,12 @@ public final class StripeCatalog implements PlatformCatalog {
                 "required",
                 array(),
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "account", "default",
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",

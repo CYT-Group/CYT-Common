@@ -51,6 +51,7 @@ public final class PaypalCatalog implements PlatformCatalog {
 
   private static BuiltinOperation disputesList() {
     return operation("paypal.disputes.list")
+        .requestExample(object("account", "default", "limit", 20))
         .summary("读取 PayPal 争议及取证信息")
         .description("只读拉取、账号独立路由、标准分页；缺授权明确失败，不返回模拟数据。")
         .quota("30/min")
@@ -142,7 +143,12 @@ public final class PaypalCatalog implements PlatformCatalog {
                 "required",
                 array(),
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "account", "default",
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",

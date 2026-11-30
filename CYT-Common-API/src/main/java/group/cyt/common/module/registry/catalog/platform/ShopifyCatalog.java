@@ -84,6 +84,12 @@ public final class ShopifyCatalog implements PlatformCatalog {
 
   private static BuiltinOperation inventorySet() {
     return operation("shopify.inventory.set")
+        .requestExample(
+            object(
+                "store", "example-shop.myshopify.com",
+                "inventory_item_id", "gid://shopify/InventoryItem/1000000004",
+                "location_id", "gid://shopify/Location/1000000005",
+                "available", 5))
         .summary("设置可售库存（直接覆盖）")
         .description("会把库存**覆盖**为给定值，不是增减。属于高危操作，需单独授权。")
         .quota("30/min")
@@ -172,6 +178,22 @@ public final class ShopifyCatalog implements PlatformCatalog {
 
   private static BuiltinOperation ordersCreate() {
     return operation("shopify.orders.create")
+        .requestExample(
+            object(
+                "store", "example-shop.myshopify.com",
+                "order_id", 1000000001,
+                "reference", "RMA-20261101-001",
+                "customer_email", "buyer@example.invalid",
+                "currency", "USD",
+                "shipping_address", object(
+                    "name", "Example Buyer",
+                    "address1", "100 Example Avenue",
+                    "city", "Los Angeles",
+                    "province", "CA",
+                    "zip", "90001",
+                    "countryCode", "US"),
+                "line_items", array(object("sku", "KB-104-BLACK", "quantity", 1)),
+                "confirm", true))
         .summary("创建零金额补发订单（仅测试店铺）")
         .sensitive(true)
         .idempotent(true)
@@ -414,6 +436,10 @@ public final class ShopifyCatalog implements PlatformCatalog {
 
   private static BuiltinOperation ordersGet() {
     return operation("shopify.orders.get")
+        .requestExample(
+            object(
+                "store", "example-shop.myshopify.com",
+                "order_id", "gid://shopify/Order/1000000001"))
         .summary("查询订单")
         .quota("120/min")
         .retries(3)
@@ -477,6 +503,13 @@ public final class ShopifyCatalog implements PlatformCatalog {
 
   private static BuiltinOperation ordersList() {
     return operation("shopify.orders.list")
+        .requestExample(
+            object(
+                "store", "example-shop.myshopify.com",
+                "query", "status:open",
+                "sort_key", "UPDATED_AT",
+                "reverse", true,
+                "limit", 20))
         .summary("按更新时间增量拉订单列表（含明细/支付流水/客户/地址）")
         .description("用 query 传 updated_at:>=时间 做增量；翻页用返回的 page_info.endCursor 传 after。")
         .quota("120/min")
@@ -588,6 +621,11 @@ public final class ShopifyCatalog implements PlatformCatalog {
   private static BuiltinOperation disputesList() {
     String adapter = "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyDisputes.java";
     return operation("shopify.disputes.list")
+        .requestExample(
+            object(
+                "store", "example-shop.myshopify.com",
+                "limit", 25,
+                "mode", "payments"))
         .summary("读取 Shopify Payments 拒付和争议")
         .description("按店铺分页读取拒付状态与时间。缺少支付争议读取权限时，查询订单可见的拒付及时间线。")
         .category("支付争议")
@@ -612,6 +650,13 @@ public final class ShopifyCatalog implements PlatformCatalog {
 
   private static BuiltinOperation ordersUpdate() {
     return operation("shopify.orders.update")
+        .requestExample(
+            object(
+                "store", "example-shop.myshopify.com",
+                "order_id", "gid://shopify/Order/1000000001",
+                "email", "buyer@example.com",
+                "note", "客户确认更新订单联系信息",
+                "tags", array("support-reviewed")))
         .summary("更新订单备注 / 标签 / 收货地址 / 联系邮箱")
         .description("覆盖写：tags 传什么就是什么，不是追加。已发货订单改地址会被 Shopify 拒绝。")
         .since("2026-10")
@@ -819,6 +864,16 @@ public final class ShopifyCatalog implements PlatformCatalog {
   private static BuiltinOperation ordersCancel() {
     String adapter = "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyAdapter.java";
     return operation("shopify.orders.cancel")
+        .requestExample(
+            object(
+                "store", "example-shop.myshopify.com",
+                "order_id", "gid://shopify/Order/1000000001",
+                "updated_at", "2026-11-01T08:30:00Z",
+                "refund_method", "later",
+                "reason", "CUSTOMER",
+                "restock", true,
+                "notify_customer", false,
+                "staff_note", "客户申请取消未发货订单"))
         .summary("取消未履约订单")
         .description("重新核对目标店铺、订单版本、履约状态和退款金额，再提交 Shopify 取消任务。")
         .quota("30/min")
@@ -856,6 +911,10 @@ public final class ShopifyCatalog implements PlatformCatalog {
 
   private static BuiltinOperation productsGet() {
     return operation("shopify.products.get")
+        .requestExample(
+            object(
+                "store", "example-shop.myshopify.com",
+                "product_id", "gid://shopify/Product/1000000006"))
         .summary("商品详情")
         .quota("120/min")
         .retries(3)
@@ -919,6 +978,11 @@ public final class ShopifyCatalog implements PlatformCatalog {
 
   private static BuiltinOperation productsList() {
     return operation("shopify.products.list")
+        .requestExample(
+            object(
+                "store", "example-shop.myshopify.com",
+                "query", "status:active",
+                "limit", 20))
         .summary("商品列表")
         .quota("120/min")
         .retries(3)
@@ -1037,6 +1101,14 @@ public final class ShopifyCatalog implements PlatformCatalog {
 
   private static BuiltinOperation refundsCreate() {
     return operation("shopify.refunds.create")
+        .requestExample(
+            object(
+                "store", "example-shop.myshopify.com",
+                "order_id", "gid://shopify/Order/1000000001",
+                "amount", "10.00",
+                "note", "部分商品退款",
+                "notify", false,
+                "confirm", true))
         .summary("发起退款（不可逆，必须 confirm=true）")
         .description(
             "会先查订单算「可退余额」并用原始 SALE 流水做 parentId。amount 必填且不能超过余额；restock=true 才把货退回库存。retry_max=0：退款不可重试，重试就是重复退钱。")
@@ -1171,7 +1243,7 @@ public final class ShopifyCatalog implements PlatformCatalog {
                 "QuoteParams",
                 array(
                     object(
-                        "store", "fixture.myshopify.com",
+                        "store", "example-shop.myshopify.com",
                         "order_id", "gid://shopify/Order/1"))))
         .review(
             new CapabilityReview(
@@ -1228,14 +1300,14 @@ public final class ShopifyCatalog implements PlatformCatalog {
                 "ExecuteParams",
                 array(
                     object(
-                        "store", "fixture.myshopify.com",
+                        "store", "example-shop.myshopify.com",
                         "order_id", "gid://shopify/Order/1",
                         "amount", "100.00",
                         "currency", "EUR",
                         "quote_hash",
                         "0000000000000000000000000000000000000000000000000000000000000000",
                         "confirm", true,
-                        "idempotency_key", "fixture-refund"))))
+                        "idempotency_key", "refund-RMA-20261101-001"))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyRefundMethods.java",
@@ -1298,7 +1370,7 @@ public final class ShopifyCatalog implements PlatformCatalog {
                 "examples",
                 array(
                     object(
-                        "store", "fixture.myshopify.com",
+                        "store", "example-shop.myshopify.com",
                         "order_id", "gid://shopify/Order/1",
                         "customer_id", "gid://shopify/Customer/2",
                         "amount", "20.00",
@@ -1416,6 +1488,11 @@ public final class ShopifyCatalog implements PlatformCatalog {
 
   private static BuiltinOperation refundsList() {
     return operation("shopify.refunds.list")
+        .requestExample(
+            object(
+                "store", "example-shop.myshopify.com",
+                "limit", 20,
+                "query", "name:#1001"))
         .summary("拉退款记录（含退款明细/原因备注/支付渠道）")
         .description(
             "Shopify GraphQL 没有顶层 refunds 查询，Refund 只能挂在 Order 下，所以这里按订单翻页再摊平成「一行一笔退款」。用 query 传 updated_at:>=时间 做增量；翻页用返回的 page_info.endCursor 传 after。")
@@ -1503,6 +1580,11 @@ public final class ShopifyCatalog implements PlatformCatalog {
 
   private static BuiltinOperation returnsList() {
     return operation("shopify.returns.list")
+        .requestExample(
+            object(
+                "store", "example-shop.myshopify.com",
+                "limit", 20,
+                "query", "name:#1001"))
         .summary("拉退货单（含退货原因/状态/明细 SKU）")
         .description(
             "需要 Shopify 后台给应用勾 read_returns 权限，否则返回 ACCESS_DENIED。用 query 传 created_at:>=时间 做增量；翻页用 page_info.endCursor。")
@@ -1670,7 +1752,15 @@ public final class ShopifyCatalog implements PlatformCatalog {
                 "required",
                 array(),
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "store", "example-shop.myshopify.com",
+                        "query", "status:open",
+                        "sort_key", "UPDATED_AT",
+                        "reverse", true,
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",
@@ -1787,7 +1877,13 @@ public final class ShopifyCatalog implements PlatformCatalog {
                 "required",
                 array(),
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "store", "example-shop.myshopify.com",
+                        "query", "status:active",
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",

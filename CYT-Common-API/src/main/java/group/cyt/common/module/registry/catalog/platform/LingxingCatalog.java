@@ -121,6 +121,7 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation aftersalesReasons() {
     return operation("lingxing.aftersales.reasons")
+        .requestExample(object("offset", 0, "length", 20))
         .summary("查询售后原因列表（客服模块）")
         .description("售后原因，用于退款/退货工单的明细。")
         .since("2026-10")
@@ -193,6 +194,14 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation inventoryFba() {
     return operation("lingxing.inventory.fba")
+        .requestExample(
+            object(
+                "sid", "10001",
+                "search_field", "seller_sku",
+                "search_value", "KB-104-BLACK",
+                "is_hide_zero_stock", "1",
+                "offset", 0,
+                "length", 20))
         .summary("查询 FBA 库存")
         .description(
             "路径 /basicOpen/openapi/storage/fbaWarehouseDetail。⚠️ length 只支持 20/50/100/200/500/1000/2000/5000。")
@@ -306,6 +315,7 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation inventoryList() {
     return operation("lingxing.inventory.list")
+        .requestExample(object("wid", "10001", "sku", "KB-104-BLACK", "offset", 0, "length", 20))
         .summary("查询仓库库存明细")
         .description("路径 /erp/sc/routing/data/local_inventory/inventoryDetails。本地仓/海外仓。")
         .since("2026-10")
@@ -392,6 +402,13 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation listingList() {
     return operation("lingxing.listing.list")
+        .requestExample(
+            object(
+                "sid", "10001",
+                "search_field", "seller_sku",
+                "search_value", array("KB-104-BLACK"),
+                "offset", 0,
+                "length", 20))
         .summary("查询亚马逊 Listing（含库存字段）")
         .description("路径 /erp/sc/data/mws/listing。含 afn_fulfillable_quantity 等库存字段。")
         .since("2026-10")
@@ -480,6 +497,7 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation messagesDetail() {
     return operation("lingxing.messages.detail")
+        .requestExample(object("webmail_uuid", "123e4567-e89b-42d3-a456-426614174001"))
         .summary("查询站内信正文详情")
         .description("路径 /erp/sc/data/mail/detail。返回正文 text_html/text_plain、附件。")
         .since("2026-10")
@@ -530,6 +548,13 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation messagesList() {
     return operation("lingxing.messages.list")
+        .requestExample(
+            object(
+                "cursor", "0",
+                "limit", 20,
+                "flag", "receive",
+                "start_date", "2026-11-01",
+                "end_date", "2026-11-02"))
         .summary("查询站内信（邮件消息）列表")
         .description(
             "路径 /erp/sc/data/mail/lists。归一化返回 {items, has_more, cursor} 供 CYT-CS requirement_connectors 同步进 cs_tickets。注意：开放平台只有列表+详情两个查询接口，没有发送/回复接口。")
@@ -641,6 +666,13 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation mpordersList() {
     return operation("lingxing.mporders.list")
+        .requestExample(
+            object(
+                "date_type", "update_time",
+                "start_time", 1793491200,
+                "end_time", 1793577600,
+                "offset", 0,
+                "length", 20))
         .summary("查询多平台订单列表（含 Shopify/Temu/TikTok）")
         .description(
             "路径 /pb/mp/order/v2/list。🔴 退货工单 workorder.add 的必填字段（globalOrderNo/orderItemNo/platformOrderNo）只能从这里取。⚠️ 时间是秒级时间戳、跨度 ≤31 天；传了单号可不传时间。")
@@ -816,6 +848,7 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation ordersDetail() {
     return operation("lingxing.orders.detail")
+        .requestExample(object("order_id", "202-1234567-1234567"))
         .summary("查询亚马逊订单详情")
         .description("路径 /erp/sc/data/mws/orderDetail。order_id 支持逗号分隔批量，上限 200。")
         .since("2026-10")
@@ -872,6 +905,14 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation ordersList() {
     return operation("lingxing.orders.list")
+        .requestExample(
+            object(
+                "start_date", "2026-11-01",
+                "end_date", "2026-11-02",
+                "date_type", 2,
+                "order_status", array("Shipped"),
+                "offset", 0,
+                "length", 20))
         .summary("查询亚马逊订单列表")
         .description(
             "路径 /erp/sc/data/mws/orders。start_date/end_date 必填且跨度不超过一年。返回已归一化字段（order_no/shop/status/amount/tracking_no/items）+ raw。")
@@ -1021,6 +1062,7 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation productList() {
     return operation("lingxing.product.list")
+        .requestExample(object("sku_list", array("KB-104-BLACK"), "offset", 0, "length", 20))
         .summary("查询本地产品列表（sku → pid / 品牌 / 状态）")
         .description(
             "路径 /erp/sc/routing/data/local_inventory/productList（文档 docs/Product/ProductLists.md）。8 个参数全可选：offset/length/sku_list/sku_identifier_list/update_time_start/update_time_end/create_time_start/create_time_end（四个时间窗都是**秒级时间戳**、左闭右开）。用途：① 退货工单 pid 兜底（return.qty 查不到商品行时按 sku 反查）；② SKU → 品牌/品类/状态 对照。⚠️ brand_name 可能是空串，业务线判断只能当辅助。")
@@ -1160,6 +1202,22 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation refundCreate() {
     return operation("lingxing.refund.create")
+        .requestExample(
+            object(
+                "sid", 10001,
+                "amazonOrderId", "202-1234567-1234567",
+                "purchaseDateLocal", "2026-11-01 10:00:00",
+                "data", array(
+                    object(
+                        "orderItemId", "100000000000001",
+                        "asin", "B0EXAMPLE1",
+                        "sellerSku", "KB-104-BLACK",
+                        "reason", "CustomerReturn",
+                        "itemList", array(
+                            object(
+                                "type", "Principal",
+                                "amount", "10.00",
+                                "currency", "USD"))))))
         .summary("发起订单退款（写）")
         .description(
             "路径 /basicOpen/openapi/salesOrder/refundOrder。🔴 真金白银的写操作，需 GATEWAY_ENABLE_TEST_WRITES=1 且账号在 GATEWAY_TEST_LINGXING_ACCOUNTS 白名单，否则直接 Forbidden。（当前只读接入：该操作已禁用，调用必 Forbidden）")
@@ -1233,6 +1291,7 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation returnQty() {
     return operation("lingxing.return.qty")
+        .requestExample(object("orderItemNo", array("100000000000001")))
         .summary("查询已退货数量（含本地产品ID）")
         .description(
             "路径 /basicOpen/customerService/returnOrder/getReturnQty。🔴 workorder.add 要的 pid 和 returnQuantity 只能从这里取，mporders.list 两个都不返回。")
@@ -1302,6 +1361,7 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation reviewsList() {
     return operation("lingxing.reviews.list")
+        .requestExample(object("limit", 20, "start_date", "2026-11-01", "end_date", "2026-11-02"))
         .summary("查询历史亚马逊 1–3 星商品评价")
         .description("只读查询评论管理 Review 新接口，按评价日期分页；历史范围须明确指定，不走站内信邮箱，不发起回复或改评。8 月后缺失数据须手工导入。")
         .quota("30/min")
@@ -1380,6 +1440,7 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation sellerList() {
     return operation("lingxing.seller.list")
+        .requestExample(object("account", "default"))
         .summary("查询亚马逊店铺列表")
         .description("路径 GET /erp/sc/data/seller/lists。返回 sid ↔ 店铺名，订单/退款都要 sid。")
         .since("2026-10")
@@ -1426,6 +1487,7 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation warehouseList() {
     return operation("lingxing.warehouse.list")
+        .requestExample(object("type", 1, "is_delete", "0", "offset", 0, "length", 20))
         .summary("查询仓库列表")
         .description("路径 /erp/sc/data/local_inventory/warehouse。")
         .since("2026-10")
@@ -1512,6 +1574,43 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation workorderAdd() {
     return operation("lingxing.workorder.add")
+        .requestExample(
+            object(
+                "platformOrderNos", array("202-1234567-1234567"),
+                "afterInfoList",
+                    array(
+                        object(
+                            "title", "104 键机械键盘",
+                            "pid", 10001,
+                            "asin", "B0EXAMPLE1",
+                            "handlerType", 1,
+                            "afterSaleQuantity", 1,
+                            "afterRemark", "客户申请退回未拆封商品",
+                            "unitPriceAmount", "49.00",
+                            "quantity", 1,
+                            "returnQuantity", 0,
+                            "sellerSku", "KB-104-BLACK",
+                            "productName", "机械键盘",
+                            "orderItemNo", "100000000000002",
+                            "platformOrderNo", "202-1234567-1234567",
+                            "sku", "KB-104-BLACK",
+                            "itemId", 10002)),
+                "amountCurrency", "USD",
+                "globalOrderNo", 100000000000001L,
+                "globalPurchaseTime", "2026-11-01 10:00:00",
+                "storeId", 10001,
+                "siteCode", "10001-US",
+                "type", 2,
+                "platform", 1,
+                "source", 1,
+                "salesType", 1,
+                "returnWid", 10001,
+                "wpType", 1,
+                "logisticsType", 1,
+                "trackingNo", "1Z999AA10123456784",
+                "reasonUuid", "100000000000003",
+                "cutOff", 0,
+                "hasPrediction", 0))
         .summary("新增售后工单（仅退货类型）")
         .description(
             "路径 /basicOpen/customerService/workOrder/add。为中台 RMA 流程的亚马逊订单退款/退货写回领星。（当前只读接入：该操作已禁用，调用必 Forbidden）")
@@ -1659,6 +1758,7 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation workorderAudit() {
     return operation("lingxing.workorder.audit")
+        .requestExample(object("businessIdList", array("RMA-20261101-001"), "flowId", "10001"))
         .summary("提交售后工单审批流")
         .description(
             "路径 /basicOpen/customerService/workOrder/auditFlow/summit。（当前只读接入：该操作已禁用，调用必 Forbidden）")
@@ -1724,6 +1824,13 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation workorderList() {
     return operation("lingxing.workorder.list")
+        .requestExample(
+            object(
+                "start_time", "2026-11-01 00:00:00",
+                "end_time", "2026-11-02 00:00:00",
+                "date_type", "create_time",
+                "offset", 0,
+                "length", 20))
         .summary("查询售后工单列表")
         .description("路径 /pb/mp/returns/workOrder/list。用于核对写回领星后的工单状态。")
         .since("2026-10")
@@ -2056,7 +2163,12 @@ public final class LingxingCatalog implements PlatformCatalog {
                 "additionalProperties",
                 false,
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "sku_list", array("KB-104-BLACK"),
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",

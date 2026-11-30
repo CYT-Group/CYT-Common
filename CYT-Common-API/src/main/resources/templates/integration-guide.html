@@ -71,9 +71,18 @@ function renderSample() {
   if(required && params && typeof params === 'object' && 'request_id' in params && !params.request_id) params.request_id = '<稳定业务请求号>';
   const requestId = String(params?.request_id || '<稳定业务请求号>'); const language = byId('language').value; let sample;
   if(selected['x-cyt-transport'] === 'raw_binary') {
-    if(language === 'python') sample = 'import os\nfrom cyt_gateway import Gateway\ngateway = Gateway(' + JSON.stringify(base) + ', os.environ["CYT_API_KEY"])\nresult = gateway.upload_file("file.bin", folder="uploads")\nprint(result)';
-    else if(language === 'typescript') sample = "import { createReadStream, statSync } from 'node:fs';\nimport { Readable } from 'node:stream';\nimport { Gateway } from './sdk/typescript/index';\nconst gateway = new Gateway(" + JSON.stringify(base) + ", process.env.CYT_API_KEY!);\nconst stream = Readable.toWeb(createReadStream('file.bin')) as ReadableStream<Uint8Array>;\nconst result = await gateway.uploadFile(stream, {filename: 'file.bin', contentLength: statSync('file.bin').size});";
-    else sample = 'curl --request PUT ' + quote(base + selected.path + '?filename=file.bin&folder=uploads') + ' --header "Authorization: Bearer ${CYT_API_KEY}" --header \'Content-Type: application/octet-stream\' --data-binary \'@file.bin\'';
+    const rawExample = selected['x-cyt-request-example'] || {filename:'file.bin', folder:'uploads'};
+    const filename = rawExample.filename;
+    const file = JSON.stringify(filename);
+    const options = ['folder', 'key', 'bucket'].filter(name => typeof rawExample[name] === 'string').map(name => [name, rawExample[name]]);
+    const query = new URLSearchParams([['filename', filename], ...options]);
+    if(language === 'python') {
+      const args = options.map(([name, value]) => ', ' + name + '=' + JSON.stringify(value)).join('');
+      sample = 'import os\nfrom cyt_gateway import Gateway\ngateway = Gateway(' + JSON.stringify(base) + ', os.environ["CYT_API_KEY"])\nresult = gateway.upload_file(' + file + args + ')\nprint(result)';
+    } else if(language === 'typescript') {
+      const args = options.map(([name, value]) => ', ' + name + ': ' + JSON.stringify(value)).join('');
+      sample = "import { createReadStream, statSync } from 'node:fs';\nimport { Readable } from 'node:stream';\nimport { Gateway } from './sdk/typescript/index';\nconst gateway = new Gateway(" + JSON.stringify(base) + ", process.env.CYT_API_KEY!);\nconst stream = Readable.toWeb(createReadStream(" + file + ")) as ReadableStream<Uint8Array>;\nconst result = await gateway.uploadFile(stream, {filename: " + file + ", contentLength: statSync(" + file + ").size" + args + "});";
+    } else sample = 'curl --request PUT ' + quote(base + selected.path + '?' + query) + ' --header "Authorization: Bearer ${CYT_API_KEY}" --header \'Content-Type: application/octet-stream\' --data-binary ' + quote('@' + filename);
   }
   else if(language === 'python') sample = 'import json\nimport os\nfrom cyt_gateway import Gateway\n\ngateway = Gateway(' + JSON.stringify(base) + ', os.environ["CYT_API_KEY"])\nparams = json.loads(' + JSON.stringify(JSON.stringify(params)) + ')\nresult = gateway.call(' + JSON.stringify(selected['x-cyt-operation']) + ', params' + (required ? ', request_id=' + JSON.stringify(requestId) : '') + ')\nprint(result)';
   else if(language === 'typescript') sample = "import { Gateway } from './sdk/typescript/index';\n\nconst gateway = new Gateway(" + JSON.stringify(base) + ', process.env.CYT_API_KEY!);\nconst params = ' + JSON.stringify(params, null, 2) + ';\nconst result = await gateway.call(' + JSON.stringify(selected['x-cyt-operation']) + ', params' + (required ? ', ' + JSON.stringify(requestId) : '') + ');\nconsole.log(result);';

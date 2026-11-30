@@ -20,7 +20,12 @@ public final class BuiltinOperation {
         || builder.timeoutSeconds <= 0
         || builder.retryMax < 0)
       throw new IllegalArgumentException("Invalid operation metadata: " + builder.key);
-    ObjectNode schema = Objects.requireNonNull(builder.schema, "Parameter schema is required");
+    ObjectNode schema = Objects.requireNonNull(builder.schema, "Parameter schema is required").deepCopy();
+    if (builder.requestExample != null) {
+      if (schema.has("examples"))
+        throw new IllegalArgumentException("Duplicate request examples: " + builder.key);
+      schema.putArray("examples").add(builder.requestExample.deepCopy());
+    }
     review =
         Objects.requireNonNull(builder.review, "Capability review is required: " + builder.key);
     definition =
@@ -40,7 +45,7 @@ public final class BuiltinOperation {
             builder.category,
             builder.sortOrder,
             builder.path,
-            schema.deepCopy());
+            schema);
     metadata = builder.metadata.deepCopy();
     response = builder.response == null ? null : builder.response.deepCopy();
   }
@@ -92,6 +97,7 @@ public final class BuiltinOperation {
     private int retryMax = 1, sortOrder;
     private List<String> tags = List.of();
     private ObjectNode schema;
+    private ObjectNode requestExample;
     private final ObjectNode metadata = ContractNodes.object();
     private JsonNode response;
     private CapabilityReview review;
@@ -170,6 +176,11 @@ public final class BuiltinOperation {
 
     public Builder params(ObjectNode value) {
       schema = value;
+      return this;
+    }
+
+    public Builder requestExample(ObjectNode value) {
+      requestExample = Objects.requireNonNull(value, "Request example is required");
       return this;
     }
 

@@ -91,6 +91,12 @@ public final class QuickcepCatalog implements PlatformCatalog {
 
   private static BuiltinOperation analyticsGet() {
     return operation("quickcep.analytics.get")
+        .requestExample(
+            object(
+                "account", "sandbox",
+                "start", "2026-11-01",
+                "end", "2026-11-02",
+                "channels", array("email")))
         .summary("会话分析（有效会话/首响时长/流失率/解决率）")
         .description(
             "参数是 startTime/endTime（yyyy-MM-dd），不是 createDate —— 传错会报 Text 'null 00' could not be parsed。")
@@ -157,6 +163,12 @@ public final class QuickcepCatalog implements PlatformCatalog {
 
   private static BuiltinOperation messagesList() {
     return operation("quickcep.messages.list")
+        .requestExample(
+            object(
+                "account", "sandbox",
+                "session_id", "session-20261101-001",
+                "page", 1,
+                "page_size", 20))
         .summary("分页查询会话消息")
         .description("page_size 上限 100。消息体里满意度评价是 contentType=score_notify 的那条。")
         .quota("600/min")
@@ -223,6 +235,12 @@ public final class QuickcepCatalog implements PlatformCatalog {
 
   private static BuiltinOperation messagesSend() {
     return operation("quickcep.messages.send")
+        .requestExample(
+            object(
+                "account", "sandbox",
+                "session_id", "session-20261101-001",
+                "text", "您好，我们正在核对您的订单。",
+                "as_visitor", false))
         .summary("发消息（坐席回复 / 访客模拟）")
         .description(
             "as_visitor=true 以访客身份写入（造数据用）；false 以坐席身份发给真实客户，**发出去撤不回来**。email 渠道要求该坐席配了发件邮箱，否则报 sender.email.null。")
@@ -328,6 +346,12 @@ public final class QuickcepCatalog implements PlatformCatalog {
 
   private static BuiltinOperation sessionsByOperator() {
     return operation("quickcep.sessions.by_operator")
+        .requestExample(
+            object(
+                "account", "sandbox",
+                "user_id", "operator-001",
+                "page", 1,
+                "page_size", 20))
         .summary("某坐席的会话列表（可按「未接收」筛）")
         .description("chat_type=unreceived 就是客服工作台的「待我接」。比按日期拉全量再本地过滤准。")
         .quota("600/min")
@@ -410,6 +434,7 @@ public final class QuickcepCatalog implements PlatformCatalog {
 
   private static BuiltinOperation sessionsClose() {
     return operation("quickcep.sessions.close")
+        .requestExample(object("account", "sandbox", "session_id", "session-20261101-001"))
         .summary("关闭子会话（幂等）")
         .description("已关闭时返回 alreadyClosed=true，不重复关闭。网络抖动可安全重试。")
         .quota("120/min")
@@ -462,6 +487,14 @@ public final class QuickcepCatalog implements PlatformCatalog {
 
   private static BuiltinOperation sessionsCreate() {
     return operation("quickcep.sessions.create")
+        .requestExample(
+            object(
+                "account", "sandbox",
+                "email", "buyer@example.invalid",
+                "name", "Example Buyer",
+                "channel", "email",
+                "mode", 2,
+                "third_session_id", "session-20261101-001"))
         .summary("查询或创建会话（mode=2 为测试会话）")
         .description(
             "按邮箱建会话**必须用 channel=email** —— web 渠道要用 visitorId 匹配访客，只给邮箱会报 visitor.not.resolved。mode=2 是测试会话，不会进真实客服队列。")
@@ -564,6 +597,7 @@ public final class QuickcepCatalog implements PlatformCatalog {
 
   private static BuiltinOperation sessionsGet() {
     return operation("quickcep.sessions.get")
+        .requestExample(object("account", "sandbox", "session_id", "session-20261101-001"))
         .summary("会话详情（访客/坐席/标签/状态/未读数）")
         .quota("600/min")
         .retries(3)
@@ -621,6 +655,13 @@ public final class QuickcepCatalog implements PlatformCatalog {
 
   private static BuiltinOperation sessionsList() {
     return operation("quickcep.sessions.list")
+        .requestExample(
+            object(
+                "account", "sandbox",
+                "create_date", "2026-11-01",
+                "close_date", "2026-11-02",
+                "channel", "email",
+                "page_no", 1))
         .summary("按创建/关闭日期拉子会话 id 列表")
         .description("create_date 与 close_date 至少给一个，否则接口返回 500。只返回 id，详情要再调 sessions.get。")
         .quota("600/min")
@@ -721,6 +762,7 @@ public final class QuickcepCatalog implements PlatformCatalog {
 
   private static BuiltinOperation staffList() {
     return operation("quickcep.staff.list")
+        .requestExample(object("account", "sandbox"))
         .summary("坐席列表（staffId / userId / 在线状态）")
         .quota("600/min")
         .retries(3)

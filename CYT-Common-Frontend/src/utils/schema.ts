@@ -1,10 +1,6 @@
 import type { Schema, Operation } from '~/api/types';
-import fixtures from '~/data/operation-examples.json';
-const examples: Record<string, unknown> = fixtures;
 export function operationExample(operation: Operation): unknown {
-  return structuredClone(
-    operation.schema.examples?.[0] ?? examples[operation.key] ?? example(operation.schema),
-  );
+  return structuredClone(operation.schema.examples?.[0] ?? example(operation.schema));
 }
 export function example(schema: Schema, root = schema, depth = 0): unknown {
   if (depth > 8) return {};

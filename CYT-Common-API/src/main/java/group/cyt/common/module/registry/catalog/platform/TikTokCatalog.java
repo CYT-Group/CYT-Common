@@ -51,6 +51,7 @@ public final class TikTokCatalog implements PlatformCatalog {
             "客服",
             "get-conversation-202601",
             schema(false, 1, 20, null, false),
+            object("account", "epomaker-keyboard", "page_size", 20),
             paged(object("type", "object", "description", "TikTok Shop 原始会话")),
             60));
     catalog.operation(
@@ -60,6 +61,10 @@ public final class TikTokCatalog implements PlatformCatalog {
             "客服",
             "get-conversation-202601",
             schema(false, 1, 10, "conversation_id", false),
+            object(
+                "account", "epomaker-keyboard",
+                "conversation_id", "570000000000000001",
+                "page_size", 10),
             paged(object("type", "object", "description", "TikTok Shop 原始消息，按消息索引倒序")),
             120));
     catalog.operation(sendMessage());
@@ -70,6 +75,7 @@ public final class TikTokCatalog implements PlatformCatalog {
             "订单",
             "get-order-list-202309",
             schema(true, 1, 100, null, true),
+            updatedWindowExample(),
             paged(
                 row(
                     "id",
@@ -88,6 +94,7 @@ public final class TikTokCatalog implements PlatformCatalog {
             "订单",
             "get-order-detail-202309",
             schema(true, 0, 0, "order_id", false),
+            object("account", "epomaker-keyboard", "order_id", "570000000000000001"),
             raw(
                 row(
                         "id",
@@ -106,6 +113,7 @@ public final class TikTokCatalog implements PlatformCatalog {
             "商品",
             "search-products-202502",
             schema(true, 1, 100, null, true),
+            updatedWindowExample(),
             paged(row("id", "title", "status", "update_time", "skus")),
             60));
     catalog.operation(
@@ -115,6 +123,7 @@ public final class TikTokCatalog implements PlatformCatalog {
             "商品",
             "get-product-202309",
             schema(true, 0, 0, "product_id", false),
+            object("account", "epomaker-keyboard", "product_id", "570000000000000002"),
             raw(
                 row(
                     "id",
@@ -133,6 +142,7 @@ public final class TikTokCatalog implements PlatformCatalog {
             "物流",
             "get-order-tracking-202309",
             schema(true, 0, 0, "order_id", false),
+            object("account", "epomaker-keyboard", "order_id", "570000000000000001"),
             raw(object("type", "array", "items", row("action_code", "update_time_millis"))),
             60));
     catalog.operation(
@@ -142,6 +152,7 @@ public final class TikTokCatalog implements PlatformCatalog {
             "售后",
             "search-returns-202602",
             schema(true, 10, 50, null, true),
+            updatedWindowExample(),
             paged(
                 row(
                     "return_id",
@@ -163,6 +174,12 @@ public final class TikTokCatalog implements PlatformCatalog {
     properties.set("confirm", object("type", "boolean", "const", true));
     ((ArrayNode) params.get("required")).add("content").add("confirm");
     return operation("tiktok.messages.send")
+        .requestExample(
+            object(
+                "account", "epomaker-keyboard",
+                "conversation_id", "570000000000000001",
+                "content", "您好，您的订单已发货，请留意物流更新。",
+                "confirm", true))
         .summary("向已有 TikTok Shop 客服会话发送文字回复")
         .description("通过原店铺向已有买家会话发送经坐席确认的文字。")
         .category("客服")
@@ -204,9 +221,11 @@ public final class TikTokCatalog implements PlatformCatalog {
       String category,
       String docs,
       ObjectNode schema,
+      ObjectNode requestExample,
       JsonNode response,
       int quota) {
     return operation(key)
+        .requestExample(requestExample)
         .summary(label)
         .description(label + "，按店铺凭据读取 TikTok Shop。")
         .category(category)
@@ -230,6 +249,14 @@ public final class TikTokCatalog implements PlatformCatalog {
                 "可读取的店铺及数据由卖家授权决定。",
                 List.of(new CapabilityReview.Evidence(ADAPTER, 18, "class TikTokAdapter"))))
         .build();
+  }
+
+  private static ObjectNode updatedWindowExample() {
+    return object(
+        "account", "epomaker-keyboard",
+        "updated_from", 1793491200,
+        "updated_until", 1793577600,
+        "page_size", 20);
   }
 
   private static ObjectNode schema(

@@ -67,6 +67,10 @@ public final class GdriveCatalog implements PlatformCatalog {
 
   private static BuiltinOperation filesGet() {
     return operation("gdrive.files.get")
+        .requestExample(
+            object(
+                "file_id", "1AbC651ExampleDriveFile",
+                "fields", "id,name,mimeType,size,webViewLink"))
         .summary("文件元信息")
         .quota("300/min")
         .retries(3)
@@ -151,6 +155,11 @@ public final class GdriveCatalog implements PlatformCatalog {
 
   private static BuiltinOperation filesList() {
     return operation("gdrive.files.list")
+        .requestExample(
+            object(
+                "query", "trashed = false",
+                "order_by", "modifiedTime desc",
+                "page_size", 20))
         .summary("搜索文件")
         .quota("300/min")
         .retries(3)
@@ -323,6 +332,12 @@ public final class GdriveCatalog implements PlatformCatalog {
 
   private static BuiltinOperation filesUpload() {
     return operation("gdrive.files.upload")
+        .requestExample(
+            object(
+                "name", "orders.csv",
+                "content_text", "order_id,status\n10001,shipped\n",
+                "mime_type", "text/csv",
+                "parent_id", "1AbC651ExampleDriveFile"))
         .summary("上传文件")
         .description("上限 20MB。更大的文件走 GCS。")
         .timeout(60)
@@ -457,6 +472,7 @@ public final class GdriveCatalog implements PlatformCatalog {
 
   private static BuiltinOperation foldersCreate() {
     return operation("gdrive.folders.create")
+        .requestExample(object("name", "2026-11 订单报表", "parent_id", "1AbC651ExampleDriveFile"))
         .summary("新建文件夹")
         .since("2026-10")
         .category("文件夹")
@@ -696,7 +712,15 @@ public final class GdriveCatalog implements PlatformCatalog {
                 "required",
                 array(),
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "query", "trashed = false",
+                        "order_by", "modifiedTime desc",
+                        "name_contains", "订单",
+                        "mime_type", "text/csv",
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",

@@ -24,6 +24,14 @@ final class PaymentDisputeCatalog {
       properties.set("to", object("type", "string", "maxLength", 48));
     }
     return operation(provider + ".disputes." + (history ? "closure_history" : "closures"))
+        .requestExample(
+            history
+                ? object(
+                    "account", "default",
+                    "from", "2026-11-01T00:00:00Z",
+                    "to", "2026-11-02T00:00:00Z",
+                    "limit", 20)
+                : object("account", "default", "cursor", object("after", 120), "limit", 20))
         .summary(history ? "读取支付平台结案历史" : "读取已验签的支付结案事件")
         .description("按账号返回结案时间和裁决，保留稳定的分页续传游标。")
         .quota("30/min").category("只读归集").tags("read").retries(1)
@@ -35,6 +43,7 @@ final class PaymentDisputeCatalog {
 
   static BuiltinOperation orderReference() {
     return operation("stripe.disputes.order_reference")
+        .requestExample(object("account", "default", "payment_id", "pi_Example202611010001"))
         .summary("读取 Stripe 交易的订单号")
         .description("只返回指定交易的订单号元数据。")
         .quota("30/min").category("只读归集").tags("read").retries(1)

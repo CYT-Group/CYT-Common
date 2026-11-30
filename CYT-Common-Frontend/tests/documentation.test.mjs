@@ -1,12 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gatewayAddress, callExample } from '../src/utils/documentation.ts';
+import { operationExample } from '../src/utils/schema.ts';
 
 const operation = {
   key: 'wecom.approvals.submit',
   path: '/integrations/wecom/approvals/submit',
   tags: ['idempotency_required'],
 };
+test('the editor and documentation share the contract example without mutating it', () => {
+  const sample = { platforms: ['shopify', 'tiktok'], limit: 50 };
+  const query = {
+    key: 'cs.rma.list',
+    path: '/integrations/cs/rma/list',
+    tags: ['read'],
+    schema: { examples: [sample] },
+  };
+  const draft = operationExample(query);
+  assert.deepEqual(draft, sample);
+  assert.ok(callExample(query, draft, 'http', 'https://gateway.example').includes(JSON.stringify(sample, null, 2)));
+  draft.platforms.push('lingxing');
+  assert.deepEqual(operationExample(query), { platforms: ['shopify', 'tiktok'], limit: 50 });
+});
+
 test('gateway examples reject credentials and ambiguous addresses while preserving reverse-proxy prefixes', () => {
   assert.equal(
     gatewayAddress('https://gateway.example.com/api/'),

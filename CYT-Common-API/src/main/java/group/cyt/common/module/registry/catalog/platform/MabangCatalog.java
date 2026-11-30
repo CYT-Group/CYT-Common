@@ -74,6 +74,11 @@ public final class MabangCatalog implements PlatformCatalog {
 
   private static BuiltinOperation ordersList() {
     return operation("mabang.orders.list")
+        .requestExample(
+            object(
+                "updateTimeStart", "2026-11-01 00:00:00",
+                "updateTimeEnd", "2026-11-02 00:00:00",
+                "maxRows", 20))
         .summary("查询马帮订单列表（cursor 翻页）")
         .description(
             "api=order-get-order-list-new。返回 {orders, total, has_next, next_cursor}，订单含 trackNumber/expressTime/orderStatus/isTuotou/isTrackOnline/shopName 等。按发货时间窗 expressTimeStart/End 拉在途单、供 CYT-CS 物流异常扫描。")
@@ -264,6 +269,11 @@ public final class MabangCatalog implements PlatformCatalog {
 
   private static BuiltinOperation ordersTrack() {
     return operation("mabang.orders.track")
+        .requestExample(
+            object(
+                "platformOrderId", "SO-20261101-001",
+                "lastUpdateTime", "2026-11-01 00:00:00",
+                "page", 1))
         .summary("查询马帮订单物流轨迹（批量 ≤100）")
         .description(
             "api=wl-query-track-info。platformOrderId 逗号分隔。返回 {track_infos, count}，每项含 status/status_text（1未上网 2运输中 3妥投 4异常 5包裹退回 6未查到 7到达待取 8投递失败 9运输过久 12派送途中）、trackInfo 轨迹节点（时间正序）、stay 停留天数、signTime、remark。")
@@ -497,7 +507,13 @@ public final class MabangCatalog implements PlatformCatalog {
                 "required",
                 array(),
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "updateTimeStart", "2026-11-01 00:00:00",
+                        "updateTimeEnd", "2026-11-02 00:00:00",
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",

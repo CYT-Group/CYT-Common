@@ -123,6 +123,14 @@ public final class WinitCatalog implements PlatformCatalog {
 
   private static BuiltinOperation inboundList() {
     return operation("winit.inbound.list")
+        .requestExample(
+            object(
+                "destnationWareHouseCode", "US0001",
+                "inspectionWareHouseCode", "US0002",
+                "orderCreateDateStart", "2026-11-01",
+                "orderCreateDateEnd", "2026-11-02",
+                "pageNo", 1,
+                "pageSize", 20))
         .summary("查询入库单（退件是否到仓）")
         .description("判断退货包裹有没有真的到仓。仓库 + 订单类型 + 日期区间 + 分页都要给，缺一个就返回空列表。")
         .since("2026-10")
@@ -241,6 +249,7 @@ public final class WinitCatalog implements PlatformCatalog {
 
   private static BuiltinOperation inboundTracking() {
     return operation("winit.inbound.tracking")
+        .requestExample(object("orderNo", "WI261101000001"))
         .summary("入库单轨迹（R10 物流异常）")
         .description(
             "R10 物流异常主动触达的数据源。返回 trackingList，每条含 date / trackingDesc / trackingCode，可据此判断停滞天数。")
@@ -282,6 +291,7 @@ public final class WinitCatalog implements PlatformCatalog {
 
   private static BuiltinOperation inventoryList() {
     return operation("winit.inventory.list")
+        .requestExample(object("warehouseCode", "US0001", "pageNum", 1, "pageSize", 20))
         .summary("查询海外仓库存")
         .description("按仓库查库存。warehouseCode 必须是 US0001 这种格式，传 USWC 会报「仓库[true]不存在」。")
         .since("2026-10")
@@ -388,6 +398,12 @@ public final class WinitCatalog implements PlatformCatalog {
 
   private static BuiltinOperation outboundList() {
     return operation("winit.outbound.list")
+        .requestExample(
+            object(
+                "dateOrderedStartDate", "2026-11-01",
+                "dateOrderedEndDate", "2026-11-02",
+                "pageNo", 1,
+                "pageSize", 20))
         .summary("查询出库单（发给终端客户的订单）")
         .description(
             "R10 物流异常主数据源。含收件人 / 国家 / 运单号 / 派送商 / 地址异常标志，状态里能区分派送失败(DLF)与派送完成(DLC)。⚠️ status 必须传 ALL，不传会漏掉作废单。")
@@ -514,6 +530,7 @@ public final class WinitCatalog implements PlatformCatalog {
 
   private static BuiltinOperation outboundTracking() {
     return operation("winit.outbound.tracking")
+        .requestExample(object("trackingNos", array("1Z999AA10123456784")))
         .summary("出库单轨迹（R10 物流异常）")
         .description("按运单号批量查轨迹，一次可传多个 trackingNos。")
         .since("2026-10")
@@ -564,6 +581,29 @@ public final class WinitCatalog implements PlatformCatalog {
 
   private static BuiltinOperation returnsCreate() {
     return operation("winit.returns.create")
+        .requestExample(
+            object(
+                "warehouseCode", "US0001",
+                "customerOrderNo", "RMA-20261101-001",
+                "isWinitOutbound", "N",
+                "winitProductCode", "OW01011004124",
+                "userInfoSource", "IRI",
+                "name", "Example Buyer",
+                "country", "US",
+                "state", "CA",
+                "city", "Los Angeles",
+                "postcode", "90001",
+                "address1", "100 Example Avenue",
+                "packageLength", 30,
+                "packageWidth", 20,
+                "packageHeight", 12,
+                "packageWeight", 1.5,
+                "ReturnGoodsList", array(
+                    object(
+                        "productCode", "KB-104-BLACK",
+                        "productNum", 1,
+                        "handleMethod", "SA")),
+                "confirm", true))
         .summary("创建退货订单（取 ReturnLabel 面单）")
         .description(
             "官方 id=151。会向承运商取面单、产生实际运费，所以必须 confirm=true，并且目的仓要在 GATEWAY_TEST_WINIT_WAREHOUSES 白名单里。retry_max=0：建单重试就是可能重复建单，宁可失败后人工核对。customerOrderNo 建议传中台 case_no，让万邑通侧天然去重。")
@@ -1063,6 +1103,12 @@ public final class WinitCatalog implements PlatformCatalog {
 
   private static BuiltinOperation returnsItems() {
     return operation("winit.returns.items")
+        .requestExample(
+            object(
+                "skuCode", "KB-104-BLACK",
+                "isActive", "Y",
+                "pageNo", 1,
+                "pageSize", 20))
         .summary("查询退货商品档案（SKU 建档与箱尺来源）")
         .description(
             "万邑通侧已建档的退货商品，一条一个 RM 编码，同一 SKU 可能有多条。CS 用它做两件事：建单前判断 SKU 有没有在万邑通注册（没注册万邑通会报「商品编码不存在」），以及取 length/width/height/weight 当箱规。⚠️ 分页拼写是 pageNo；registerXxx 那组字段实测全是 0，尺寸要用不带 register 前缀的。")
@@ -1166,6 +1212,7 @@ public final class WinitCatalog implements PlatformCatalog {
 
   private static BuiltinOperation returnsLabel() {
     return operation("winit.returns.label")
+        .requestExample(object("returnGoodsOrderNos", array("RT261101000001")))
         .summary("查询 ReturnLabel 面单与跟踪号")
         .description(
             "官方 id=310。label 是 Base64 PDF；退货单已取消或非 ReturnLabel 单时返回空。一次最多 200 个 RT 号。面单可能较大，超时给到 60s。")
@@ -1222,6 +1269,13 @@ public final class WinitCatalog implements PlatformCatalog {
 
   private static BuiltinOperation returnsList() {
     return operation("winit.returns.list")
+        .requestExample(
+            object(
+                "OderStartDatetime", "2026-11-01",
+                "OderEndDatetime", "2026-11-02",
+                "warehouseCode", "US0001",
+                "pageNo", 1,
+                "pageSize", 20))
         .summary("查询退货订单")
         .description(
             "R3 退货到仓主数据源。含 RMA 退货 / 无 RMA 退货 / 出库派送失败三类。⚠️ 日期参数拼写是 OderStartDatetime（官方原拼写，不是 Order）。")
@@ -1362,6 +1416,7 @@ public final class WinitCatalog implements PlatformCatalog {
 
   private static BuiltinOperation returnsPsc() {
     return operation("winit.returns.psc")
+        .requestExample(object())
         .summary("查询退货渠道（PSC，可做 ReturnLabel 的那些）")
         .description("官方 id=282。返回里混有「内部测试PSC」，必须按 deliveryService=Y 过滤，不能默认取第一条。建退货单前用它选渠道。")
         .timeout(20)
@@ -1401,6 +1456,11 @@ public final class WinitCatalog implements PlatformCatalog {
 
   private static BuiltinOperation returnsVoid() {
     return operation("winit.returns.void")
+        .requestExample(
+            object(
+                "returnGoodsOrderNos", array("RT261101000001"),
+                "warehouseCode", "US0001",
+                "confirm", true))
         .summary("取消退货订单")
         .description(
             "官方 id=152。只有「草稿 / 已下单」状态的有 RMA 退货单能取消，无 RMA 与派送失败退货单不支持。warehouseCode 只用于写白名单校验。")
@@ -1483,6 +1543,11 @@ public final class WinitCatalog implements PlatformCatalog {
 
   private static BuiltinOperation warehousesList() {
     return operation("winit.warehouses.list")
+        .requestExample(
+            object(
+                "winitProductCode", "OW01011004124",
+                "warehouseType", "INSJ",
+                "orderType", "SD"))
         .summary("查询验货仓 / 目的仓")
         .description("R3 三仓分流用。查目的仓时 warehouseType=DEST 且要给 inspectionWarehouseCode。")
         .since("2026-10")

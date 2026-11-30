@@ -96,6 +96,7 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation bucketsCreate() {
     return operation("nas.buckets.create")
+        .requestExample(object("bucket", "example-reports"))
         .summary("新建桶")
         .description(
             "PUT /{bucket}。桶名走 S3 规则（3–63 位小写字母/数字/点/连字符）。MinIO 单机 region 一般是 us-east-1，非该值会带 LocationConstraint。桶已存在返回 422 code=bucket_exists。高危操作，需单独授权。")
@@ -162,6 +163,7 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation bucketsDelete() {
     return operation("nas.buckets.delete")
+        .requestExample(object("bucket", "example-empty-archive"))
         .summary("删除桶（必须为空）")
         .description(
             "只能删空桶；桶里还有对象时返回 422 code=bucket_not_empty，先用 nas.objects.delete 清空。高危操作，需单独授权。")
@@ -218,6 +220,7 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation bucketsList() {
     return operation("nas.buckets.list")
+        .requestExample(object())
         .summary("列出全部桶")
         .description("返回 [{name, created_at}]；能看到哪些桶取决于 AccessKey 的权限。")
         .quota("120/min")
@@ -360,6 +363,12 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsCopy() {
     return operation("nas.objects.copy")
+        .requestExample(
+            object(
+                "source_key", "reports/2026-11/orders.csv",
+                "dest_key", "archive/2026-11/orders.csv",
+                "source_bucket", "example-reports",
+                "dest_bucket", "example-reports"))
         .summary("服务端复制对象")
         .description(
             "在 NAS 内部复制，文件不经网关。同桶只传两个 key；跨桶再给 source_bucket / dest_bucket。单次上限 5 GiB（S3 CopyObject 限制）。")
@@ -447,6 +456,12 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsCopyPrefix() {
     return operation("nas.objects.copy_prefix")
+        .requestExample(
+            object(
+                "source_prefix", "reports/2026-11/",
+                "dest_prefix", "archive/2026-11/",
+                "delete_source", false,
+                "bucket", "example-reports"))
         .summary("整目录复制 / 移动（前缀级）")
         .description(
             "把一个前缀下的所有对象复制到新前缀；delete_source=true 时复制完删源，即网盘的移动/重命名目录。逐个 CopyObject 在网关内部完成（并发 8），调用方只发一次 HTTP，不按文件数吃配额。源目录为空也能复制（保留空目录）。高危操作，需单独授权。")
@@ -535,6 +550,7 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsDelete() {
     return operation("nas.objects.delete")
+        .requestExample(object("key", "reports/2026-11/orders.csv", "bucket", "example-reports"))
         .summary("删除对象（不可恢复）")
         .description("直接删除 NAS 上的对象，没有回收站。幂等：对象本来就不存在也返回成功。高危操作，需单独授权。")
         .sensitive(true)
@@ -598,6 +614,10 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsDeleteBatch() {
     return operation("nas.objects.delete_batch")
+        .requestExample(
+            object(
+                "keys", array("reports/2026-11/orders.csv", "reports/2026-11/refunds.csv"),
+                "bucket", "example-reports"))
         .summary("批量删除对象（不可恢复）")
         .description(
             "POST /{bucket}?delete，一次最多 200 个键。删非空目录时先 list 整个前缀再一次删完，避免逐个 DELETE 撞 60/min 配额。返回 deleted 与 errors（部分失败不整体报错）。没有回收站，高危操作，需单独授权。")
@@ -665,6 +685,13 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsList() {
     return operation("nas.objects.list")
+        .requestExample(
+            object(
+                "prefix", "reports/2026-11/",
+                "bucket", "example-reports",
+                "recursive", false,
+                "delimiter", "/",
+                "max_keys", 20))
         .summary("列目录 / 列举对象")
         .description(
             "默认递归列出全部（导入扫描用）；recursive=false 只看一层，返回 prefixes 折叠目录。单次上限 1000 条，truncated=true 时用 next_token 翻页。")
@@ -773,6 +800,11 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsPresignGet() {
     return operation("nas.objects.presign_get")
+        .requestExample(
+            object(
+                "keys", array("reports/2026-11/orders.csv"),
+                "expires", 900,
+                "bucket", "example-reports"))
         .summary("批量签发文件读取链接")
         .description("给浏览器直接播放/预览用的临时链接（默认 1 小时）。一次最多签 200 个键，一个课时的整套图卡一次签完。纯本地计算，不产生 NAS 请求。")
         .quota("300/min")
@@ -853,6 +885,12 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsPresignPut() {
     return operation("nas.objects.presign_put")
+        .requestExample(
+            object(
+                "folder", "reports/2026-11",
+                "filename", "orders.csv",
+                "expires", 900,
+                "bucket", "example-reports"))
         .summary("签发文件直传链接（自动生成键名）")
         .description(
             "调用方给目录和原文件名，网关生成 <目录>/<随机12位>.<扩展名> 并签 PUT 链接，浏览器直传 NAS，文件不经网关。只放行文档/图片/音视频/压缩包扩展名。网盘这类需要「按真实路径和文件名存」的场景，改传 key 指定完整对象键（此时不做扩展名白名单）。高危操作，需单独授权。")
@@ -954,6 +992,7 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsUpload() {
     return operation("nas.objects.upload")
+        .requestExample(object("filename", "orders.csv", "folder", "reports/2026-11"))
         .summary("统一文件代理上传")
         .description(
             "PUT 原始二进制文件流；filename/folder/key/bucket 位于 query，Content-Type 为文件 MIME，必须提供准确 Content-Length，不支持 chunked。独立高危操作，必须精确授权 nas.objects.upload；presign_put 或通配授权不能替代。不重试、不幂等重放。默认最大 512MiB、总超时 300 秒，分别由 NAS_UPLOAD_MAX_BYTES、NAS_UPLOAD_TIMEOUT_S 配置。业务系统 Key 仅保存在其后端。")
@@ -1046,6 +1085,11 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsReadHead() {
     return operation("nas.objects.read_head")
+        .requestExample(
+            object(
+                "key", "reports/2026-11/orders.csv",
+                "bucket", "example-reports",
+                "head_bytes", 4096))
         .summary("读文件头（识别真实类型 / 图片尺寸）")
         .description(
             "Range GET 前 N 字节（默认 64KB）返回 base64，用于识别真实文件类型、探图片宽高比。NAS 上 .jpg 实为 webp 的情况确实存在。")
@@ -1130,6 +1174,7 @@ public final class NasCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsStat() {
     return operation("nas.objects.stat")
+        .requestExample(object("key", "reports/2026-11/orders.csv", "bucket", "example-reports"))
         .summary("查对象元信息")
         .description("返回大小、MIME、ETag、最后修改时间；对象不存在返回 404。")
         .quota("300/min")
@@ -1272,7 +1317,14 @@ public final class NasCatalog implements PlatformCatalog {
                 "required",
                 array(),
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "prefix", "reports/2026-11/",
+                        "bucket", "example-reports",
+                        "recursive", true,
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",

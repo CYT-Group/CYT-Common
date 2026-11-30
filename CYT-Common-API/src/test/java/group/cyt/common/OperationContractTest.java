@@ -3,8 +3,10 @@ package group.cyt.common;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
+import group.cyt.common.module.registry.catalog.BuiltinCatalog;
 import group.cyt.common.module.registry.controller.RegistryController;
 import group.cyt.common.module.registry.service.DocumentationContracts;
 import group.cyt.common.module.registry.service.OperationRegistry;
@@ -38,6 +40,55 @@ class OperationContractTest {
         JsonUtils.write(JsonUtils.sorted(item.get("normalized"))),
         JsonUtils.write(JsonUtils.sorted(normalized)),
         key);
+  }
+
+  static Stream<String> builtinExampleKeys() {
+    return BuiltinCatalog.standard().operationKeys().stream();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("builtinExampleKeys")
+  void builtinRequestExamplesPassGatewayValidation(String key) {
+    var registry = new OperationRegistry(null);
+    var operation = registry.get(key);
+    var examples = operation.schema().path("examples");
+    assertTrue(examples.isArray() && !examples.isEmpty(), key);
+    if (!operation.schema().path("properties").isEmpty())
+      assertFalse(examples.get(0).isEmpty(), key);
+    for (var example : examples) {
+      assertTrue(example.isObject(), key);
+      assertFalse(example.toString().toLowerCase(Locale.ROOT).contains("fixture"), key);
+      try {
+        registry.validate(operation, JsonUtils.map(JsonUtils.parse(example.toString())));
+      } catch (GatewayException error) {
+        fail(key + " " + error.getMessage() + " " + error.detail, error);
+      }
+    }
+  }
+
+  @Test
+  void configuredCsRmaExampleIsUsedByTheRegistryAndOpenApi() {
+    var store = mock(GatewayStore.class);
+    var registry = new OperationRegistry(store);
+    var contracts = new DocumentationContracts(store, registry);
+    var params = List.of(
+        Map.of("name", "from", "type", "string", "example", "2026-11-01T00:00:00+08:00"),
+        Map.of("name", "to", "type", "string", "example", "2026-11-02T00:00:00+08:00"),
+        Map.of("name", "platforms", "type", "array", "example", List.of("shopify", "tiktok")),
+        Map.of("name", "cursor", "type", "int", "example", 12842),
+        Map.of("name", "limit", "type", "int", "example", 50));
+    var row = Map.<String, Object>of(
+        "key", "cs.rma.list", "name", "查询 CS 售后单", "params_schema_json", JsonUtils.write(params));
+    var operation = registry.custom(row);
+    var schema = JsonUtils.tree(contracts.describe(operation)).path("schema");
+    var example = schema.path("examples").path(0);
+    var values = JsonUtils.map(JsonUtils.parse(example.toString()));
+    assertEquals(Set.of("from", "to", "platforms", "cursor", "limit"), values.keySet());
+    assertEquals(values, registry.validate(operation, values));
+
+    var controller = new RegistryController(registry, store, contracts);
+    var spec = JsonUtils.tree(controller.openapiFor(List.of(operation)));
+    assertEquals(example, spec.at("/components/schemas/cs_rma_list/examples/0"));
   }
 
   @Test

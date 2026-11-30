@@ -69,6 +69,11 @@ public final class GmailCatalog implements PlatformCatalog {
 
   private static BuiltinOperation attachmentsGet() {
     return operation("gmail.attachments.get")
+        .requestExample(
+            object(
+                "account", "support@example.invalid",
+                "message_id", "18ce400010009abc",
+                "attachment_id", "ANGjdJExampleAttachment"))
         .summary("读取原邮件的指定附件")
         .description("验证实际授权邮箱及原消息 MIME attachmentId 绑定，只返回允许类型、10 MiB内附件。")
         .quota("120/min")
@@ -126,6 +131,7 @@ public final class GmailCatalog implements PlatformCatalog {
 
   private static BuiltinOperation labelsList() {
     return operation("gmail.labels.list")
+        .requestExample(object("account", "support@example.invalid"))
         .summary("列出标签")
         .quota("120/min")
         .retries(3)
@@ -177,6 +183,12 @@ public final class GmailCatalog implements PlatformCatalog {
 
   private static BuiltinOperation messagesGet() {
     return operation("gmail.messages.get")
+        .requestExample(
+            object(
+                "account", "support@example.invalid",
+                "message_id", "18ce400010009abc",
+                "format", "metadata",
+                "metadata_headers", array("Subject", "From")))
         .summary("读取单封邮件")
         .quota("600/min")
         .retries(3)
@@ -259,6 +271,13 @@ public final class GmailCatalog implements PlatformCatalog {
 
   private static BuiltinOperation messagesList() {
     return operation("gmail.messages.list")
+        .requestExample(
+            object(
+                "account", "support@example.invalid",
+                "query", "subject:订单 newer_than:7d",
+                "max_results", 20,
+                "label_ids", array("INBOX"),
+                "include_spam_trash", false))
         .summary("按条件列出邮件")
         .quota("600/min")
         .retries(3)
@@ -370,6 +389,10 @@ public final class GmailCatalog implements PlatformCatalog {
 
   private static BuiltinOperation messagesRestoreFromSpam() {
     return operation("gmail.messages.restore_from_spam")
+        .requestExample(
+            object(
+                "account", "support@example.invalid",
+                "message_id", "18ce400010009abc"))
         .summary("测试邮箱垃圾邮件移回收件箱")
         .description("仅显式测试邮箱；校验实际身份和最新 SPAM 标签，仅移除 SPAM、添加 INBOX。")
         .sensitive(true)
@@ -426,6 +449,12 @@ public final class GmailCatalog implements PlatformCatalog {
 
   private static BuiltinOperation messagesSend() {
     return operation("gmail.messages.send")
+        .requestExample(
+            object(
+                "account", "support@example.invalid",
+                "to", array("buyer@example.invalid"),
+                "subject", "订单发货通知",
+                "body_text", "您好，您的订单已发货，请留意物流信息。"))
         .summary("发送邮件（不可撤回）")
         .description("直接以授权账号发出。属于高危操作，需单独授权。")
         .sensitive(true)
@@ -600,6 +629,7 @@ public final class GmailCatalog implements PlatformCatalog {
 
   private static BuiltinOperation profileGet() {
     return operation("gmail.profile.get")
+        .requestExample(object("account", "support@example.invalid"))
         .summary("读取实际授权邮箱身份")
         .quota("120/min")
         .retries(3)
@@ -752,7 +782,15 @@ public final class GmailCatalog implements PlatformCatalog {
                 "required",
                 array(),
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "account", "support@example.invalid",
+                        "subject", "订单",
+                        "unread", true,
+                        "include_details", true,
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",

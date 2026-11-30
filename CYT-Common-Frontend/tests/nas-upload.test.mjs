@@ -11,16 +11,21 @@ const upload = {
   http_method: 'PUT',
   tags: ['write', 'danger', 'raw_binary'],
 };
+const requestExample = { filename: 'orders.csv', folder: 'reports/2026-11' };
+
 test('upload examples use binary PUT and dedicated backend SDK methods', () => {
-  const http = callExample(upload, {}, 'http', 'https://gateway.example/api');
+  const http = callExample(upload, requestExample, 'http', 'https://gateway.example/api');
   assert.match(http, /--request PUT/);
-  assert.match(http, /filename=file.bin&folder=uploads/);
-  assert.match(http, /--data-binary '@file.bin'/);
+  assert.match(http, /filename=orders\.csv&folder=reports%2F2026-11/);
+  assert.match(http, /--data-binary '@orders\.csv'/);
   assert.doesNotMatch(http, /application\/json|POST|Idempotency/);
-  assert.match(callExample(upload, {}, 'python', 'https://gateway.example'), /upload_file\(/);
   assert.match(
-    callExample(upload, {}, 'typescript', 'https://gateway.example'),
-    /uploadFile\(stream/,
+    callExample(upload, requestExample, 'python', 'https://gateway.example'),
+    /upload_file\("orders\.csv", folder="reports\/2026-11"\)/,
+  );
+  assert.match(
+    callExample(upload, requestExample, 'typescript', 'https://gateway.example'),
+    /uploadFile\(stream, \{filename: "orders\.csv".*folder: "reports\/2026-11"/,
   );
 });
 
@@ -52,6 +57,7 @@ test('offline guide executes PUT binary examples and query parameter rendering',
         put: {
           'x-cyt-operation': upload.key,
           'x-cyt-transport': 'raw_binary',
+          'x-cyt-request-example': requestExample,
           parameters: [
             { name: 'filename', in: 'query', required: true, schema: { type: 'string' } },
           ],
@@ -73,6 +79,7 @@ test('offline guide executes PUT binary examples and query parameter rendering',
   byId('address').value = 'https://gateway.example';
   const context = vm.createContext({
     URL,
+    URLSearchParams,
     structuredClone,
     document: { getElementById: byId, createElement: element },
     navigator: { clipboard: { writeText: async () => {} } },
@@ -82,10 +89,11 @@ test('offline guide executes PUT binary examples and query parameter rendering',
   assert.equal(byId('endpoint').textContent, 'PUT ' + upload.path);
   assert.match(byId('schema').textContent, /filename/);
   assert.match(byId('sample').textContent, /--request PUT/);
+  assert.match(byId('sample').textContent, /filename=orders\.csv&folder=reports%2F2026-11/);
   byId('language').value = 'python';
   vm.runInContext('renderSample()', context);
-  assert.match(byId('sample').textContent, /upload_file\(/);
+  assert.match(byId('sample').textContent, /upload_file\("orders\.csv", folder="reports\/2026-11"\)/);
   byId('language').value = 'typescript';
   vm.runInContext('renderSample()', context);
-  assert.match(byId('sample').textContent, /uploadFile\(stream/);
+  assert.match(byId('sample').textContent, /uploadFile\(stream, \{filename: "orders\.csv".*folder: "reports\/2026-11"/);
 });

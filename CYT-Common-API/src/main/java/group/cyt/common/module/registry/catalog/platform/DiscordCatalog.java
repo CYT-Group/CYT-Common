@@ -44,6 +44,7 @@ public final class DiscordCatalog implements PlatformCatalog {
 
   private static BuiltinOperation identityGet() {
     return operation("discord.identity.get")
+        .requestExample(object("account", "default", "refresh", false))
         .summary("验证机器人身份")
         .description("验证机器人身份")
         .quota("120/min")
@@ -106,6 +107,7 @@ public final class DiscordCatalog implements PlatformCatalog {
 
   private static BuiltinOperation accountsList() {
     return operation("discord.accounts.list")
+        .requestExample(object("account", "default", "refresh", false))
         .summary("发现已登记的机器人账号（不返回凭据）")
         .description("发现已登记的机器人账号（不返回凭据）")
         .quota("120/min")
@@ -163,6 +165,7 @@ public final class DiscordCatalog implements PlatformCatalog {
 
   private static BuiltinOperation guildsList() {
     return operation("discord.guilds.list")
+        .requestExample(object("account", "default", "refresh", false))
         .summary("列出已加入的服务器")
         .description("列出已加入的服务器")
         .quota("120/min")
@@ -220,6 +223,7 @@ public final class DiscordCatalog implements PlatformCatalog {
 
   private static BuiltinOperation botsList() {
     return operation("discord.bots.list")
+        .requestExample(object("guild_id", "100000000000000001", "refresh", false))
         .summary("列出服务器机器人托管角色")
         .description("列出服务器机器人托管角色")
         .quota("120/min")
@@ -281,6 +285,7 @@ public final class DiscordCatalog implements PlatformCatalog {
 
   private static BuiltinOperation channelsList() {
     return operation("discord.channels.list")
+        .requestExample(object("guild_id", "100000000000000001", "refresh", false))
         .summary("列出服务器频道")
         .description("列出服务器频道")
         .quota("120/min")
@@ -342,6 +347,7 @@ public final class DiscordCatalog implements PlatformCatalog {
 
   private static BuiltinOperation channelsGet() {
     return operation("discord.channels.get")
+        .requestExample(object("channel_id", "100000000000000002", "refresh", false))
         .summary("读取频道及所属服务器")
         .description("读取频道及所属服务器")
         .quota("120/min")
@@ -411,6 +417,12 @@ public final class DiscordCatalog implements PlatformCatalog {
 
   private static BuiltinOperation threadsList() {
     return operation("discord.threads.list")
+        .requestExample(
+            object(
+                "channel_id", "100000000000000002",
+                "guild_id", "100000000000000001",
+                "archived", false,
+                "limit", 25))
         .summary("读取论坛活动和归档帖子")
         .description("读取论坛活动和归档帖子")
         .quota("120/min")
@@ -482,6 +494,12 @@ public final class DiscordCatalog implements PlatformCatalog {
 
   private static BuiltinOperation messagesList() {
     return operation("discord.messages.list")
+        .requestExample(
+            object(
+                "channel_id", "100000000000000002",
+                "before", "100000000000000003",
+                "limit", 20,
+                "preview", true))
         .summary("分页读取频道或帖子消息")
         .description("分页读取频道或帖子消息")
         .quota("120/min")
@@ -565,6 +583,10 @@ public final class DiscordCatalog implements PlatformCatalog {
 
   private static BuiltinOperation messagesGet() {
     return operation("discord.messages.get")
+        .requestExample(
+            object(
+                "channel_id", "100000000000000002",
+                "message_id", "100000000000000003"))
         .summary("读取原消息及回复上下文")
         .description("读取原消息及回复上下文")
         .quota("120/min")
@@ -636,6 +658,7 @@ public final class DiscordCatalog implements PlatformCatalog {
 
   private static BuiltinOperation eventsList() {
     return operation("discord.events.list")
+        .requestExample(object("account", "default", "after", 120, "limit", 20))
         .summary("读取持久化实时消息及私信事件")
         .description("读取持久化实时消息及私信事件")
         .quota("120/min")
@@ -707,6 +730,14 @@ public final class DiscordCatalog implements PlatformCatalog {
 
   private static BuiltinOperation messagesSend() {
     return operation("discord.messages.send")
+        .requestExample(
+            object(
+                "channel_id", "100000000000000002",
+                "guild_id", "100000000000000001",
+                "content", "补货通知已更新，请查看工单。",
+                "nonce", "202611010001",
+                "reply_to", "100000000000000003",
+                "confirm", true))
         .summary("确认后发送机器人消息")
         .description("确认后发送机器人消息")
         .quota("120/min")

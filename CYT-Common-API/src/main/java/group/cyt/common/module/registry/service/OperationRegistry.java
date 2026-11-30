@@ -190,6 +190,8 @@ public class OperationRegistry {
     schema.put("additionalProperties", false);
     ObjectNode props = schema.putObject("properties");
     ArrayNode required = schema.putArray("required");
+    ObjectNode requestExample = JsonUtils.MAPPER.createObjectNode();
+    boolean completeExample = true;
     for (Object v :
         JsonUtils.list(JsonUtils.parse(JsonUtils.str(row, "params_schema_json", "[]")))) {
       var p = JsonUtils.map(v);
@@ -204,10 +206,17 @@ public class OperationRegistry {
               : type.equals("float") ? "number" : type.equals("bool") ? "boolean" : type);
       if (p.containsKey("default") && p.get("default") != null)
         field.set("default", JsonUtils.tree(p.get("default")));
+      if (p.get("example") != null)
+        requestExample.set(name, JsonUtils.tree(p.get("example")));
       field.put("description", JsonUtils.str(p, "description"));
       props.set(name, field);
-      if (JsonUtils.bool(p.get("required"))) required.add(name);
+      if (JsonUtils.bool(p.get("required"))) {
+        required.add(name);
+        if (!requestExample.has(name) && !field.has("default")) completeExample = false;
+      }
     }
+    if (completeExample && !requestExample.isEmpty())
+      schema.putArray("examples").add(requestExample);
     return new OperationDefinition(
         key,
         key.split("\\.")[0],

@@ -117,6 +117,16 @@ public final class DocusignCatalog implements PlatformCatalog {
 
   private static BuiltinOperation envelopesCreate() {
     return operation("docusign.envelopes.create")
+        .requestExample(
+            object(
+                "template_id", "84ed6000-6f1b-4b5f-85c8-bb82f4840101",
+                "template_roles", array(
+                    object(
+                        "role_name", "signer",
+                        "email", "buyer@example.invalid",
+                        "name", "Example Buyer")),
+                "email_subject", "请签署订单确认单",
+                "status", "created"))
         .summary("创建并发送信封（模板或直接传文件）")
         .description(
             "用 template_id + template_roles，或 documents + recipients。status=sent 会立即发信给签署人。")
@@ -364,6 +374,7 @@ public final class DocusignCatalog implements PlatformCatalog {
 
   private static BuiltinOperation envelopesGet() {
     return operation("docusign.envelopes.get")
+        .requestExample(object("envelope_id", "b74c6000-2e42-4cff-9095-9233ea7c0101"))
         .summary("查询单个信封状态与签署人进度")
         .quota("120/min")
         .since("2026-10")
@@ -424,6 +435,12 @@ public final class DocusignCatalog implements PlatformCatalog {
 
   private static BuiltinOperation envelopesList() {
     return operation("docusign.envelopes.list")
+        .requestExample(
+            object(
+                "from_date", "2026-11-01T00:00:00Z",
+                "to_date", "2026-11-02T00:00:00Z",
+                "status", "completed",
+                "page_size", 20))
         .summary("按日期/状态列出信封")
         .since("2026-10")
         .category("信封")
@@ -519,6 +536,10 @@ public final class DocusignCatalog implements PlatformCatalog {
 
   private static BuiltinOperation envelopesVoid() {
     return operation("docusign.envelopes.void")
+        .requestExample(
+            object(
+                "envelope_id", "b74c6000-2e42-4cff-9095-9233ea7c0101",
+                "reason", "协议内容已更新，原签署单作废"))
         .summary("作废信封（不可撤销）")
         .description("作废后签署链接失效。属于高危操作，需要单独授权，且会写入审计。")
         .quota("10/min")
@@ -576,6 +597,7 @@ public final class DocusignCatalog implements PlatformCatalog {
 
   private static BuiltinOperation templatesList() {
     return operation("docusign.templates.list")
+        .requestExample(object("page_size", 20, "start_position", 0))
         .summary("列出可用模板")
         .since("2026-10")
         .category("模板")
@@ -627,6 +649,10 @@ public final class DocusignCatalog implements PlatformCatalog {
 
   private static BuiltinOperation testingAdvance() {
     return operation("docusign.testing.advance")
+        .requestExample(
+            object(
+                "envelope_id", "b74c6000-2e42-4cff-9095-9233ea7c0101",
+                "status", "sent"))
         .summary("【仅模拟模式】推进信封状态，用于验证回调流程")
         .description("真实模式下调用会返回 not_configured。")
         .quota("120/min")
@@ -787,7 +813,14 @@ public final class DocusignCatalog implements PlatformCatalog {
                 "additionalProperties",
                 false,
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "from_date", "2026-11-01T00:00:00Z",
+                        "to_date", "2026-11-02T00:00:00Z",
+                        "status", "completed",
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",
@@ -839,7 +872,11 @@ public final class DocusignCatalog implements PlatformCatalog {
                 "additionalProperties",
                 false,
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",

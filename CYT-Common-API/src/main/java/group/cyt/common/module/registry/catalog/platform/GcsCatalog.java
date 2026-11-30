@@ -70,6 +70,7 @@ public final class GcsCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsDelete() {
     return operation("gcs.objects.delete")
+        .requestExample(object("path", "reports/2026-11/orders.csv", "bucket", "example-reports"))
         .summary("删除对象（不可恢复）")
         .description("直接删除，没有回收站。高危操作，需单独授权。")
         .quota("30/min")
@@ -122,6 +123,7 @@ public final class GcsCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsGetMetadata() {
     return operation("gcs.objects.get_metadata")
+        .requestExample(object("path", "reports/2026-11/orders.csv", "bucket", "example-reports"))
         .summary("对象元信息")
         .quota("300/min")
         .retries(3)
@@ -173,6 +175,12 @@ public final class GcsCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsList() {
     return operation("gcs.objects.list")
+        .requestExample(
+            object(
+                "prefix", "reports/2026-11/",
+                "bucket", "example-reports",
+                "page_size", 20,
+                "delimiter", "/"))
         .summary("按前缀列出对象")
         .quota("120/min")
         .retries(3)
@@ -350,6 +358,12 @@ public final class GcsCatalog implements PlatformCatalog {
 
   private static BuiltinOperation objectsUpload() {
     return operation("gcs.objects.upload")
+        .requestExample(
+            object(
+                "path", "reports/2026-11/orders.csv",
+                "bucket", "example-reports",
+                "content_text", "order_id,status\n10001,shipped\n",
+                "content_type", "text/csv"))
         .summary("上传对象")
         .timeout(120)
         .since("2026-10")
@@ -599,7 +613,14 @@ public final class GcsCatalog implements PlatformCatalog {
                 "required",
                 array(),
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "prefix", "reports/2026-11/",
+                        "bucket", "example-reports",
+                        "delimiter", "/",
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",

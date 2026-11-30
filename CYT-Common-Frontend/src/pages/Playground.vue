@@ -44,19 +44,18 @@ function reset() {
   result.value = undefined;
   idempotency.value = '';
 }
-watch(operation, reset);
+watch(selected, reset);
 onMounted(async () => {
   await load();
   if (operation.value && !route.query.direction)
     direction.value =
       data.value?.operations.find((o) => o.key === operation.value)?.integration_kind ||
       'third_party';
+  if (!operation.value) operation.value = operations.value[0]?.key || '';
   const response = await run(api.systems);
   systems.value = response?.systems.filter((s) => s.enabled) || [];
   system.value =
     systems.value.find((s) => s.key === route.query.system)?.key || systems.value[0]?.key || '';
-  if (!operation.value) operation.value = operations.value[0]?.key || '';
-  else reset();
 });
 async function execute() {
   if (selected.value?.transport === 'raw_binary') {
@@ -143,12 +142,14 @@ async function execute() {
               type="info"
               :closable="false" /><el-tabs v-model="active" style="margin-top: 22px"
               ><el-tab-pane label="请求参数" name="parameters"
-                ><el-alert
-                  v-if="selected?.transport === 'raw_binary'"
-                  title="PUT 原始文件上传"
-                  description="filename、folder、key、bucket 是 query 参数。请在业务后端使用文件流和准确 Content-Length 调用；不支持 JSON、multipart 或 chunked。业务 Key 仅保存在后端。"
-                  type="info"
-                  :closable="false" />
+                ><template v-if="selected?.transport === 'raw_binary'">
+                  <el-alert
+                    title="PUT 原始文件上传"
+                    description="以下为 Query 参数示例。由业务后端发送原始文件流并提供准确的 Content-Length。业务 Key 仅保存在后端。"
+                    type="info"
+                    :closable="false" />
+                  <JsonViewer :value="operationExample(selected)" />
+                </template>
                 <el-input
                   v-else
                   v-model="params"

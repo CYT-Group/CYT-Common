@@ -47,6 +47,7 @@ public final class JudgemeCatalog implements PlatformCatalog {
 
   private static BuiltinOperation reviewsList() {
     return operation("judgeme.reviews.list")
+        .requestExample(object("account", "default", "limit", 20))
         .summary("读取 Judge.me 评价")
         .description("只读拉取、账号独立路由、标准分页；缺授权明确失败，不返回模拟数据。")
         .quota("30/min")
@@ -100,6 +101,7 @@ public final class JudgemeCatalog implements PlatformCatalog {
 
   private static BuiltinOperation repliesList() {
     return operation("judgeme.replies.list")
+        .requestExample(object("account", "default", "limit", 20))
         .summary("读取 Judge.me 公开回复与状态")
         .description("官方公开评价组件 JSON 分页。公开 UUID 与管理 API 评论 ID 不同；不提供回复时间，未返回的评价不能判为未回复。")
         .quota("30/min")
@@ -153,6 +155,12 @@ public final class JudgemeCatalog implements PlatformCatalog {
 
   private static BuiltinOperation reviewsReply() {
     return operation("judgeme.reviews.reply")
+        .requestExample(
+            object(
+                "review_id", 10001,
+                "body", "感谢您的反馈！我们已记录您提到的问题。",
+                "send_reply_email", false,
+                "confirm", true))
         .summary("确认后公开回复 Judge.me 评价")
         .description(
             "按 account 解析店铺私有 Token，使用 Judge.me 评论 ID 公开回复。confirm=true 才发布；默认不发送通知邮件。使用稳定幂等键；超时后先核对平台，禁止自动重发。评论列表不返回回复，调用方应在明确成功后保存已回复状态。")
@@ -268,7 +276,12 @@ public final class JudgemeCatalog implements PlatformCatalog {
                 "required",
                 array(),
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "account", "default",
+                        "page_size", 20,
+                        "max_items", 100,
+                        "max_pages", 5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",

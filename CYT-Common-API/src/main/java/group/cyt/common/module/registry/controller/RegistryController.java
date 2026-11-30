@@ -235,6 +235,9 @@ public class RegistryController {
       var upload = JsonUtils.map(item.get("put"));
       upload.put("x-cyt-transport", op.transport());
       upload.put("x-cyt-sensitive", true);
+      var requestExample = op.schema().path("examples").path(0);
+      if (requestExample.isObject())
+        upload.put("x-cyt-request-example", requestExample);
       var parameters = new ArrayList<Object>();
       op.schema()
           .path("properties")

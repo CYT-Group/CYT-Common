@@ -157,6 +157,10 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation attendeesAdd() {
     return operation("wecom.attendees.add")
+        .requestExample(
+            object(
+                "schedule_id", "sch_example_20261101",
+                "attendees", array(object("userid", "example_userid"))))
         .summary("新增日程参与者")
         .quota("120/min")
         .since("2026-10")
@@ -247,6 +251,10 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation attendeesRemove() {
     return operation("wecom.attendees.remove")
+        .requestExample(
+            object(
+                "schedule_id", "sch_example_20261101",
+                "attendees", array(object("userid", "example_userid"))))
         .summary("删除日程参与者")
         .quota("120/min")
         .since("2026-10")
@@ -337,6 +345,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation authAccessToken() {
     return operation("wecom.auth.access_token")
+        .requestExample(object("refresh", 0))
         .summary("获取应用 access_token")
         .description(
             "返回当前应用的平台 access_token（有效期 7200 秒）。⚠️ 这个操作会把平台凭据原样返回给调用方，破坏网关的凭据隔离，因此默认敏感：需要在「授权管理」里显式勾选，且每次调用都会审计。只在手工调试 / 少数必须持有 token 的场景使用，业务调用请让网关自己管 token。")
@@ -397,6 +406,12 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation calendarsCreate() {
     return operation("wecom.calendars.create")
+        .requestExample(
+            object(
+                "summary", "售后排班",
+                "color", "#5856D6",
+                "description", "用于记录售后值班和交接",
+                "shares", array(object("userid", "example_userid"))))
         .summary("创建日历")
         .description(
             "企微已取消「日历列表」接口，日历 ID 只能由本接口创建后返回，调用方必须自行保存。只有本应用创建的日历下的日程才读得到。set_as_default=1 可让后续建日程省略 cal_id。agentid 是旧第三方多应用套件字段；本网关是自建应用，已从凭据自动确定，故不暴露给调用方。")
@@ -637,6 +652,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation calendarsDelete() {
     return operation("wecom.calendars.delete")
+        .requestExample(object("cal_id", "cal_example_20261101"))
         .summary("删除日历")
         .description("日历下的日程需先删掉，否则上游会拒绝。")
         .quota("30/min")
@@ -680,6 +696,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation calendarsGetMany() {
     return operation("wecom.calendars.get_many")
+        .requestExample(object("cal_id_list", array("cal_example_20261101")))
         .summary("查询日历详情")
         .description("按 cal_id_list 查详情（不是列表接口，企微没有枚举能力），一次最多 1000 个。")
         .quota("300/min")
@@ -736,6 +753,11 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation calendarsUpdate() {
     return operation("wecom.calendars.update")
+        .requestExample(
+            object(
+                "cal_id", "cal_example_20261101",
+                "summary", "售后排班与交接",
+                "color", "#5856D6"))
         .summary("更新日历")
         .description("企微更新日历是覆盖式，不是增量式；summary / color 必须一起传。skip_public_range=1 可保留原公开范围。")
         .quota("30/min")
@@ -908,6 +930,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation directoryDepartments() {
     return operation("wecom.directory.departments")
+        .requestExample(object("department_ids", array(2), "app", null))
         .summary("查询部门列表（按 ID / 路径 / 名称，单个/多个）")
         .description(
             "查询企业部门。不传任何条件返回整个部门树。\n三种查法（可叠加）：\n- department_ids：按 ID 查（知道 ID 的老调用方），不存在的在 missing_departments 里列出；\n- paths：不知道 ID 时用这个——含 / 按完整路径精确匹配（如「畅韵科技/采购部」），不含 / 按部门名称精确匹配，同名部门全部命中（resolved_paths 里能看到命中了哪些），查不到的在 missing_paths 里列出。\n每个部门带完整层级路径 path，调用方不用自己按 parentid 拼树。")
@@ -1086,6 +1109,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation directoryList() {
     return operation("wecom.directory.list")
+        .requestExample(object("department_id", 2, "fetch_child", 1, "app", null))
         .summary("获取企业通讯录（部门树 + 全员）")
         .description(
             "一次拉全企业通讯录：部门树 + 成员列表，字段已规范化（见下）。配了通讯录 Secret（WEWORK_CONTACT_SECRET）走 user/list 快路径，一次拿全量；没配则用应用 Secret：先 simplelist 再逐人补详情，组织大了会明显变慢（与 Portal 现网相同）。部门树始终返回全量——成员的 department_names / path 依赖完整树解析；department_id + fetch_child 只圈定成员范围。响应里的 mode 标注本次实际走了哪条路径，排查慢/权限问题时先看它。已做连接池复用 + 补详情并发（20），同样的参数 60 秒内直接返回缓存，不会重复打上游。配额只有 10/min：应用 Secret 路径一次调用会放大成 1+N 次上游请求，别当热接口用。\n规范化说明（三个通讯录操作一致）：\n- 成员：userid / name / alias / position / department_ids（主部门排第一）/ main_department / main_department_name / department_names / mobile / telephone / email / avatar / status（上游原值）/ active（1=已激活 的布尔）\n- 部门：id / name / parent_id / path（完整层级路径，如「畅韵科技/运营部/亚马逊运营部」）/ order\n- 上游噪音字段（errcode/extattr/external_profile/hide_mobile 等）不透传；需要时再申请加，避免 schema 被上游接口形状牵着走")
@@ -1309,6 +1333,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation directoryUsers() {
     return operation("wecom.directory.users")
+        .requestExample(object("userids", array("example_userid"), "app", null))
         .summary("查询成员（按账号或按部门，均支持单个/多个）")
         .description(
             "查询企业成员，返回规范化字段（见 wecom.directory.list 的字段说明）。\n两种查法二选一：\n① userids 按账号查（单个/多个，一次最多 100 个，不存在的账号在 missing 里列出）；\n② 按部门查（单个/多个）：department_ids 按 ID、paths 按路径/名称（不知道 ID 时用，写法同 wecom.directory.departments），两者可叠加；fetch_child=1 递归子部门。\n多个部门/账号会并发查上游，结果按 userid 去重。同样的参数 60 秒内直接返回缓存，不会重复打上游。\n配额只有 10/min：按账号查是逐人调上游，别当热接口用。\nmode 标注本次走的路径（contact_secret 快 / app_secret_simplelist / user_get 逐人）。")
@@ -1856,6 +1881,15 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation schedulesBatchCreate() {
     return operation("wecom.schedules.batch_create")
+        .requestExample(
+            object(
+                "items", array(
+                    object(
+                        "summary", "售后交接",
+                        "cal_id", "cal_example_20261101",
+                        "start_at", "2026-11-01T10:00:00+08:00",
+                        "end_at", "2026-11-01T11:00:00+08:00")),
+                "concurrency", 2))
         .summary("批量创建日程（部分成功不回滚）")
         .description(
             "一次最多 100 条，默认并发 3。返回 created / failed / summary，失败的不会影响成功的（企微没有事务），按 index 对应回你的入参顺序。")
@@ -1928,6 +1962,13 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation schedulesCopy() {
     return operation("wecom.schedules.copy")
+        .requestExample(
+            object(
+                "schedule_id", "sch_example_20261101",
+                "cal_id", "cal_example_20261101",
+                "summary", "售后交接（下次）",
+                "start_at", "2026-11-02T10:00:00+08:00",
+                "end_at", "2026-11-02T11:00:00+08:00"))
         .summary("复制日程（可换日历 / 换时间）")
         .description("保留标题、描述、地点、参与人；不填 cal_id 就复制到原日历，不填 start_at/end_at 就沿用原时间（常用于「每周例会」快速建下一次）。")
         .since("2026-10")
@@ -2020,6 +2061,14 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation schedulesCreate() {
     return operation("wecom.schedules.create")
+        .requestExample(
+            object(
+                "cal_id", "cal_example_20261101",
+                "summary", "售后交接",
+                "description", "同步待处理工单",
+                "start_at", "2026-11-01T10:00:00+08:00",
+                "end_at", "2026-11-01T11:00:00+08:00",
+                "attendees", array(object("userid", "example_userid"))))
         .summary("创建日程")
         .description(
             "在指定日历下建日程。admins 必须同时出现在 attendees 中（网关已做 422 前置校验）。cal_id 必须是本应用创建的日历；省略则落到应用默认日历。agentid 是旧第三方多应用套件字段；自建应用场景由网关凭据自动确定，故不暴露。")
@@ -2381,6 +2430,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation schedulesDelete() {
     return operation("wecom.schedules.delete")
+        .requestExample(object("schedule_id", "sch_example_20261101"))
         .summary("删除日程")
         .quota("120/min")
         .since("2026-10")
@@ -2427,6 +2477,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation schedulesGetMany() {
     return operation("wecom.schedules.get_many")
+        .requestExample(object("schedule_id_list", array("sch_example_20261101")))
         .summary("获取日程详情")
         .quota("300/min")
         .retries(3)
@@ -2484,6 +2535,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation schedulesList() {
     return operation("wecom.schedules.list")
+        .requestExample(object("cal_id", "cal_example_20261101", "offset", 0, "limit", 20))
         .summary("获取日历下的日程列表")
         .description("仅可读本应用创建的日历。用 offset/limit 翻页，返回空列表表示已到末尾。被取消的日程也会返回，调用方需检查 status。")
         .quota("300/min")
@@ -2586,6 +2638,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation schedulesListAll() {
     return operation("wecom.schedules.list_all")
+        .requestExample(object("cal_id", "cal_example_20261101", "page_size", 20, "max_items", 100))
         .summary("拉完一个日历下的所有日程（自动翻页）")
         .description(
             "不用自己 while offset，网关自动翻页并聚合成一个数组。默认 2000 条上限，超过会报 WECOM_TOO_MANY_ITEMS —— 避免一个巨型日历把内存拉爆。")
@@ -2661,6 +2714,12 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation schedulesUpdate() {
     return operation("wecom.schedules.update")
+        .requestExample(
+            object(
+                "schedule_id", "sch_example_20261101",
+                "summary", "售后交接（改期）",
+                "start_at", "2026-11-01T10:00:00+08:00",
+                "end_at", "2026-11-01T11:00:00+08:00"))
         .summary("更新日程")
         .description(
             "企微更新是覆盖式，且不可更新组织者和所属日历。重复日程：op_mode=0 改全部；1 仅改这一次；2 改此后全部；后两种必须给 op_start_time（原周期实例的开始时间）。")
@@ -3036,6 +3095,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation usersGet() {
     return operation("wecom.users.get")
+        .requestExample(object("userid", "example_userid"))
         .summary("查询成员信息")
         .quota("300/min")
         .retries(3)
@@ -3079,6 +3139,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation usersResolveCode() {
     return operation("wecom.users.resolve_code")
+        .requestExample(object("code", "EXAMPLE_OAUTH_AUTHORIZATION_CODE"))
         .summary("网页授权 code 换 userid")
         .quota("120/min")
         .since("2026-10")
@@ -3853,7 +3914,7 @@ public final class WecomCatalog implements PlatformCatalog {
                         "template",
                         "demo-expense",
                         "applicant",
-                        "fixture-user",
+                        "example_userid",
                         "fields",
                         object("事由", "购买办公用品", "金额", "99.50", "费用类型", "办公")))))
         .review(
@@ -4039,7 +4100,7 @@ public final class WecomCatalog implements PlatformCatalog {
                         "template",
                         "demo-expense",
                         "applicant",
-                        "fixture-user",
+                        "example_userid",
                         "fields",
                         object("事由", "购买办公用品", "金额", "99.50", "费用类型", "办公"),
                         "request_id",
@@ -4348,7 +4409,7 @@ public final class WecomCatalog implements PlatformCatalog {
                 "required",
                 array("third_no"),
                 "examples",
-                array(object("third_no", "fixture-third-001"))))
+                array(object("third_no", "APPROVAL-20261101-001"))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/wecom/approval/WecomApprovalService.java",
@@ -4401,9 +4462,9 @@ public final class WecomCatalog implements PlatformCatalog {
                 array(
                     object(
                         "template_id",
-                        "fixture-engine-template",
+                        "APPROVAL_ENGINE_TEMPLATE_ID",
                         "third_no",
-                        "fixture-third-001",
+                        "APPROVAL-20261101-001",
                         "fields",
                         object("事由", "示例")))))
         .review(
@@ -4508,7 +4569,7 @@ public final class WecomCatalog implements PlatformCatalog {
                 "required",
                 array("filename", "content_base64"),
                 "examples",
-                array(object("filename", "fixture.txt", "content_base64", "Zml4dHVyZQ=="))))
+                array(object("filename", "purchase-note.txt", "content_base64", "QXBwcm92YWwgYXR0YWNobWVudCBleGFtcGxlCg=="))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/wecom/approval/WecomApprovalService.java",
@@ -4556,7 +4617,7 @@ public final class WecomCatalog implements PlatformCatalog {
                 "required",
                 array("file_id"),
                 "examples",
-                array(object("file_id", "mock-file-fixture"))))
+                array(object("file_id", "MEDIA_ID_FROM_UPLOAD"))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/wecom/approval/WecomApprovalService.java",
@@ -4614,7 +4675,10 @@ public final class WecomCatalog implements PlatformCatalog {
                 "required",
                 array(),
                 "examples",
-                array(object())))
+                array(
+                    object(
+                        "after_id", 1000,
+                        "limit", 20))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/wecom/approval/WecomApprovalService.java",
@@ -4755,7 +4819,7 @@ public final class WecomCatalog implements PlatformCatalog {
                 "required",
                 array("userid"),
                 "examples",
-                array(object("userid", "fixture-user"))))
+                array(object("userid", "example_userid"))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/wecom/approval/WecomApprovalService.java",
@@ -4823,7 +4887,7 @@ public final class WecomCatalog implements PlatformCatalog {
                 array(
                     object(
                         "userid",
-                        "fixture-user",
+                        "example_userid",
                         "vacation_id",
                         1,
                         "remaining",
@@ -4833,7 +4897,7 @@ public final class WecomCatalog implements PlatformCatalog {
                         "confirm",
                         true,
                         "request_id",
-                        "vacation-set-fixture"))))
+                        "vacation-balance-20261101-001"))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/wecom/approval/WecomApprovalService.java",
@@ -4984,6 +5048,7 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation hrGetFields() {
     return operation("wecom.hr.get_fields")
+        .requestExample(object("app", "portal"))
         .summary("读取企微花名册字段配置")
         .description("只读指定字段；需花名册权限。密钥及 token 由网关持有，字段值不记入调用摘要。")
         .quota("300/min")
@@ -5025,6 +5090,11 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation hrGetStaffInfo() {
     return operation("wecom.hr.get_staff_info")
+        .requestExample(
+            object(
+                "userid", "example_userid",
+                "fieldids", array(object("fieldid", 1, "sub_idx", 0)),
+                "app", null))
         .summary("读取员工指定花名册字段")
         .description("只读指定字段；需花名册权限。密钥及 token 由网关持有，字段值不记入调用摘要。")
         .quota("300/min")
