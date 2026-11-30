@@ -1,7 +1,9 @@
 package group.cyt.common;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -276,7 +278,8 @@ class WecomMemberSearchTest {
     var sampleResult = JsonUtils.tree(docs.response(op)).at("/examples/0");
     assertEquals(PATH, op.path());
 
-    var settings = new GatewaySettings(new MockEnvironment().withProperty("MOCK_ALL", "true"));
+    var env = new MockEnvironment().withProperty("MOCK_ALL", "true");
+    var settings = new GatewaySettings(env);
     var auth = new AuthenticationService(settings, store);
     var dispatcher =
         new AdapterDispatcher(
@@ -293,6 +296,8 @@ class WecomMemberSearchTest {
             Map.of("id", 1, "system", "oa", "secret_hash", JsonUtils.sha("member-search-test")));
     when(store.rows("SELECT * FROM gateway_grant WHERE system=?", "oa"))
         .thenReturn(List.of(Map.of("operation_pattern", OPERATION, "effect", "allow")));
+    when(store.rows("SELECT key FROM gateway_system WHERE enabled=true ORDER BY id"))
+        .thenReturn(List.of(Map.of("key", "oa"), Map.of("key", "cs")));
     try (var quota = new QuotaService(settings)) {
       var executor =
           new GatewayExecutor(
@@ -321,6 +326,28 @@ class WecomMemberSearchTest {
                 .getResponse();
         assertEquals(
             sampleResult, JsonUtils.MAPPER.readTree(response.getContentAsByteArray()).path("data"));
+        var readiness = get("/admin/api/simulate/readiness").param("operation", OPERATION);
+        mvc.perform(readiness)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.mock").value(true))
+            .andExpect(jsonPath("$.blockers").isEmpty());
+        env.setProperty("MOCK_ALL", "false");
+        mvc.perform(readiness)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.mock").value(false))
+            .andExpect(jsonPath("$.blockers").isEmpty());
+        when(credentials.resolve("WEWORK_APP_OA_AGENT_ID", "oa")).thenReturn("");
+        mvc.perform(readiness)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.blockers.oa").value(containsString("AgentId")))
+            .andExpect(jsonPath("$.blockers.cs").doesNotExist());
+        when(credentials.resolve("WEWORK_APP_OA_SECRET", "oa")).thenReturn("");
+        when(credentials.required("WEWORK_SECRET", "oa"))
+            .thenThrow(GatewayException.config("缺少凭据: WEWORK_SECRET"));
+        mvc.perform(readiness)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.blockers.oa").value(containsString("WEWORK_SECRET")));
+        env.setProperty("MOCK_ALL", "true");
         mvc.perform(
                 post(PATH)
                     .header("Authorization", "Bearer " + API_KEY)

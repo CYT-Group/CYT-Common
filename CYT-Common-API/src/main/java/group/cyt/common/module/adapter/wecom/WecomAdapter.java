@@ -62,6 +62,12 @@ public class WecomAdapter implements PlatformAdapter {
     return platform.equals("wecom");
   }
 
+  @Override
+  public void checkSimulationConfiguration(OperationDefinition op, String system) {
+    Context c = context(Map.of(), system);
+    if (op.key().equals("wecom.directory.search_users")) requireSearchAgent(c);
+  }
+
   public Object invoke(OperationDefinition op, Map<String, Object> p, String system) {
     Context c = context(p, system);
     String key = op.key().substring(6);
@@ -446,9 +452,13 @@ public class WecomAdapter implements PlatformAdapter {
     }
   }
 
+  private void requireSearchAgent(Context c) {
+    if (c.agent() <= 0) throw GatewayException.config("企业微信成员搜索需要配置自建应用的 AgentId");
+  }
+
   private Object searchDirectoryUsers(Context c, Map<String, Object> p) {
     String keyword = WecomMemberSearch.keyword(p);
-    if (c.agent() <= 0) throw GatewayException.config("企业微信成员搜索需要配置自建应用的 AgentId");
+    requireSearchAgent(c);
     // 只用自建应用凭据。通讯录同步 Secret 的权限范围可能更大。
     var scope = memberSearchGet(c, "/agent/get", Map.of("agentid", c.agent()));
     var tags = readDirectoryBatch(directoryIds(JsonUtils.at(scope, "allow_tags.tagid")),

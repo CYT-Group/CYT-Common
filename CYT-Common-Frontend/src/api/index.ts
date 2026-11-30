@@ -47,7 +47,8 @@ export const api = {
     download(`${base}/export/calls.csv`, 'cyt-common-calls.csv', params),
   registry: () => get<{ operations: Operation[] }>(`${base}/registry`),
   platforms: () => get<{ platforms: Platform[] }>(`${base}/platforms`),
-  systems: () => get<{ systems: SystemItem[] }>(`${base}/systems`),
+  systems: (silentError = false) =>
+    get<{ systems: SystemItem[] }>(`${base}/systems`, undefined, { silentError }),
   createSystem: (body: unknown) => post(`${base}/systems`, body),
   toggleSystem: (key: string) => post(`${base}/systems/${encodeURIComponent(key)}/toggle`),
   keys: (key: string) =>
@@ -74,7 +75,8 @@ export const api = {
   deleteGrant: (id: number) => remove(`${base}/grants/${id}`),
   effective: (system: string) =>
     get<{ operations: GrantDecision[] }>(`${base}/effective/${encodeURIComponent(system)}`),
-  accessMatrix: () => get<{ systems: CallerAccess[] }>(`${base}/access-matrix`),
+  accessMatrix: () =>
+    get<{ systems: CallerAccess[] }>(`${base}/access-matrix`, undefined, { silentError: true }),
   toggleGrant: (system: string, operation: string, enabled: boolean, confirm_sensitive = false) =>
     post(`${base}/grants/toggle`, { system, operation, enabled, confirm_sensitive }),
   previewGrantBatch: (body: GrantBatchRequest) =>
@@ -116,6 +118,21 @@ export const api = {
   deleteSecret: (env: string, name: string) =>
     remove(`${base}/environments/${encodeURIComponent(env)}/secrets/${encodeURIComponent(name)}`),
   simulate: (body: unknown) => post<Record<string, unknown>>(`${base}/simulate`, body),
+  simulateForPlayground: (body: unknown) =>
+    post<{ ok: boolean; error?: { type?: string; message?: string } }>(`${base}/simulate`, body, {
+      silentError: true,
+      validateStatus: (status) =>
+        (status >= 200 && status < 300) || (status >= 400 && status !== 401),
+    }).catch(() => ({
+      ok: false,
+      error: { type: 'transport_error', message: '未收到接口响应，请先查看调用记录。' },
+    })),
+  simulationReadiness: (operation: string) =>
+    get<{ mock: boolean; blockers: Record<string, string> }>(
+      `${base}/simulate/readiness`,
+      { operation },
+      { silentError: true },
+    ),
   modules: () => get<{ items: PlatformModule[] }>(`${base}/modules`),
   customApis: () => get<{ items: CustomApi[] }>(`${base}/custom-apis`),
   customApiPreflight: (id: number) =>

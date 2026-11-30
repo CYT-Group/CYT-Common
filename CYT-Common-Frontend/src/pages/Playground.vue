@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { CaretRight, Refresh } from '@element-plus/icons-vue';
-import { ElMessage } from 'element-plus';
+import { CaretRight, CircleCheck, InfoFilled, Refresh } from '@element-plus/icons-vue';
 import { api } from '~/api';
 import { useRequest, useAction, confirm } from '~/composables/useRequest';
 import { operationExample } from '~/utils/schema';
@@ -38,29 +37,62 @@ const {
   error: accessError,
   load: loadAccess,
 } = useRequest(async () => {
-  const [{ systems }, matrix] = await Promise.all([api.systems(), api.accessMatrix()]);
+  const [{ systems }, matrix] = await Promise.all([api.systems(true), api.accessMatrix()]);
   return { systems, decisions: new Map(matrix.systems.map((caller) => [caller.key, caller])) };
 });
 const params = ref('{}');
-const result = ref<unknown>();
+const paramsError = ref('');
+const result = ref<Awaited<ReturnType<typeof api.simulateForPlayground>>>();
 const active = ref('parameters');
 const idempotency = ref('');
 const selected = computed(() => data.value?.operations.find((o) => o.key === operation.value));
+const readinessRequest = useRequest(async () => {
+  const key = operation.value;
+  return { key, ...(await api.simulationReadiness(key)) };
+});
+const readiness = computed(() => {
+  const response = readinessRequest.data.value;
+  return response?.key === selected.value?.key ? response : undefined;
+});
+const accessFailed = computed(() => accessError.value || readinessRequest.error.value);
+const checkingAccess = computed(
+  () =>
+    accessLoading.value ||
+    readinessRequest.loading.value ||
+    (!accessFailed.value && (!access.value || (!!selected.value && !readiness.value))),
+);
 const callerOptions = computed(() =>
   (access.value?.systems || []).map((caller) => {
     const decision = access.value?.decisions.get(caller.key);
     const needsGrant = !decision?.allowed.includes(operation.value);
     const needsKey = caller.apikey_count < 1;
     const requiresDirectCall = decision?.admin_simulation_supported === false;
-    const reasons = [];
-    if (!caller.enabled) reasons.push('调用方已停用');
+    const credentialBlocker = readiness.value?.blockers[caller.key];
+    const reasons: { label: string; detail: string }[] = [];
+    if (!caller.enabled) reasons.push({ label: '已停用', detail: '调用方已停用' });
     else {
-      if (needsGrant) reasons.push('未授权此接口');
-      if (needsKey) reasons.push('没有有效的 API Key');
-      if (requiresDirectCall) reasons.push('目录授权调用方需携带 API Key 直接调用');
+      if (needsGrant) reasons.push({ label: '未授权', detail: '未授权此接口' });
+      if (needsKey) reasons.push({ label: '无 API Key', detail: '没有有效的 API Key' });
+      if (requiresDirectCall)
+        reasons.push({ label: '需直连', detail: '目录授权调用方需携带 API Key 直接调用' });
+      if (credentialBlocker) reasons.push({ label: '缺上游凭据', detail: credentialBlocker });
     }
-    return { ...caller, needsGrant, needsKey, requiresDirectCall, reason: reasons.join(' · ') };
+    return {
+      ...caller,
+      needsGrant,
+      needsKey,
+      requiresDirectCall,
+      credentialBlocker,
+      labels: reasons.map(({ label }) => label),
+      reason: reasons.map(({ detail }) => detail).join(' · '),
+    };
   }),
+);
+const callerGroups = computed(() =>
+  [
+    { label: '可执行', callers: callerOptions.value.filter((caller) => !caller.reason) },
+    { label: '不可执行', callers: callerOptions.value.filter((caller) => caller.reason) },
+  ].filter((group) => group.callers.length),
 );
 const selectedCaller = computed(() =>
   callerOptions.value.find((caller) => caller.key === system.value),
@@ -68,16 +100,41 @@ const selectedCaller = computed(() =>
 const executionBlocker = computed(() => {
   if (!selected.value) return '请选择要调试的接口';
   if (selected.value.transport === 'raw_binary') return '原始文件上传需从接入地址发送 PUT 请求';
-  if (accessError.value) return '调用方状态加载失败，请刷新状态';
-  if (accessLoading.value || !access.value) return '正在检查调用方授权和 API Key';
+  if (accessFailed.value) return '调用方状态检查失败，请刷新状态';
+  if (checkingAccess.value) return '正在检查授权、API Key 和上游配置';
   if (selectedCaller.value) return selectedCaller.value.reason;
   return callerOptions.value.some((caller) => !caller.reason)
     ? '请选择可执行的调用方'
-    : '没有可执行的调用方，请检查接口授权和 API Key';
+    : '没有可执行的调用方，展开列表查看原因';
+});
+const invocationMode = computed(() => {
+  if (selected.value?.transport === 'raw_binary')
+    return {
+      label: '文件流',
+      tone: 'info' as const,
+      detail: '从业务后端发送 PUT 请求，附上原始文件和准确的 Content-Length。',
+    };
+  if (accessFailed.value)
+    return { label: '待确认', tone: 'info' as const, detail: '刷新状态后查看调用方式。' };
+  if (!readiness.value || checkingAccess.value)
+    return { label: '待检查', tone: 'info' as const, detail: '正在确认接口的调用方式和前置条件。' };
+  if (readiness.value.mock)
+    return {
+      label: '模拟调用',
+      tone: 'info' as const,
+      detail: '网关会校验参数和授权，并返回模拟数据。',
+    };
+  return {
+    label: '真实调用',
+    tone: 'warning' as const,
+    detail: selected.value?.tags.includes('write')
+      ? '请求会写入上游服务，并计入配额和调用日志。执行前请核对参数。'
+      : '请求会访问上游服务，并计入配额和调用日志。',
+  };
 });
 
-watch([selected, callerOptions], () => {
-  if (!selected.value || !access.value || selectedCaller.value) return;
+watch([selected, callerOptions, checkingAccess], () => {
+  if (!selected.value || checkingAccess.value || accessFailed.value || selectedCaller.value) return;
   system.value = callerOptions.value.find((caller) => !caller.reason)?.key || '';
 });
 watch(
@@ -88,10 +145,16 @@ watch(
 );
 watch(system, () => {
   result.value = undefined;
+  if (active.value === 'result') active.value = 'parameters';
+});
+watch(params, () => {
+  paramsError.value = '';
 });
 
 function refreshAccess() {
-  if (!accessLoading.value && !busy.value) void loadAccess();
+  if (busy.value) return;
+  if (!accessLoading.value) void loadAccess();
+  if (selected.value && !readinessRequest.loading.value) void readinessRequest.load();
 }
 function openCallerSetup(tab: 'access' | 'keys') {
   void router.push({
@@ -103,8 +166,13 @@ function reset() {
   params.value = JSON.stringify(selected.value ? operationExample(selected.value) : {}, null, 2);
   result.value = undefined;
   idempotency.value = '';
+  paramsError.value = '';
+  active.value = 'parameters';
 }
-watch(selected, reset);
+watch(selected, (target) => {
+  reset();
+  if (target) void readinessRequest.load();
+});
 onMounted(async () => {
   refreshAccess();
   window.addEventListener('focus', refreshAccess);
@@ -126,17 +194,21 @@ async function execute() {
     body = JSON.parse(params.value);
     if (!body || Array.isArray(body) || typeof body !== 'object') throw new Error();
   } catch {
-    ElMessage.error('参数必须是合法的 JSON 对象');
+    active.value = 'parameters';
+    paramsError.value = '请求参数需要是合法的 JSON 对象，请检查引号、逗号和括号。';
     return;
   }
   const response = await run(async () => {
     if (
       target.sensitive &&
-      !(await confirm(`即将以 ${caller} 身份执行敏感操作「${target.summary}」。确认继续？`, '确认执行'))
+      !(await confirm(
+        `即将以 ${caller} 身份执行敏感操作「${target.summary}」。确认继续？`,
+        '确认执行',
+      ))
     )
       return;
     if (executionBlocker.value || selected.value !== target || system.value !== caller) return;
-    return api.simulate({
+    return api.simulateForPlayground({
       system: caller,
       operation: target.key,
       params: body,
@@ -146,6 +218,7 @@ async function execute() {
   if (response && selected.value === target && system.value === caller) {
     result.value = response;
     active.value = 'result';
+    if (['not_configured', 'forbidden'].includes(response.error?.type || '')) refreshAccess();
   }
 }
 </script>
@@ -180,62 +253,116 @@ async function execute() {
               ><el-form-item label="调用方系统" required
                 ><el-select
                   v-model="system"
-                  :loading="accessLoading"
-                  :disabled="!selected || accessError || busy"
+                  :loading="checkingAccess"
+                  :disabled="!selected || accessFailed || busy"
                   fit-input-width
+                  filterable
                   aria-describedby="playground-access-status"
                   placeholder="选择调用方系统"
-                  ><el-option
-                    v-for="s in callerOptions"
-                    :key="s.key"
-                    :value="s.key"
-                    :label="s.display_name"
-                    :disabled="accessLoading || Boolean(s.reason)"
-                    class="playground-caller-item"
+                >
+                  <el-option-group
+                    v-for="group in callerGroups"
+                    :key="group.label"
+                    :label="group.label"
                   >
-                    <div class="playground-caller-option">
-                      <span>{{ s.display_name }}</span>
-                      <small v-if="s.reason" :title="s.reason">{{ s.reason }}</small>
-                    </div>
-                  </el-option>
+                    <el-option
+                      v-for="caller in group.callers"
+                      :key="caller.key"
+                      :value="caller.key"
+                      :label="caller.display_name"
+                      :disabled="checkingAccess || Boolean(caller.reason)"
+                    >
+                      <div
+                        class="playground-caller-option"
+                        :title="caller.reason || caller.display_name"
+                      >
+                        <span class="playground-caller-name">{{ caller.display_name }}</span>
+                        <span v-if="caller.labels.length" class="playground-caller-badges">
+                          <span
+                            v-for="label in caller.labels"
+                            :key="label"
+                            class="playground-caller-badge"
+                          >
+                            {{ label }}
+                          </span>
+                        </span>
+                      </div>
+                    </el-option>
+                  </el-option-group>
                 </el-select>
-                <div class="playground-access">
-                  <span id="playground-access-status" role="status">
-                    {{ executionBlocker || '可执行 · 已授权且有有效 API Key' }}
-                  </span>
-                  <template v-if="selectedCaller?.enabled && !selectedCaller.requiresDirectCall && !accessLoading">
-                    <el-button v-if="selectedCaller.needsGrant" link type="primary" @click="openCallerSetup('access')"
-                      >配置授权</el-button
+                <div class="playground-access" :class="{ 'is-ready': !executionBlocker }">
+                  <div class="playground-access-status">
+                    <el-icon aria-hidden="true">
+                      <InfoFilled v-if="executionBlocker" />
+                      <CircleCheck v-else />
+                    </el-icon>
+                    <span id="playground-access-status" role="status">
+                      {{ executionBlocker || '可执行 · 授权和配置检查通过' }}
+                    </span>
+                  </div>
+                  <div class="playground-access-actions">
+                    <template
+                      v-if="
+                        selectedCaller?.enabled &&
+                        !selectedCaller.requiresDirectCall &&
+                        !checkingAccess
+                      "
                     >
-                    <el-button v-if="selectedCaller.needsKey" link type="primary" @click="openCallerSetup('keys')"
-                      >管理密钥</el-button
+                      <el-button
+                        v-if="selectedCaller.needsGrant"
+                        link
+                        type="primary"
+                        @click="openCallerSetup('access')"
+                        >配置授权</el-button
+                      >
+                      <el-button
+                        v-if="selectedCaller.needsKey"
+                        link
+                        type="primary"
+                        @click="openCallerSetup('keys')"
+                        >管理密钥</el-button
+                      >
+                      <el-button
+                        v-if="selectedCaller.credentialBlocker"
+                        link
+                        type="primary"
+                        @click="
+                          router.push({
+                            path: '/credentials',
+                            query: { platform: selected?.platform },
+                          })
+                        "
+                        >配置上游凭据</el-button
+                      >
+                    </template>
+                    <el-button link :disabled="checkingAccess || busy" @click="refreshAccess"
+                      >刷新状态</el-button
                     >
-                  </template>
-                  <el-button link :disabled="accessLoading || busy" @click="refreshAccess"
-                    >刷新状态</el-button
-                  >
+                  </div>
                 </div>
               </el-form-item>
             </div>
-            <template v-if="selected"
-              ><div class="endpoint">
-                <el-tag type="success" effect="plain">{{ selected.http_method || 'POST' }}</el-tag
-                ><span class="mono">{{ selected.path }}</span
-                ><el-tag v-if="selected.sensitive" type="warning" effect="plain">敏感操作</el-tag>
+            <div v-if="selected" class="playground-operation">
+              <div class="playground-endpoint">
+                <el-tag size="small" effect="plain">{{ selected.http_method || 'POST' }}</el-tag>
+                <code>{{ selected.path }}</code>
+                <el-tag v-if="selected.sensitive" size="small" type="warning" effect="plain"
+                  >敏感操作</el-tag
+                >
               </div>
-              <p class="form-hint">{{ selected.description || selected.summary }}</p></template
-            ><el-alert
-              title="调试会执行实际网关流程"
-              description="系统授权、配额、幂等和调用日志均生效；真实模式下可能产生业务影响。返回 meta.mock=true 时才是模拟调用。"
-              type="info"
-              :closable="false" /><el-tabs v-model="active" style="margin-top: 22px"
+              <p class="playground-operation-description">
+                {{ selected.description || selected.summary }}
+              </p>
+              <div class="playground-invocation">
+                <el-tag size="small" :type="invocationMode.tone" effect="light">{{
+                  invocationMode.label
+                }}</el-tag>
+                <span>{{ invocationMode.detail }}</span>
+              </div>
+            </div>
+            <el-tabs v-model="active" class="playground-tabs"
               ><el-tab-pane label="请求参数" name="parameters"
                 ><template v-if="selected?.transport === 'raw_binary'">
-                  <el-alert
-                    title="PUT 原始文件上传"
-                    description="以下为 Query 参数示例。由业务后端发送原始文件流并提供准确的 Content-Length。业务 Key 仅保存在后端。"
-                    type="info"
-                    :closable="false" />
                   <JsonViewer :value="operationExample(selected)" />
                 </template>
                 <el-input
@@ -244,7 +371,21 @@ async function execute() {
                   type="textarea"
                   :rows="16"
                   class="request-editor"
-                  spellcheck="false" /><el-form-item
+                  :class="{ 'has-error': paramsError }"
+                  :aria-invalid="Boolean(paramsError)"
+                  :aria-describedby="paramsError ? 'playground-params-error' : undefined"
+                  aria-label="请求 JSON"
+                  spellcheck="false" />
+                <p
+                  v-if="paramsError"
+                  id="playground-params-error"
+                  class="playground-params-error"
+                  role="alert"
+                >
+                  <el-icon aria-hidden="true"><InfoFilled /></el-icon>
+                  {{ paramsError }}
+                </p>
+                <el-form-item
                   v-if="selected?.idempotent"
                   :label="
                     selected?.tags.includes('idempotency_required')
@@ -258,28 +399,39 @@ async function execute() {
                     maxlength="128" /></el-form-item></el-tab-pane
               ><el-tab-pane label="参数说明" name="schema"
                 ><SchemaFields v-if="selected" :schema="selected.schema" /></el-tab-pane
-              ><el-tab-pane label="响应字段说明" name="response-schema"
-                ><ResponseFields v-if="selected" :operation="selected" /><el-empty
-                  v-else
-                  description="当前方向尚无已启用接口" /></el-tab-pane
-              ><el-tab-pane label="响应结果" name="result"
-                ><JsonViewer v-if="result" :value="result" /><el-empty
-                  v-else
-                  description="执行请求后查看响应" /></el-tab-pane></el-tabs
-          ></el-form>
+              ><el-tab-pane label="响应字段说明" name="response-schema">
+                <ResponseFields v-if="selected" :operation="selected" />
+                <p v-else class="playground-empty">当前方向没有可调试的接口。</p> </el-tab-pane
+              ><el-tab-pane label="响应结果" name="result">
+                <template v-if="result">
+                  <div v-if="!result.ok" class="playground-result-error" role="alert">
+                    <el-tag size="small" type="danger" effect="plain">执行失败</el-tag>
+                    <span>{{ result.error?.message || '请求失败，请查看完整响应。' }}</span>
+                  </div>
+                  <JsonViewer :value="result" />
+                </template>
+                <p v-else class="playground-empty">执行请求后，此处会显示响应。</p>
+              </el-tab-pane></el-tabs
+            ></el-form
+          >
         </div>
         <footer class="playground-footer">
-          <span v-if="executionBlocker" class="playground-execution-hint">{{ executionBlocker }}</span>
-          <el-button :icon="Refresh" @click="reset">重置参数</el-button
-          ><el-button
-            type="primary"
-            :icon="CaretRight"
-            :loading="busy"
-            :disabled="busy || Boolean(executionBlocker)"
-            aria-describedby="playground-access-status"
-            @click="execute"
-            >执行请求</el-button
-          >
+          <span v-if="executionBlocker" class="playground-execution-hint">
+            <el-icon aria-hidden="true"><InfoFilled /></el-icon>
+            {{ executionBlocker }}
+          </span>
+          <div class="playground-footer-actions">
+            <el-button :icon="Refresh" @click="reset">重置参数</el-button>
+            <el-button
+              type="primary"
+              :icon="CaretRight"
+              :loading="busy"
+              :disabled="busy || Boolean(executionBlocker)"
+              aria-describedby="playground-access-status"
+              @click="execute"
+              >执行请求</el-button
+            >
+          </div>
         </footer>
       </section></PageState
     >
@@ -305,23 +457,100 @@ async function execute() {
   </div>
 </template>
 <style scoped>
-.playground-caller-item {
-  height: auto;
-  min-height: 34px;
-  padding-block: 6px;
-  line-height: 1.5;
+.playground-caller-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
-.playground-caller-option > span {
-  display: block;
+.playground-caller-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.playground-caller-option small {
-  display: block;
-  white-space: normal;
+.playground-caller-badges {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.playground-caller-badge {
+  padding: 1px 6px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-regular);
+  font-weight: 400;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.playground-operation {
+  margin-top: 4px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.playground-endpoint,
+.playground-invocation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 10px 14px;
+}
+.playground-endpoint {
+  background: var(--app-surface-soft);
+}
+.playground-endpoint code {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
-.playground-caller-option small,
+.playground-operation-description {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.playground-invocation {
+  border-top: 1px solid var(--el-border-color-lighter);
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.playground-tabs {
+  margin-top: 18px;
+}
+.playground-params-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0;
+  color: var(--el-color-danger-dark-2);
+  font-size: 12px;
+}
+.playground-result-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+.playground-empty {
+  margin: 0;
+  padding: 20px 14px;
+  border: 1px dashed var(--el-border-color);
+  border-radius: 6px;
+  color: var(--el-text-color-regular);
+  background: var(--app-surface-soft);
+  text-align: center;
+  font-size: 13px;
+}
+.request-editor.has-error :deep(.el-textarea__inner) {
+  box-shadow: 0 0 0 1px var(--el-color-danger) inset;
+}
 .playground-access,
 .playground-execution-hint {
   color: var(--el-text-color-regular);
@@ -332,9 +561,42 @@ async function execute() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  justify-content: space-between;
+  gap: 4px 12px;
   width: 100%;
-  margin-top: 6px;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--app-surface-soft);
+}
+.playground-access-status,
+.playground-execution-hint {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.playground-access-status .el-icon,
+.playground-execution-hint .el-icon {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: 14px;
+}
+.playground-access.is-ready .el-icon {
+  color: var(--el-color-success-dark-2);
+}
+.playground-access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.playground-access-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.playground-access-actions :deep(.el-button) {
+  height: 24px;
+  font-size: 12px;
 }
 .playground-execution-hint {
   align-self: center;
@@ -342,5 +604,19 @@ async function execute() {
 }
 .playground-footer {
   flex-wrap: wrap;
+}
+.playground-footer-actions {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+}
+.playground-footer-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+@media (max-width: 600px) {
+  .playground-footer-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 </style>

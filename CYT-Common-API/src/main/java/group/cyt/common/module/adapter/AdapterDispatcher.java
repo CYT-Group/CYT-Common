@@ -66,12 +66,20 @@ public class AdapterDispatcher {
     if (approvals.supports(op.key())) return approvals.invoke(op, params, system, mock(op));
     if (workflows.supports(op.key())) return workflows.invoke(op, params, system, mock(op));
     if (mock(op)) return mock.invoke(op, params, system);
+    return adapter(op).invoke(op, params, system);
+  }
+
+  public void checkSimulationConfiguration(OperationDefinition op, String system) {
+    if (!op.rawBinary() && !mock(op) && !approvals.supports(op.key()) && !workflows.supports(op.key()))
+      adapter(op).checkSimulationConfiguration(op, system);
+  }
+
+  private PlatformAdapter adapter(OperationDefinition op) {
     return adapters.stream()
         .filter(
             a -> a.supports(op.platform()) || a.supports("custom") && !registry.builtin(op.key()))
         .findFirst()
-        .orElseThrow(() -> GatewayException.config("平台适配器未加载: " + op.platform()))
-        .invoke(op, params, system);
+        .orElseThrow(() -> GatewayException.config("平台适配器未加载: " + op.platform()));
   }
 
   public Object invokeCsOrderWriteback(

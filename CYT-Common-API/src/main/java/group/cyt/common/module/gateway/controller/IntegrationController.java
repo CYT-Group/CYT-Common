@@ -100,6 +100,11 @@ public class IntegrationController {
         JsonUtils.bool(body.get("stop_on_error")));
   }
 
+  @GetMapping("/admin/api/simulate/readiness")
+  public Object simulationReadiness(@RequestParam String operation) {
+    return executor.simulationReadiness(operation);
+  }
+
   @PostMapping("/admin/api/simulate")
   public Object simulate(@RequestBody Map<String, Object> body) {
     return executor.execute(

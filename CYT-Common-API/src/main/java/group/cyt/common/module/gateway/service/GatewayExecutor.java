@@ -60,6 +60,25 @@ public class GatewayExecutor {
     return execute(system, "nas.objects.upload", params, null, traceId, source);
   }
 
+  public Object simulationReadiness(String key) {
+    var operation = registry.get(key);
+    boolean mock = adapters.mock(operation);
+    var blockers = new LinkedHashMap<String, String>();
+    if (!mock && !operation.rawBinary()) {
+      for (var row : store.rows("SELECT key FROM gateway_system WHERE enabled=true ORDER BY id")) {
+        String system = JsonUtils.str(row, "key");
+        if (!authorization.allowed(system, operation)) continue;
+        try {
+          adapters.checkSimulationConfiguration(operation, system);
+        } catch (GatewayException error) {
+          if (!error.type.equals("not_configured")) throw error;
+          blockers.put(system, error.getMessage());
+        }
+      }
+    }
+    return JsonUtils.obj("mock", mock, "blockers", blockers);
+  }
+
   private Map<String, Object> execute(
       String system,
       String key,

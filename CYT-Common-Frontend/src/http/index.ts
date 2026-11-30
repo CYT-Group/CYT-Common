@@ -1,5 +1,7 @@
-import axios from 'axios';
+import axios, { type AxiosRequestConfig } from 'axios';
 import { ElMessage } from 'element-plus';
+
+type RequestOptions = AxiosRequestConfig & { silentError?: boolean };
 
 export const TOKEN_KEY = 'cyt_common_admin_token';
 const instance = axios.create({
@@ -22,7 +24,8 @@ instance.interceptors.response.use(
         (error.response
           ? `请求失败（${error.response.status}）`
           : '无法连接服务，请检查后端是否启动');
-      ElMessage.error({ message: String(message), grouping: true });
+      if (!(error.config as RequestOptions | undefined)?.silentError)
+        ElMessage.error({ message: String(message), grouping: true });
       if (error.response?.status === 401) {
         localStorage.removeItem(TOKEN_KEY);
         const current = window.location.hash.slice(1);
@@ -36,11 +39,19 @@ instance.interceptors.response.use(
     return Promise.reject(error);
   },
 );
-export async function get<T>(path: string, params?: Record<string, unknown>): Promise<T> {
-  return (await instance.get<T>(path, { params })).data;
+export async function get<T>(
+  path: string,
+  params?: Record<string, unknown>,
+  options?: RequestOptions,
+): Promise<T> {
+  return (await instance.get<T>(path, { ...options, params })).data;
 }
-export async function post<T = { ok: boolean }>(path: string, body?: unknown): Promise<T> {
-  return (await instance.post<T>(path, body)).data;
+export async function post<T = { ok: boolean }>(
+  path: string,
+  body?: unknown,
+  config?: RequestOptions,
+): Promise<T> {
+  return (await instance.post<T>(path, body, config)).data;
 }
 export async function put<T = { ok: boolean }>(path: string, body: unknown): Promise<T> {
   return (await instance.put<T>(path, body)).data;

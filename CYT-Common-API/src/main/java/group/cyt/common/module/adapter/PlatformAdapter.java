@@ -6,5 +6,7 @@ import java.util.Map;
 public interface PlatformAdapter {
   boolean supports(String platform);
 
+  default void checkSimulationConfiguration(OperationDefinition operation, String system) {}
+
   Object invoke(OperationDefinition operation, Map<String, Object> params, String system);
 }
