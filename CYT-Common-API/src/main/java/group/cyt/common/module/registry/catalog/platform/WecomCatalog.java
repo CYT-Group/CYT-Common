@@ -1643,7 +1643,7 @@ public final class WecomCatalog implements PlatformCatalog {
             "部门资料受应用可见范围限制。",
             List.of(new CapabilityReview.Evidence(
                 "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
-                443, "private Object searchDirectoryUsers("))))
+                449, "private Object searchDirectoryUsers("))))
         .build();
   }
 

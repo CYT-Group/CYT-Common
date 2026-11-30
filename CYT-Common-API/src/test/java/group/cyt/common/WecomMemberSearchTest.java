@@ -31,9 +31,13 @@ import group.cyt.common.module.registry.service.OperationRegistry;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -179,7 +183,44 @@ class WecomMemberSearchTest {
   }
 
   @Test
-  void preservesRateLimitAndFailsWithoutPartialResults() {
+  void limitsDepartmentConcurrencyAndRetriesTransientWecomConcurrencyLimits() {
+    var firstWave = new CountDownLatch(2);
+    var active = new AtomicInteger();
+    var peak = new AtomicInteger();
+    var retries = new AtomicInteger();
+    var departments = List.of(10, 20, 30, 40, 50, 60);
+    when(http.json(eq("GET"), anyString(), anyMap(), isNull(), anyDouble()))
+        .thenAnswer(request -> {
+          var uri = appRequest(request.getArgument(1));
+          return switch (uri.getPath()) {
+            case "/cgi-bin/agent/get" -> scope(departments, List.of(), List.of());
+            case "/cgi-bin/department/list" -> ok(
+                "department", departments.stream().map(id -> department(id, 1, "部门 " + id)).toList());
+            case "/cgi-bin/user/simplelist" -> {
+              int concurrent = active.incrementAndGet();
+              peak.accumulateAndGet(concurrent, Math::max);
+              try {
+                firstWave.countDown();
+                assertTrue(firstWave.await(5, TimeUnit.SECONDS));
+                int id = Integer.parseInt(uri.getQuery().split("[=&]")[1]);
+                if (id == 10 && retries.getAndIncrement() == 0) yield Map.of("errcode", 45033);
+                yield ok("userlist", List.of(member("u" + id, "张三", id)));
+              } finally {
+                active.decrementAndGet();
+              }
+            }
+            default -> throw new AssertionError(uri.getPath());
+          };
+        });
+
+    assertEquals(6, search("张三").get("total"));
+    assertEquals(2, peak.get());
+    assertEquals(2, retries.get());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {45009, 45033})
+  void preservesRateLimitAndFailsWithoutPartialResults(int code) {
     when(http.json(eq("GET"), anyString(), anyMap(), isNull(), anyDouble()))
         .thenAnswer(
             request -> {
@@ -191,13 +232,15 @@ class WecomMemberSearchTest {
                 case "/cgi-bin/user/simplelist" ->
                     uri.getQuery().contains("department_id=10&")
                         ? ok("userlist", List.of(member("a", "张三", 10)))
-                        : Map.of("errcode", 45009);
+                        : Map.of("errcode", code);
                 default -> throw new AssertionError(uri.getPath());
               };
             });
     var error = assertThrows(GatewayException.class, () -> search("张三"));
     assertEquals(429, error.status);
-    assertEquals("WECOM_45009", error.code);
+    assertEquals("WECOM_" + code, error.code);
+    verify(http, times(code == 45033 ? 3 : 1))
+        .json(eq("GET"), contains("department_id=20&"), anyMap(), isNull(), anyDouble());
   }
 
   @Test
