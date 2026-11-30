@@ -3,6 +3,7 @@ package group.cyt.common.module.adapter;
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.nas.NasAdapter;
+import group.cyt.common.module.adapter.wecom.WecomMemberSearch;
 import group.cyt.common.module.registry.model.OperationDefinition;
 import java.time.Instant;
 import java.util.*;
@@ -200,6 +201,13 @@ public class MockAdapter {
             List.of(JsonUtils.obj("id", 1, "name", "畅韵科技", "parentid", 0)),
             "total",
             1);
+      if (key.equals("wecom.directory.search_users"))
+        return WecomMemberSearch.find(
+            WecomMemberSearch.keyword(p),
+            List.of(
+                JsonUtils.obj("userid", "demo-zhangsan-sales", "name", "张三", "department", List.of(12)),
+                JsonUtils.obj("userid", "demo-zhangsan-service", "name", "张三", "department", List.of(23))),
+            Map.of(12, "销售部", 23, "售后部"));
       if (key.equals("wecom.directory.list"))
         return JsonUtils.obj(
             "departments",

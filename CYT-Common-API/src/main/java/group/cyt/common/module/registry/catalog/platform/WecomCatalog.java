@@ -29,6 +29,7 @@ public final class WecomCatalog implements PlatformCatalog {
     catalog.operation(calendarsUpdate());
     catalog.operation(directoryDepartments());
     catalog.operation(directoryList());
+    catalog.operation(directorySearchUsers());
     catalog.operation(directoryUsers());
     catalog.operation(messagesSendMarkdown());
     catalog.operation(messagesSendText());
@@ -1570,6 +1571,79 @@ public final class WecomCatalog implements PlatformCatalog {
                         "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
                         538,
                         "private String departmentPath("))))
+        .build();
+  }
+
+  private static BuiltinOperation directorySearchUsers() {
+    var department = object(
+        "type", "object",
+        "required", array("id", "name"),
+        "properties", object(
+            "id", object("type", "integer", "description", "企业微信部门 ID"),
+            "name", object("type", "string", "description", "部门名称")));
+    var member = object(
+        "type", "object",
+        "required", array("userid", "name", "departments"),
+        "properties", object(
+            "userid", object("type", "string", "description", "成员账号，可直接作为企微接口的 userid"),
+            "name", object("type", "string", "description", "企微通讯录中的成员姓名"),
+            "departments", object(
+                "type", "array", "items", department,
+                "description", "成员所属的可见部门，按 ID 排序。没有可见部门资料时返回空数组")));
+    return operation("wecom.directory.search_users")
+        .summary("按姓名搜索企微成员")
+        .description(
+            "在调用系统对应的自建应用可见通讯录内按姓名做包含匹配，支持部分姓名和英文大小写忽略。"
+                + "结果按完全匹配、前缀匹配、其他包含匹配排序，同级按姓名和 userid 排序。"
+                + "同名成员全部返回，同一账号只返回一次。无匹配时返回空数组。")
+        .officialDocs("https://developer.work.weixin.qq.com/document/path/90227")
+        .quota("10/min")
+        .timeout(180)
+        .retries(0)
+        .category("通讯录")
+        .order(26)
+        .cost("none")
+        .tags("read")
+        .params(object(
+            "type", "object",
+            "additionalProperties", false,
+            "required", array("keyword"),
+            "properties", object(
+                "keyword", object("type", "string", "minLength", 1, "maxLength", 64,
+                    "pattern", "\\S", "description", "要匹配的姓名片段，去掉首尾空格后为 1–64 个字符"),
+                "app", object(
+                    "anyOf", array(
+                        object("type", "string", "pattern", "^[a-z][a-z0-9_-]{0,31}$"),
+                        object("type", "null")),
+                    "default", null,
+                    "description", "通常省略，由调用系统身份选择自建应用。显式提供时必须属于当前调用系统"))))
+        .requestExample(object("keyword", "张三", "app", null))
+        .response(object(
+            "type", "object",
+            "required", array("users", "total"),
+            "properties", object(
+                "users", object("type", "array", "items", member, "description", "全部匹配的成员"),
+                "total", object("type", "integer", "minimum", 0, "description", "匹配成员数")),
+            "examples", array(object(
+                "users", array(
+                    object("userid", "demo-zhangsan-sales", "name", "张三",
+                        "departments", array(object("id", 12, "name", "销售部"))),
+                    object("userid", "demo-zhangsan-service", "name", "张三",
+                        "departments", array(object("id", 23, "name", "售后部")))),
+                "total", 2))))
+        .review(new CapabilityReview(
+            "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
+            "为成员选择器提供按姓名搜索、按部门区分同名成员的只读结果。",
+            "可直接使用返回的 userid 发送消息或参与审批。",
+            "所用自建应用需配置 AgentId，并在企业微信中设置可见范围。",
+            "ready",
+            List.of(),
+            CapabilityReview.Depth.ENHANCED,
+            "沿用自建应用凭据，覆盖部门、成员和标签授权，统一匹配、去重和排序。",
+            "部门资料受应用可见范围限制。",
+            List.of(new CapabilityReview.Evidence(
+                "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
+                443, "private Object searchDirectoryUsers("))))
         .build();
   }
 

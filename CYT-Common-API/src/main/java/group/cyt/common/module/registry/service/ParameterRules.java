@@ -3,6 +3,7 @@ package group.cyt.common.module.registry.service;
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.util.JsonUtils;
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.time.*;
 import java.util.*;
 import java.util.stream.Stream;
@@ -25,6 +26,8 @@ public final class ParameterRules {
       for (String field : List.of("to", "cc", "bcc"))
         if (p.get(field) instanceof String s) p.put(field, List.of(s));
     if (key.startsWith("wecom.")) {
+      if (key.equals("wecom.directory.search_users") && p.get("keyword") instanceof String value)
+        p.put("keyword", Normalizer.normalize(value, Normalizer.Form.NFKC).strip());
       if (p.get("to_users") instanceof String s) p.put("to_users", List.of(s));
       if (p.get("attendees") instanceof List<?> attendees)
         p.put(

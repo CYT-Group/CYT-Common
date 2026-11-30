@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Function;
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Component;
 
@@ -87,6 +88,7 @@ public class WecomAdapter implements PlatformAdapter {
           "cached",
           !JsonUtils.bool(p.get("refresh")));
     if (key.startsWith("wedrive.")) return wedrive(c, key.substring(8), p);
+    if (key.equals("directory.search_users")) return searchDirectoryUsers(c, p);
     if (key.startsWith("directory.")) return directory(c, key, p);
     if (key.equals("users.get"))
       return call(c, "GET", "/user/get", JsonUtils.obj("userid", p.get("userid")), null, false);
@@ -438,6 +440,100 @@ public class WecomAdapter implements PlatformAdapter {
     }
   }
 
+  private Object searchDirectoryUsers(Context c, Map<String, Object> p) {
+    String keyword = WecomMemberSearch.keyword(p);
+    if (c.agent() <= 0) throw GatewayException.config("企业微信成员搜索需要配置自建应用的 AgentId");
+    // 只用自建应用凭据。通讯录同步 Secret 的权限范围可能更大。
+    var scope = call(c, "GET", "/agent/get", Map.of("agentid", c.agent()), null, false);
+    var tags = readDirectoryBatch(directoryIds(JsonUtils.at(scope, "allow_tags.tagid")),
+        id -> call(c, "GET", "/tag/get", Map.of("tagid", id), null, false));
+    Set<Integer> roots = new LinkedHashSet<>(directoryIds(JsonUtils.at(scope, "allow_partys.partyid")));
+    tags.values().forEach(tag -> roots.addAll(directoryIds(tag.get("partylist"))));
+
+    var departments = roots.isEmpty()
+        ? List.of()
+        : JsonUtils.list(call(c, "GET", "/department/list", Map.of(), null, false).get("department"));
+    Map<Integer, String> names = new LinkedHashMap<>();
+    Map<Integer, List<Integer>> children = new HashMap<>();
+    for (Object value : departments) {
+      var department = JsonUtils.map(value);
+      int id = JsonUtils.integer(department.get("id"), 0);
+      if (id <= 0) continue;
+      names.put(id, JsonUtils.str(department, "name"));
+      children.computeIfAbsent(JsonUtils.integer(department.get("parentid"), 0),
+          parent -> new ArrayList<>()).add(id);
+    }
+    // 可见的部门元数据不代表整个部门都被授权。只展开应用或标签明确授权的部门树。
+    Set<Integer> departmentIds = new LinkedHashSet<>();
+    Deque<Integer> pending = new ArrayDeque<>(roots);
+    while (!pending.isEmpty()) {
+      int id = pending.removeFirst();
+      if (departmentIds.add(id)) pending.addAll(children.getOrDefault(id, List.of()));
+    }
+    names.keySet().retainAll(departmentIds);
+    var byDepartment = readDirectoryBatch(departmentIds, id -> {
+      try {
+        return call(c, "GET", "/user/simplelist", Map.of("department_id", id), null, false);
+      } catch (GatewayException error) {
+        if ("WECOM_60011".equals(error.code)) return null;
+        throw error;
+      }
+    });
+    List<Map<String, Object>> rows = new ArrayList<>();
+    byDepartment.forEach((id, result) -> {
+      if (result == null) names.remove(id);
+      else JsonUtils.list(result.get("userlist")).forEach(value -> rows.add(JsonUtils.map(value)));
+    });
+    var unnamed = byDepartment.entrySet().stream()
+        .filter(entry -> entry.getValue() != null && names.getOrDefault(entry.getKey(), "").isBlank())
+        .map(Map.Entry::getKey)
+        .toList();
+    readDirectoryBatch(unnamed, id -> {
+      try {
+        var result = call(c, "GET", "/department/get", Map.of("id", id), null, false);
+        return JsonUtils.str(JsonUtils.map(result.get("department")), "name");
+      } catch (GatewayException error) {
+        if ("WECOM_60011".equals(error.code)) return "";
+        throw error;
+      }
+    }).forEach((id, name) -> {
+      if (!name.isBlank()) names.put(id, name);
+    });
+    names.values().removeIf(String::isBlank);
+
+    Set<String> listed = new HashSet<>();
+    for (var row : rows) {
+      if (!JsonUtils.str(row, "name").isBlank()) listed.add(JsonUtils.str(row, "userid"));
+    }
+    // 应用也可以单独授权成员或标签，这些成员未必出现在可查看的部门列表中。
+    Set<String> details = new LinkedHashSet<>();
+    for (Object value : JsonUtils.list(JsonUtils.at(scope, "allow_userinfos.user"))) {
+      details.add(JsonUtils.str(JsonUtils.map(value), "userid"));
+    }
+    for (var tag : tags.values()) {
+      for (Object value : JsonUtils.list(tag.get("userlist"))) {
+        var user = JsonUtils.map(value);
+        String name = JsonUtils.str(user, "name");
+        if (name.isBlank() || WecomMemberSearch.matches(name, keyword)) {
+          details.add(JsonUtils.str(user, "userid"));
+        }
+      }
+    }
+    details.removeIf(id -> id.isBlank() || listed.contains(id));
+    var detailRows = new LinkedHashMap<String, Map<String, Object>>();
+    readDirectoryUsers(c, new ArrayList<>(details), false, true, detailRows, new ArrayList<>());
+    rows.addAll(detailRows.values());
+    return WecomMemberSearch.find(keyword, rows, names);
+  }
+
+  private static List<Integer> directoryIds(Object value) {
+    return JsonUtils.list(value).stream()
+        .map(id -> JsonUtils.integer(id, 0))
+        .filter(id -> id > 0)
+        .distinct()
+        .toList();
+  }
+
   private Object directory(Context c, String key, Map<String, Object> p) {
     var rawDepartments =
         JsonUtils.list(call(c, "GET", "/department/list", Map.of(), null, true).get("department"))
@@ -591,34 +687,40 @@ public class WecomAdapter implements PlatformAdapter {
       Map<String, Map<String, Object>> users, List<Object> missing) {
     if (ids.isEmpty()) return;
     token(c, contact, false); // 预热一次，避免冷启动时 20 个线程重复申请 token。
-    record Detail(String id, Map<String, Object> user) {}
-    CompletionService<Detail> completed = new ExecutorCompletionService<>(directoryPool);
-    List<Future<Detail>> futures = new ArrayList<>();
-    Map<String, Map<String, Object>> results = new HashMap<>();
+    readDirectoryBatch(new LinkedHashSet<>(ids), id -> {
+      try {
+        return call(c, "GET", "/user/get", JsonUtils.obj("userid", id), null, contact);
+      } catch (GatewayException error) {
+        if (allowMissing && "WECOM_60111".equals(error.code)) return null;
+        throw error;
+      }
+    }).forEach((id, user) -> {
+      if (user == null) missing.add(id);
+      else users.put(JsonUtils.str(user, "userid"), user);
+    });
+  }
+
+  private <K, V> Map<K, V> readDirectoryBatch(Collection<K> keys, Function<K, V> load) {
+    record Entry<K, V>(K key, V value) {}
+    CompletionService<Entry<K, V>> completed = new ExecutorCompletionService<>(directoryPool);
+    List<Future<Entry<K, V>>> futures = new ArrayList<>();
+    Map<K, V> results = new HashMap<>();
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150);
     try {
-      for (String id : new LinkedHashSet<>(ids)) {
-        futures.add(completed.submit(() -> {
-          try { return new Detail(id, call(c, "GET", "/user/get", JsonUtils.obj("userid", id), null, contact)); }
-          catch (GatewayException error) {
-            if (allowMissing && "WECOM_60111".equals(error.code)) return new Detail(id, null);
-            throw error;
-          }
-        }));
+      for (K key : keys) {
+        futures.add(completed.submit(() -> new Entry<>(key, load.apply(key))));
       }
       for (int i = 0; i < futures.size(); i++) {
-        Future<Detail> future = completed.poll(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        var future = completed.poll(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
         if (future == null)
           throw new GatewayException(504, "upstream_timeout", "通讯录详情读取超时，未返回部分结果", true);
-        Detail detail = future.get();
-        results.put(detail.id(), detail.user());
+        var entry = future.get();
+        results.put(entry.key(), entry.value());
       }
       // 维持请求顺序，只有全部成功才组装可返回的快照。
-      for (String id : new LinkedHashSet<>(ids)) {
-        var user = results.get(id);
-        if (user == null) missing.add(id);
-        else users.put(JsonUtils.str(user, "userid"), user);
-      }
+      Map<K, V> ordered = new LinkedHashMap<>();
+      for (K key : keys) ordered.put(key, results.get(key));
+      return ordered;
     } catch (InterruptedException error) {
       Thread.currentThread().interrupt();
       throw new GatewayException(504, "upstream_timeout", "通讯录读取已中断", true);
