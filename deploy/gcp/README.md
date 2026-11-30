@@ -132,6 +132,21 @@ Windows 自动调用 Google Cloud SDK 的 Python 入口，避免 `.cmd` 二次�
 日常更新已有的线上 `cyt-common` 服务时，显式指定 `--service cyt-common --preserve-access`。
 该模式沿用现有 Cloud Run Invoker IAM 检查及 ingress 设置。
 
+## Jenkins 正式任务
+
+`cyt-common-prod` 检出 `main` 后执行 `bash deploy/gcp/deploy.sh`。任务配置位于
+[`jenkins/job-prod.xml`](jenkins/job-prod.xml)，使用 `cyt-common-prod-release` 节点标签，
+以 `VERIFY_ONLY=true` 预演。节点需要 Python、gcloud、可提交 Cloud Build 的身份，以及以下环境变量。
+
+- `COMMON_PROD_RUNTIME_SERVICE_ACCOUNT` 为 Cloud Run 运行账号。
+- `COMMON_PROD_DB_URL_SECRET`、`COMMON_PROD_DB_USER_SECRET`、`COMMON_PROD_DB_PASSWORD_SECRET`、
+  `COMMON_PROD_ADMIN_PASSWORD_SECRET`、`COMMON_PROD_ADMIN_JWT_SECRET`、`COMMON_PROD_MASTER_KEY_SECRET`
+  填写固定版本的 Secret Manager 引用，格式为 `名称:版本`。
+- 可选 `COMMON_PROD_BUILD_SERVICE_ACCOUNT` 和 `COMMON_PROD_MIGRATION_SERVICE_ACCOUNT` 分别指定构建与迁移账号。
+
+启用正式任务前，先接入发布节点并完成预演。正式发布时填写已验证的完整 `RELEASE_SHA`，
+并将 `VERIFY_ONLY` 设为 `false`。
+
 ## 平台配置与运行方式
 
 非敏感变量使用多个 `--env NAME=VALUE`，凭据使用多个 `--secret ENV_NAME=SECRET_NAME:VERSION`。
