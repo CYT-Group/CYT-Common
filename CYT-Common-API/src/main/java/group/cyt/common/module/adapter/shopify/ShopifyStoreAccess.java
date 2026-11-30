@@ -22,8 +22,12 @@ final class ShopifyStoreAccess {
   }
 
   static boolean hasOrderWriteScope(Map<String, Object> installation) {
+    return hasScope(installation, "write_orders");
+  }
+
+  static boolean hasScope(Map<String, Object> installation, String expected) {
     return JsonUtils.list(installation.get("accessScopes")).stream()
-        .anyMatch(scope -> "write_orders".equals(JsonUtils.str(JsonUtils.map(scope), "handle")));
+        .anyMatch(scope -> expected.equals(JsonUtils.str(JsonUtils.map(scope), "handle")));
   }
 
   static String token(CredentialService credentials, UpstreamHttp http, String scope, String store,

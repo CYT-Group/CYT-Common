@@ -66,4 +66,20 @@ public class TestWritePolicy {
         || settings.csv(name, "").stream().noneMatch(target::equalsIgnoreCase))
       throw GatewayException.forbidden("正式业务数据只读：写入只允许显式配置的测试账号");
   }
+
+  public boolean authorizeCsDraftOrder(String system, String store, String apiKeyId) {
+    if (!settings.production()
+        || settings.csv("GATEWAY_CS_SHOPIFY_DRAFT_ORDER_STORES", "").stream().noneMatch(store::equalsIgnoreCase))
+      return false;
+    if (!system.equals("cs") || apiKeyId.isBlank()
+        || !apiKeyId.equals(settings.get("GATEWAY_CS_SHOPIFY_DRAFT_ORDER_KEY_ID")))
+      throw GatewayException.forbidden("正式 Shopify 草稿操作需要 CS 专用调用密钥");
+    return true;
+  }
+
+  public void requireTestDraftRecipient(String recipient) {
+    if (recipient.isBlank() || settings.csv("GATEWAY_TEST_SHOPIFY_INVOICE_RECIPIENTS", "").stream()
+        .noneMatch(recipient::equalsIgnoreCase))
+      throw GatewayException.forbidden("测试账单只能发送到已登记的测试邮箱");
+  }
 }

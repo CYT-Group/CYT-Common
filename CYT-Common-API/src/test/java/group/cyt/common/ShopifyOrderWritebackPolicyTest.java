@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -87,6 +88,34 @@ class ShopifyOrderWritebackPolicyTest {
         argThat(body -> body.toString().contains("currentAppInstallation")));
     if (writeScope) calls.verify(http).object(eq("POST"), anyString(), anyMap(),
         argThat(body -> body.toString().contains("orderUpdate")));
+    verifyNoMoreInteractions(http);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"create, false, write_draft_orders", "invoice, false, write_draft_orders",
+      "complete, false, write_draft_orders", "inspect, true, read_draft_orders"})
+  void distinguishesDraftPermissionsFromAnExistingOrderWriteScope(
+      String action, boolean readOnly, String requiredScope) {
+    var credentials = mock(CredentialService.class);
+    var http = mock(UpstreamHttp.class);
+    var policy = mock(TestWritePolicy.class);
+    when(credentials.resolve("SHOPIFY_STORE", "cs")).thenReturn(STORE);
+    when(credentials.resolve("SHOPIFY_API_VERSION", "cs")).thenReturn("2026-07");
+    when(credentials.required("SHOPIFY_STORE", "cs")).thenReturn(STORE);
+    when(credentials.required("SHOPIFY_ACCESS_TOKEN", "cs")).thenReturn("fixture");
+    when(http.object(eq("POST"), anyString(), anyMap(), anyMap()))
+        .thenReturn(Map.of("data", Map.of("currentAppInstallation", Map.of(
+            "accessScopes", List.of(Map.of("handle", "write_orders"))))));
+    var operation = new OperationDefinition("shopify.draft_orders." + action, "shopify",
+        "", "", "", true, !readOnly, 30, 0, "", false,
+        List.of(readOnly ? "read" : "write"), "", 0, "", null);
+    var shopify = new ShopifyAdapter(credentials, http, policy);
+    var error = assertThrows(GatewayException.class,
+        () -> shopify.invoke(operation, Map.of("store", STORE, "email", "qa@example.invalid"), "cs"));
+    assertEquals(403, error.status);
+    assertTrue(error.getMessage().contains(requiredScope));
+    verify(http).object(eq("POST"), anyString(), anyMap(),
+        argThat(body -> body.toString().contains("currentAppInstallation")));
     verifyNoMoreInteractions(http);
   }
 }

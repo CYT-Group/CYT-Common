@@ -44,8 +44,9 @@ public class ShopifyAdapter implements PlatformAdapter {
 
   public Object invokeCsOrderWriteback(OperationDefinition op, Map<String, Object> p, String system) {
     if (!system.equals("cs")
-        || !(op.key().equals("shopify.orders.update") || op.key().equals("shopify.orders.cancel")))
-      throw GatewayException.forbidden("正式店铺回写仅支持 CS 更新或取消订单");
+        || !(op.key().equals("shopify.orders.update") || op.key().equals("shopify.orders.cancel")
+            || (op.key().startsWith("shopify.draft_orders.") && !op.readOnly())))
+      throw GatewayException.forbidden("正式店铺回写需要 CS 指定操作");
     return invoke(op, p, system, true);
   }
 
@@ -81,13 +82,33 @@ public class ShopifyAdapter implements PlatformAdapter {
                 "X-Shopify-Access-Token",
                 ShopifyStoreAccess.token(credentials, http, credentialSystem, actual, false)));
     String key = op.key().substring(8);
-    if (csOrderWriteback) {
+    boolean draftsOperation = key.startsWith("draft_orders.");
+    boolean draftInspection = key.equals("draft_orders.inspect");
+    if (!csOrderWriteback && !op.readOnly()) {
+      writePolicy.requireTarget("shopify", requested);
+      if (key.equals("draft_orders.invoice"))
+        writePolicy.requireTestDraftRecipient(JsonUtils.str(p, "email"));
+    }
+    if (csOrderWriteback || draftInspection || (draftsOperation && !op.readOnly())) {
       var access = graphql(c, "{ currentAppInstallation { accessScopes { handle } } }", Map.of());
       var installation = JsonUtils.map(access.get("currentAppInstallation"));
-      if (!ShopifyStoreAccess.hasOrderWriteScope(installation))
-        throw GatewayException.forbidden("Shopify 应用缺少订单写入权限（write_orders）");
-    } else if (!op.readOnly()) {
-      writePolicy.requireTarget("shopify", requested);
+      String scope = draftInspection ? "read_draft_orders"
+          : (draftsOperation ? "write_draft_orders" : "write_orders");
+      if (!ShopifyStoreAccess.hasScope(installation, scope)
+          && !(draftInspection && ShopifyStoreAccess.hasScope(installation, "write_draft_orders")))
+        throw GatewayException.forbidden("Shopify 应用缺少权限（" + scope + "）");
+    }
+    if (draftsOperation) {
+      var drafts = new ShopifyDraftOrders(c.store(), (q, v) -> graphql(c, q, v));
+      return switch (key) {
+        case "draft_orders.lookup" -> drafts.lookup(p);
+        case "draft_orders.copy_source" -> drafts.source(p);
+        case "draft_orders.inspect" -> drafts.inspect(p);
+        case "draft_orders.create" -> drafts.create(p);
+        case "draft_orders.invoice" -> drafts.finalize("invoice", p);
+        case "draft_orders.complete" -> drafts.finalize("complete", p);
+        default -> throw GatewayException.config("未知 Shopify 草稿操作");
+      };
     }
     return switch (key) {
       case "orders.get" -> getOrder(c, p);

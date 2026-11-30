@@ -34,6 +34,7 @@ public final class ShopifyCatalog implements PlatformCatalog {
     catalog.operation(refundsQuote());
     catalog.operation(refundsExecutePlan());
     catalog.operation(storeCredit());
+    ShopifyDraftCatalog.register(catalog);
   }
 
   private static PlatformCredentials credentials() {

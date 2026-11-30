@@ -749,6 +749,120 @@
     }
   },
   {
+    "operation": "shopify.draft_orders.lookup",
+    "params": {
+      "store": "fixture.myshopify.com",
+      "email": "fixture@example.invalid",
+      "sku": "FIXTURE-SKU"
+    },
+    "normalized": {
+      "store": "fixture.myshopify.com",
+      "email": "fixture@example.invalid",
+      "sku": "FIXTURE-SKU"
+    }
+  },
+  {
+    "operation": "shopify.draft_orders.copy_source",
+    "params": {
+      "store": "fixture.myshopify.com",
+      "order_id": "gid://shopify/Order/123"
+    },
+    "normalized": {
+      "store": "fixture.myshopify.com",
+      "order_id": "gid://shopify/Order/123"
+    }
+  },
+  {
+    "operation": "shopify.draft_orders.inspect",
+    "params": {
+      "store": "fixture.myshopify.com",
+      "reference": "550e8400-e29b-41d4-a716-446655440000"
+    },
+    "normalized": {
+      "store": "fixture.myshopify.com",
+      "reference": "550e8400-e29b-41d4-a716-446655440000"
+    }
+  },
+  {
+    "operation": "shopify.draft_orders.create",
+    "params": {
+      "store": "fixture.myshopify.com",
+      "reference": "550e8400-e29b-41d4-a716-446655440000",
+      "confirm": true,
+      "email": "fixture@example.invalid",
+      "currency": "USD",
+      "customer_id": "gid://shopify/Customer/7",
+      "address": {
+        "address1": "1 Test Street",
+        "city": "Los Angeles",
+        "countryCodeV2": "US"
+      },
+      "items": [
+        {
+          "variant_id": "gid://shopify/ProductVariant/8",
+          "quantity": 2,
+          "unit_price": "19.00"
+        }
+      ]
+    },
+    "normalized": {
+      "store": "fixture.myshopify.com",
+      "reference": "550e8400-e29b-41d4-a716-446655440000",
+      "confirm": true,
+      "email": "fixture@example.invalid",
+      "currency": "USD",
+      "customer_id": "gid://shopify/Customer/7",
+      "address": {
+        "address1": "1 Test Street",
+        "city": "Los Angeles",
+        "countryCodeV2": "US"
+      },
+      "items": [
+        {
+          "variant_id": "gid://shopify/ProductVariant/8",
+          "quantity": 2,
+          "unit_price": "19.00"
+        }
+      ]
+    }
+  },
+  {
+    "operation": "shopify.draft_orders.invoice",
+    "params": {
+      "store": "fixture.myshopify.com",
+      "reference": "550e8400-e29b-41d4-a716-446655440000",
+      "draft_id": "gid://shopify/DraftOrder/42",
+      "confirm": true,
+      "expected_updated_at": "2026-11-18T01:00:00Z",
+      "email": "fixture@example.invalid"
+    },
+    "normalized": {
+      "store": "fixture.myshopify.com",
+      "reference": "550e8400-e29b-41d4-a716-446655440000",
+      "draft_id": "gid://shopify/DraftOrder/42",
+      "confirm": true,
+      "expected_updated_at": "2026-11-18T01:00:00Z",
+      "email": "fixture@example.invalid"
+    }
+  },
+  {
+    "operation": "shopify.draft_orders.complete",
+    "params": {
+      "store": "fixture.myshopify.com",
+      "reference": "550e8400-e29b-41d4-a716-446655440000",
+      "draft_id": "gid://shopify/DraftOrder/42",
+      "confirm": true,
+      "expected_updated_at": "2026-11-18T01:00:00Z"
+    },
+    "normalized": {
+      "store": "fixture.myshopify.com",
+      "reference": "550e8400-e29b-41d4-a716-446655440000",
+      "draft_id": "gid://shopify/DraftOrder/42",
+      "confirm": true,
+      "expected_updated_at": "2026-11-18T01:00:00Z"
+    }
+  },
+  {
     "operation": "stripe.disputes.closures",
     "params": {
       "account": "fixture"

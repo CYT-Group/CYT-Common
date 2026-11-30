@@ -1,0 +1,92 @@
+package group.cyt.common.module.registry.catalog.platform;
+
+import static group.cyt.common.module.registry.catalog.BuiltinOperation.operation;
+import static group.cyt.common.module.registry.catalog.ContractNodes.*;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import group.cyt.common.module.registry.catalog.*;
+import java.util.List;
+
+final class ShopifyDraftCatalog {
+  private static final String PREFIX = "shopify.draft_orders.";
+  private static final String ADAPTER =
+      "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyDraftOrders.java";
+
+  private ShopifyDraftCatalog() {}
+
+  static void register(CatalogBuilder catalog) {
+    var store = pattern("^[a-z0-9][a-z0-9-]*\\.myshopify\\.com$");
+    var reference = pattern("^[0-9a-f-]{36}$");
+    var email = pattern("^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+$").put("maxLength", 254);
+    var price = pattern("^[0-9]{1,10}(\\.[0-9]{1,4})?$");
+    var address = object("type", "object", "additionalProperties", false, "properties", object(
+        "firstName", string(120), "lastName", string(120), "company", string(120),
+        "address1", string(255), "address2", string(255), "city", string(120),
+        "provinceCode", string(24), "zip", string(32), "countryCodeV2", pattern("^[A-Z]{2}$"),
+        "phone", string(50)));
+    var item = object("type", "object", "additionalProperties", false, "required", array("quantity"),
+        "properties", object("variant_id", gid("ProductVariant"), "title", string(255), "unit_price", price,
+            "quantity", object("type", "integer", "minimum", 1, "maximum", 10000),
+            "requires_shipping", object("type", "boolean"), "taxable", object("type", "boolean")));
+    catalog.operation(read("lookup", "按邮箱匹配客户或按 SKU 查找商品", "客户匹配查询",
+        schema(array("store"), "store", store, "email", email, "sku", string(200))));
+    catalog.operation(read("copy_source", "读取原订单的复制内容", "原订单读取",
+        schema(array("store","order_id"), "store", store, "order_id", gid("Order"))));
+    catalog.operation(read("inspect", "按 CS 请求编号核对 Shopify 草稿", "草稿状态查询",
+        schema(array("store","reference"), "store", store, "reference", reference)));
+    catalog.operation(write("create", "创建 Shopify 草稿订单", "draftOrderCreate",
+        schema(array("store","reference","confirm","email","currency","items"),
+            "store", store, "reference", reference, "confirm", object("const", true),
+            "email", email, "currency", pattern("^[A-Z]{3}$"), "customer_id", gid("Customer"),
+            "address", address, "note", string(5000), "shipping_price", price,
+            "items", object("type","array","minItems",1,"maxItems",100,"items",item))));
+    for (String action : List.of("invoice","complete")) {
+      boolean invoice = action.equals("invoice");
+      var props = object("store",store,"reference",reference,"draft_id",gid("DraftOrder"),
+          "confirm",object("const",true),"expected_updated_at",string(48));
+      var required = array("store","reference","draft_id","confirm","expected_updated_at");
+      if (invoice) {
+        props.set("email", email);
+        required.add("email");
+      }
+      catalog.operation(write(action, invoice ? "发送 Shopify 草稿账单" : "标记 Shopify 草稿已收款",
+          invoice ? "draftOrderInvoiceSend" : "draftOrderComplete",
+          object("type", "object", "additionalProperties", false, "required", required, "properties", props)));
+    }
+  }
+
+  private static BuiltinOperation read(String action, String title, String behavior, ObjectNode schema) {
+    return operation(PREFIX + action).summary(title).category("订单").tags("read")
+        .sensitive(true).params(schema).review(review(behavior)).build();
+  }
+
+  private static BuiltinOperation write(String action, String title, String mutation, ObjectNode schema) {
+    return operation(PREFIX + action).summary(title).category("订单")
+        .sensitive(true).idempotent(true).retries(0).tags("write","business","idempotency_required")
+        .officialDocs("https://shopify.dev/docs/api/admin-graphql/2026-07/mutations/" + mutation)
+        .params(schema).review(review(mutation)).build();
+  }
+
+  private static CapabilityReview review(String behavior) {
+    return new CapabilityReview(ADAPTER, behavior, "使用 Shopify 的草稿和订单回执。",
+        "店铺授权决定可访问范围。", "enhance", List.of(), CapabilityReview.Depth.ENHANCED,
+        "店铺权限、入参校验和上游回执。", "实际结算以店铺的税费规则及 Shopify 回执为准。",
+        List.of(new CapabilityReview.Evidence(ADAPTER, 9, "final class ShopifyDraftOrders")));
+  }
+
+  private static ObjectNode schema(Object required, Object... fields) {
+    return object("type","object","additionalProperties",false,"required",required,"properties",object(fields));
+  }
+
+  private static ObjectNode string(int length) {
+    return object("type","string","maxLength",length);
+  }
+
+  private static ObjectNode pattern(String value) {
+    return object("type","string","pattern",value);
+  }
+
+  private static ObjectNode gid(String type) {
+    return pattern("^gid://shopify/" + type + "/[0-9]+$");
+  }
+}
