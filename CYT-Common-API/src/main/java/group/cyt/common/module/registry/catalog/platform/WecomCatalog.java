@@ -1551,6 +1551,7 @@ public final class WecomCatalog implements PlatformCatalog {
   private static BuiltinOperation messagesSendMarkdown() {
     return operation("wecom.messages.send_markdown")
         .summary("发送应用 markdown 消息")
+        .description("按成员账号发送应用 Markdown 消息。调试前请将示例中的成员账号替换为实际账号。")
         .quota("120/min")
         .idempotent(true)
         .retries(2)
@@ -1656,7 +1657,17 @@ public final class WecomCatalog implements PlatformCatalog {
                 "title",
                 "SendMarkdownParams",
                 "type",
-                "object"))
+                "object",
+                "examples",
+                array(
+                    object(
+                        "content", "**发货通知**\n\n订单 SO-2026-0001 已发货，请留意物流信息。",
+                        "to_users", array("example_userid"),
+                        "app", null,
+                        "safe", 0,
+                        "enable_id_trans", 0,
+                        "enable_duplicate_check", 1,
+                        "duplicate_check_interval", 1800))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
@@ -1679,7 +1690,9 @@ public final class WecomCatalog implements PlatformCatalog {
   private static BuiltinOperation messagesSendText() {
     return operation("wecom.messages.send_text")
         .summary("发送应用文本消息")
-        .description("发给成员 / 部门 / 标签。内容上限 2048 字节。应用默认按已认证系统选择；可传 app 明确指定同名应用。")
+        .description(
+            "发给成员、部门或标签。内容上限 2048 字节。应用默认按已认证系统选择，可传 app 指定同名应用。"
+                + "调试前请替换示例中的成员账号，或按需填写部门和标签 ID。")
         .quota("120/min")
         .idempotent(true)
         .retries(2)
@@ -1771,7 +1784,7 @@ public final class WecomCatalog implements PlatformCatalog {
                     "to_party",
                     object(
                         "description",
-                        "部门 ID",
+                        "部门 ID 的字符串数组，如 [\"12\"]；仅发给成员时可留空",
                         "items",
                         object("type", "string"),
                         "title",
@@ -1783,7 +1796,7 @@ public final class WecomCatalog implements PlatformCatalog {
                     "to_tags",
                     object(
                         "description",
-                        "标签",
+                        "标签 ID 的字符串数组，如 [\"34\"]；仅发给成员时可留空",
                         "items",
                         object("type", "string"),
                         "title",
@@ -1809,7 +1822,19 @@ public final class WecomCatalog implements PlatformCatalog {
                 "title",
                 "SendTextParams",
                 "type",
-                "object"))
+                "object",
+                "examples",
+                array(
+                    object(
+                        "content", "订单 SO-2026-0001 已发货，请留意物流信息。",
+                        "to_users", array("example_userid"),
+                        "to_party", array(),
+                        "to_tags", array(),
+                        "app", null,
+                        "safe", 0,
+                        "enable_id_trans", 0,
+                        "enable_duplicate_check", 1,
+                        "duplicate_check_interval", 1800))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",

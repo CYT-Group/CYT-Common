@@ -201,12 +201,6 @@
   "wecom.directory.users": {
     "userids": ["fixture-user"]
   },
-  "wecom.messages.send_markdown": {
-    "content": "fixture-content"
-  },
-  "wecom.messages.send_text": {
-    "content": "fixture-content"
-  },
   "wecom.schedules.batch_create": {
     "items": [
       {

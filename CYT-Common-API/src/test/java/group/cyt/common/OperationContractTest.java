@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.registry.controller.RegistryController;
+import group.cyt.common.module.registry.service.DocumentationContracts;
 import group.cyt.common.module.registry.service.OperationRegistry;
 import java.util.*;
 import java.util.stream.Stream;
@@ -37,6 +38,30 @@ class OperationContractTest {
         JsonUtils.write(JsonUtils.sorted(item.get("normalized"))),
         JsonUtils.write(JsonUtils.sorted(normalized)),
         key);
+  }
+
+  @Test
+  void wecomMessageExamplesCoverEveryDocumentedParameter() {
+    var store = mock(GatewayStore.class);
+    var registry = new OperationRegistry(store);
+    var controller = new RegistryController(registry, store, new DocumentationContracts(store, registry));
+    var operations = JsonUtils.list(JsonUtils.map(controller.registry()).get("operations"));
+
+    for (String key : List.of("wecom.messages.send_text", "wecom.messages.send_markdown")) {
+      var operation =
+          operations.stream()
+              .map(JsonUtils::map)
+              .filter(item -> key.equals(item.get("key")))
+              .findFirst()
+              .orElseThrow();
+      var schema = JsonUtils.map(operation.get("schema"));
+      var examples = JsonUtils.list(schema.get("examples"));
+      assertFalse(examples.isEmpty(), key);
+      var example = JsonUtils.map(examples.getFirst());
+      assertEquals(JsonUtils.map(schema.get("properties")).keySet(), example.keySet(), key);
+      assertFalse(JsonUtils.list(example.get("to_users")).isEmpty(), key);
+      assertEquals(example, registry.validate(registry.get(key), example), key);
+    }
   }
 
   @Test
