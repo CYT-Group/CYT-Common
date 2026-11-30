@@ -10,7 +10,7 @@ final class CatalogDocumentation {
   static ObjectNode metadata() {
     return object(
         "generated_at",
-        "2026-11-12",
+        "2026-11-16",
         "scope",
         "逐项审阅 Java 内置接口声明；数量和深度统计由同一份目录计算。",
         "references",

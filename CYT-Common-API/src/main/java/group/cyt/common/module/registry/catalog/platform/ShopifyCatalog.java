@@ -3,6 +3,8 @@ package group.cyt.common.module.registry.catalog.platform;
 import static group.cyt.common.module.registry.catalog.BuiltinOperation.operation;
 import static group.cyt.common.module.registry.catalog.ContractNodes.*;
 
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import group.cyt.common.module.registry.catalog.*;
 import java.util.List;
 
@@ -28,6 +30,9 @@ public final class ShopifyCatalog implements PlatformCatalog {
     catalog.operation(returnsList());
     catalog.operation(ordersCollect());
     catalog.operation(productsCollect());
+    catalog.operation(refundsQuote());
+    catalog.operation(refundsExecutePlan());
+    catalog.operation(storeCredit());
   }
 
   private static PlatformCredentials credentials() {
@@ -1122,6 +1127,264 @@ public final class ShopifyCatalog implements PlatformCatalog {
                         269,
                         "private Object refund("))))
         .build();
+  }
+
+  private static BuiltinOperation refundsQuote() {
+    return operation("shopify.refunds.quote")
+        .summary("预览原币退款和混合支付分配")
+        .description("与 Python common-api a65dedb 保持同一原币退款方案、参数契约和独立 Credit 凭证；写操作禁止自动重试。")
+        .category("退款")
+        .order(30)
+        .officialDocs("https://shopify.dev/docs/api/admin-graphql/2026-07/mutations/refundCreate")
+        .tags("read")
+        .params(
+            refundPlanSchema(
+                refundPlanProperties(),
+                array("store", "order_id"),
+                "QuoteParams",
+                array(
+                    object(
+                        "store", "fixture.myshopify.com",
+                        "order_id", "gid://shopify/Order/1"))))
+        .review(
+            new CapabilityReview(
+                "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyRefundMethods.java",
+                "按客户原币及本位币预计算折扣、税费、运费、支付渠道和余额，生成可跨 Java/Python 校验的方案指纹。",
+                "业务侧保持不可变审批及唯一资金执行方，核对原支付和分步骤真实资金回执。",
+                "正式店铺资金操作需要精确授权和真实账号联调。",
+                "enhance",
+                List.of(),
+                CapabilityReview.Depth.DEEP,
+                "按客户原币及本位币预计算折扣、税费、运费、支付渠道和余额，生成可跨 Java/Python 校验的方案指纹。",
+                "业务审批和正式财务通道联调由调用方完成；本地模拟不代表真实出款验收。",
+                List.of(
+                    new CapabilityReview.Evidence(
+                        "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyRefundMethods.java",
+                        36,
+                        "public Map<String, Object> quote("))))
+        .build();
+  }
+
+  private static BuiltinOperation refundsExecutePlan() {
+    var properties = refundPlanProperties();
+    properties.set("amount", object("title", "Amount", "type", "string"));
+    properties.set("currency", object("pattern", "^[A-Z]{3}$", "title", "Currency", "type", "string"));
+    properties.set("quote_hash", object("pattern", "^[a-f0-9]{64}$", "title", "Quote Hash", "type", "string"));
+    properties.set("confirm", object("default", false, "title", "Confirm", "type", "boolean"));
+    properties.set("idempotency_key", object(
+                    "pattern", "^[A-Za-z0-9_-]{1,64}$",
+                    "title", "Idempotency Key",
+                    "type", "string"));
+    properties.set("note", object("default", "", "maxLength", 255, "title", "Note", "type", "string"));
+    properties.set("notify", object("default", false, "title", "Notify", "type", "boolean"));
+    return operation("shopify.refunds.execute_plan")
+        .summary("执行已确认的原币退款方案")
+        .description("与 Python common-api a65dedb 保持同一原币退款方案、参数契约和独立 Credit 凭证；写操作禁止自动重试。")
+        .quota("30/min")
+        .sensitive(true)
+        .idempotent(true)
+        .retries(0)
+        .category("退款")
+        .order(30)
+        .officialDocs("https://shopify.dev/docs/api/admin-graphql/2026-07/mutations/refundCreate")
+        .tags("write", "money")
+        .params(
+            refundPlanSchema(
+                properties,
+                array(
+                    "store",
+                    "order_id",
+                    "amount",
+                    "currency",
+                    "quote_hash",
+                    "idempotency_key"),
+                "ExecuteParams",
+                array(
+                    object(
+                        "store", "fixture.myshopify.com",
+                        "order_id", "gid://shopify/Order/1",
+                        "amount", "100.00",
+                        "currency", "EUR",
+                        "quote_hash",
+                        "0000000000000000000000000000000000000000000000000000000000000000",
+                        "confirm", true,
+                        "idempotency_key", "fixture-refund"))))
+        .review(
+            new CapabilityReview(
+                "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyRefundMethods.java",
+                "执行前复核原币、余额与方案指纹，按原支付分配或全部转店铺 Credit，回传资金和运费原始回执。",
+                "业务侧保持不可变审批及唯一资金执行方，核对原支付和分步骤真实资金回执。",
+                "正式店铺资金操作需要精确授权和真实账号联调。",
+                "enhance",
+                List.of(),
+                CapabilityReview.Depth.DEEP,
+                "执行前复核原币、余额与方案指纹，按原支付分配或全部转店铺 Credit，回传资金和运费原始回执。",
+                "业务审批和正式财务通道联调由调用方完成；本地模拟不代表真实出款验收。",
+                List.of(
+                    new CapabilityReview.Evidence(
+                        "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyRefundMethods.java",
+                        69,
+                        "public Map<String, Object> execute("))))
+        .build();
+  }
+
+  private static BuiltinOperation storeCredit() {
+    return operation("shopify.store_credit.credit")
+        .summary("向订单客户额外发放店铺 Credit")
+        .description("与 Python common-api a65dedb 保持同一原币退款方案、参数契约和独立 Credit 凭证；写操作禁止自动重试。")
+        .quota("30/min")
+        .sensitive(true)
+        .idempotent(true)
+        .retries(0)
+        .category("退款")
+        .order(30)
+        .officialDocs("https://shopify.dev/docs/api/admin-graphql/2026-07/mutations/refundCreate")
+        .tags("write", "money", "idempotency_required")
+        .params(
+            object(
+                "additionalProperties", false,
+                "properties",
+                object(
+                    "store",
+                    object(
+                        "maxLength", 255,
+                        "minLength", 1,
+                        "title", "Store",
+                        "type", "string"),
+                    "order_id",
+                    object(
+                        "pattern", "^gid://shopify/Order/[0-9]+$",
+                        "title", "Order Id",
+                        "type", "string"),
+                    "amount", object("title", "Amount", "type", "string"),
+                    "currency",
+                    object("pattern", "^[A-Z]{3}$", "title", "Currency", "type", "string"),
+                    "customer_id",
+                    object(
+                        "pattern", "^gid://shopify/Customer/[0-9]+$",
+                        "title", "Customer Id",
+                        "type", "string"),
+                    "confirm", object("default", false, "title", "Confirm", "type", "boolean")),
+                "required", array("store", "order_id", "amount", "currency", "customer_id"),
+                "title", "CreditParams",
+                "type", "object",
+                "examples",
+                array(
+                    object(
+                        "store", "fixture.myshopify.com",
+                        "order_id", "gid://shopify/Order/1",
+                        "customer_id", "gid://shopify/Customer/2",
+                        "amount", "20.00",
+                        "currency", "EUR",
+                        "confirm", true))))
+        .review(
+            new CapabilityReview(
+                "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyRefundMethods.java",
+                "独立发放额外店铺 Credit，关联订单客户和原币；核心执行器先持久化占位，结果未知时阻止重发。",
+                "业务侧保持不可变审批及唯一资金执行方，核对原支付和分步骤真实资金回执。",
+                "正式店铺资金操作需要精确授权和真实账号联调。",
+                "enhance",
+                List.of(),
+                CapabilityReview.Depth.DEEP,
+                "独立发放额外店铺 Credit，关联订单客户和原币；核心执行器先持久化占位，结果未知时阻止重发。",
+                "业务审批和正式财务通道联调由调用方完成；本地模拟不代表真实出款验收。",
+                List.of(
+                    new CapabilityReview.Evidence(
+                        "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyRefundMethods.java",
+                        134,
+                        "public Map<String, Object> credit("))))
+        .build();
+  }
+
+  private static ObjectNode refundPlanProperties() {
+    return object(
+            "store", object("maxLength", 255, "minLength", 1, "title", "Store", "type", "string"),
+            "order_id",
+            object(
+                "pattern", "^gid://shopify/Order/[0-9]+$",
+                "title", "Order Id",
+                "type", "string"),
+            "target",
+            object(
+                "default", "original",
+                "enum", array("original", "store_credit"),
+                "title", "Target",
+                "type", "string"),
+            "amount",
+            object(
+                "anyOf", array(object("type", "string"), object("type", "null")),
+                "default", null,
+                "title", "Amount"),
+            "currency",
+            object(
+                "anyOf",
+                array(
+                    object("pattern", "^[A-Z]{3}$", "type", "string"),
+                    object("type", "null")),
+                "default", null,
+                "title", "Currency"),
+            "items",
+            object(
+                "items", object("$ref", "#/$defs/Line"),
+                "maxItems", 100,
+                "title", "Items",
+                "type", "array",
+                "default", array()),
+            "refund_shipping",
+            object("default", false, "title", "Refund Shipping", "type", "boolean"),
+            "allocations",
+            object(
+                "items", object("$ref", "#/$defs/Allocation"),
+                "maxItems", 250,
+                "title", "Allocations",
+                "type", "array",
+                "default", array()));
+  }
+
+  private static ObjectNode refundPlanSchema(
+      ObjectNode properties, ArrayNode required, String title, ArrayNode examples) {
+    return object(
+        "$defs",
+        object(
+            "Allocation",
+            object(
+                "additionalProperties", false,
+                "properties",
+                object(
+                    "parent_id",
+                    object(
+                        "pattern", "^gid://shopify/OrderTransaction/[0-9]+$",
+                        "title", "Parent Id",
+                        "type", "string"),
+                    "amount", object("title", "Amount", "type", "string")),
+                "required", array("parent_id", "amount"),
+                "title", "Allocation",
+                "type", "object"),
+            "Line",
+            object(
+                "additionalProperties", false,
+                "properties",
+                object(
+                    "line_item_id",
+                    object(
+                        "pattern", "^gid://shopify/LineItem/[0-9]+$",
+                        "title", "Line Item Id",
+                        "type", "string"),
+                    "quantity",
+                    object(
+                        "maximum", 10000,
+                        "minimum", 1,
+                        "title", "Quantity",
+                        "type", "integer")),
+                "required", array("line_item_id", "quantity"),
+                "title", "Line",
+                "type", "object")),
+        "additionalProperties", false,
+        "properties", properties,
+        "required", required,
+        "title", title,
+        "type", "object",
+        "examples", examples);
   }
 
   private static BuiltinOperation refundsList() {

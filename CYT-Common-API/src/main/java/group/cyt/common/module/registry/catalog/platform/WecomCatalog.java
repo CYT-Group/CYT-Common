@@ -68,6 +68,8 @@ public final class WecomCatalog implements PlatformCatalog {
     catalog.operation(vacationSet());
     catalog.operation(hrGetFields());
     catalog.operation(hrGetStaffInfo());
+    catalog.operation(wedriveFileList());
+    catalog.operation(wedriveFileDownload());
   }
 
   private static PlatformCredentials credentials() {
@@ -4826,6 +4828,135 @@ public final class WecomCatalog implements PlatformCatalog {
         .build();
   }
 
+  private static BuiltinOperation wedriveFileList() {
+    return operation("wecom.wedrive.file_list")
+        .summary("列出微盘目录下的文件")
+        .description(
+            "分页读取指定微盘空间的目录内容。fatherid 传空间 ID 表示根目录；返回 has_more 与 next_start 用于翻页。调用应用需在企微「协作 → 微盘 → API」的可调用应用列表中，并已加入目标空间，否则只能看到空列表。")
+        .quota("120/min")
+        .timeout(60)
+        .retries(2)
+        .category("微盘")
+        .order(-56)
+        .officialDocs("https://developer.work.weixin.qq.com/document/path/93657")
+        .tags("read", "business", "wedrive")
+        .params(
+            object(
+                "type", "object",
+                "additionalProperties", false,
+                "properties",
+                object(
+                    "spaceid",
+                    object(
+                        "type", "string",
+                        "minLength", 1,
+                        "maxLength", 120,
+                        "description", "微盘空间 ID"),
+                    "fatherid",
+                    object(
+                        "type", "string",
+                        "minLength", 1,
+                        "maxLength", 120,
+                        "description", "当前目录的 fileid；根目录时传 spaceid"),
+                    "sort_type",
+                    object(
+                        "type", "integer",
+                        "minimum", 1,
+                        "maximum", 6,
+                        "default", 1,
+                        "description", "1 名字升序；2 名字降序；3 大小升序；4 大小降序；5 修改时间升序；6 修改时间降序"),
+                    "start",
+                    object(
+                        "type", "integer",
+                        "minimum", 0,
+                        "default", 0,
+                        "description", "首次传 0，之后传上次返回的 next_start"),
+                    "limit",
+                    object(
+                        "type", "integer",
+                        "minimum", 1,
+                        "maximum", 1000,
+                        "default", 100,
+                        "description", "单次最多拉取的文件数")),
+                "required", array("spaceid", "fatherid"),
+                "examples",
+                array(
+                    object(
+                        "spaceid", "SPACEID",
+                        "fatherid", "SPACEID",
+                        "sort_type", 1,
+                        "start", 0,
+                        "limit", 100))))
+        .review(
+            new CapabilityReview(
+                "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
+                "映射官方 spaceid/fatherid/sort_type/start/limit 参数，透传 has_more 与 next_start 供调用方翻页。",
+                "使用接入文档；由调用方按 next_start 续传，不要把目录项当作完整递归树。",
+                "应用需在企微「协作 → 微盘 → API」的可调用应用列表中，且已加入目标空间，否则只返回空列表；本次未向真实企业微盘提交调用。",
+                "recommended",
+                List.of(),
+                CapabilityReview.Depth.BASIC,
+                "单项官方接口参数映射与结果透传，未做目录递归、权限预检或跨空间聚合。",
+                "不判断空间成员权限、不递归展开子目录、不做文件名归一或去重。",
+                List.of(
+                    new CapabilityReview.Evidence(
+                        "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
+                        265,
+                        "private Object wedrive("))))
+        .build();
+  }
+
+  private static BuiltinOperation wedriveFileDownload() {
+    return operation("wecom.wedrive.file_download")
+        .summary("获取微盘文件下载地址")
+        .description(
+            "只支持普通文件（file_type=2），文件夹与微文档不可下载。返回 download_url 与 cookie_name/cookie_value，需带该 cookie 请求地址，链接 2 小时内有效。fileid 与 selected_ticket 必须且只能提供一个。")
+        .quota("120/min")
+        .timeout(60)
+        .retries(2)
+        .category("微盘")
+        .order(-55)
+        .officialDocs("https://developer.work.weixin.qq.com/document/path/97881")
+        .tags("read", "business", "wedrive")
+        .params(
+            object(
+                "type", "object",
+                "additionalProperties", false,
+                "properties",
+                object(
+                    "fileid",
+                    object(
+                        "type", "string",
+                        "minLength", 1,
+                        "maxLength", 120,
+                        "description", "文件 fileid，与 selected_ticket 二选一"),
+                    "selected_ticket",
+                    object(
+                        "type", "string",
+                        "minLength", 1,
+                        "maxLength", 4096,
+                        "description", "微盘/文件选择器 jsapi 返回的 selectedTicket，与 fileid 二选一")),
+                "required", array(),
+                "examples", array(object("fileid", "FILEID"))))
+        .review(
+            new CapabilityReview(
+                "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
+                "校验 fileid 与 selected_ticket 只能二选一，返回 download_url 与 cookie_name/cookie_value。",
+                "调用方拿到地址后带 cookie 自行下载，链接 2 小时内有效，不要缓存或转发给终端用户。",
+                "只支持普通文件，文件夹与微文档（file_type 3/4/5）会失败；本次未向真实企业微盘提交调用。",
+                "recommended",
+                List.of(),
+                CapabilityReview.Depth.BASIC,
+                "单项官方接口映射加互斥参数校验，不代下载文件流也不校验文件类型。",
+                "不预检 file_type、不校验下载域名、不代理大文件流、不做断点续传。",
+                List.of(
+                    new CapabilityReview.Evidence(
+                        "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
+                        276,
+                        "if (action.equals(\"file_download\"))"))))
+        .build();
+  }
+
   private static BuiltinOperation hrGetFields() {
     return operation("wecom.hr.get_fields")
         .summary("读取企微花名册字段配置")
@@ -4851,19 +4982,19 @@ public final class WecomCatalog implements PlatformCatalog {
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
-                "按指定应用读取花名册字段配置或指定员工的指定字段；凭据由网关解析并持有。",
-                "先读取字段配置，再按业务所需字段 ID 查询员工；接入前核对花名册应用权限。",
-                "仅提供花名册只读能力，不负责组织同步、业务字段映射或真实企业权限验收。",
-                "retain",
+                "读取企业微信原生人事字段或指定员工人事信息，复用现有凭据及错误处理。",
+                "业务侧按已有权限选择字段及员工范围，保持个人信息最小披露。",
+                "需要人事助手凭据与企业微信应用授权范围。",
+                "enhance",
                 List.of(),
                 CapabilityReview.Depth.BASIC,
-                "将受控参数映射到单个花名册官方接口，属于基础只读封装。",
-                "业务字段关联、同步策略和真实企业权限需要调用方及部署方确定。",
+                "读取企业微信原生人事字段或指定员工人事信息，复用现有凭据及错误处理。",
+                "现有原生读取封装，不包含人事字段的业务映射与范围编排。",
                 List.of(
                     new CapabilityReview.Evidence(
                         "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
-                        61,
-                        "if (key.startsWith(\"hr.\"))"))))
+                        66,
+                        "key.equals(\"hr.get_fields\")"))))
         .build();
   }
 
@@ -4918,19 +5049,19 @@ public final class WecomCatalog implements PlatformCatalog {
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
-                "按指定应用读取花名册字段配置或指定员工的指定字段；凭据由网关解析并持有。",
-                "先读取字段配置，再按业务所需字段 ID 查询员工；接入前核对花名册应用权限。",
-                "仅提供花名册只读能力，不负责组织同步、业务字段映射或真实企业权限验收。",
-                "retain",
+                "读取企业微信原生人事字段或指定员工人事信息，复用现有凭据及错误处理。",
+                "业务侧按已有权限选择字段及员工范围，保持个人信息最小披露。",
+                "需要人事助手凭据与企业微信应用授权范围。",
+                "enhance",
                 List.of(),
                 CapabilityReview.Depth.BASIC,
-                "将受控参数映射到单个花名册官方接口，属于基础只读封装。",
-                "业务字段关联、同步策略和真实企业权限需要调用方及部署方确定。",
+                "读取企业微信原生人事字段或指定员工人事信息，复用现有凭据及错误处理。",
+                "现有原生读取封装，不包含人事字段的业务映射与范围编排。",
                 List.of(
                     new CapabilityReview.Evidence(
                         "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
-                        61,
-                        "if (key.startsWith(\"hr.\"))"))))
+                        68,
+                        "key.equals(\"hr.get_staff_info\")"))))
         .build();
   }
 }

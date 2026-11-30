@@ -13,12 +13,6 @@ public final class TikTokCatalog implements PlatformCatalog {
   private static final String DOCS = "https://partner.tiktokshop.com/docv2/page/";
   private static final String ADAPTER =
       "src/main/java/group/cyt/common/module/adapter/tiktok/TikTokAdapter.java";
-  private static final BuiltinCatalog CATALOG = new BuiltinCatalog(List.of(new TikTokCatalog()));
-
-  public static BuiltinCatalog catalog() {
-    return CATALOG;
-  }
-
   @Override
   public void register(CatalogBuilder catalog) {
     catalog.platform("tiktok", "TikTok Shop", "120/min");

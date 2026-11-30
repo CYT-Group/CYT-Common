@@ -4925,7 +4925,7 @@
     {
       "key": "shopify.orders.update",
       "platform": "shopify",
-      "summary": "更新订单备注 / 标签 / 收货地址 / 联系邮箱",
+      "summary": "更新订单备注 / 标签 / 收货地址",
       "quota": "60/min",
       "sensitive": false,
       "idempotent": false,
@@ -5089,12 +5089,6 @@
             "description": "gid://shopify/Order/123",
             "title": "Order Id",
             "type": "string"
-          },
-          "email": {
-            "type": "string",
-            "maxLength": 254,
-            "format": "email",
-            "description": "单笔订单的联系邮箱（覆盖写）"
           },
           "note": {
             "anyOf": [

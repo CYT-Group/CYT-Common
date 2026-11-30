@@ -6,13 +6,13 @@ import com.networknt.schema.*;
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
-import group.cyt.common.module.registry.catalog.platform.TikTokCatalog;
+import group.cyt.common.module.registry.catalog.BuiltinCatalog;
 import group.cyt.common.module.registry.model.OperationDefinition;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Service;
 
-/** The versioned snapshot contains API metadata only. Java executes all runtime behavior. */
+/** Registers Java built-ins alongside database-backed custom operations. */
 @Service
 public class OperationRegistry {
   private static final Comparator<OperationDefinition> OPERATION_ORDER =
@@ -21,67 +21,17 @@ public class OperationRegistry {
           .thenComparing(OperationDefinition::key);
 
   private final Map<String, OperationDefinition> builtins = new LinkedHashMap<>();
-  private final Map<String, String> aliases = new HashMap<>();
+  private final Map<String, String> aliases;
   private final Map<String, JsonSchema> validators = new ConcurrentHashMap<>();
   private final GatewayStore store;
   private final JsonNode contract;
 
-  public OperationRegistry(GatewayStore store) throws Exception {
+  public OperationRegistry(GatewayStore store) {
     this.store = store;
-    try (var input = getClass().getResourceAsStream("/contract.json")) {
-      contract = JsonUtils.MAPPER.readTree(input);
-    }
-    // Business capabilities are maintained independently of the legacy Python export.
-    try (var input = getClass().getResourceAsStream("/business-contract.json")) {
-      if (input != null) {
-        var business = JsonUtils.MAPPER.readTree(input);
-        // Add optional native fields without changing legacy examples/defaults or the Python
-        // export.
-        for (var extension : business.path("native_extensions")) {
-          var target =
-              java.util.stream.StreamSupport.stream(
-                      contract.path("operations").spliterator(), false)
-                  .filter(n -> n.path("key").asText().equals(extension.path("key").asText()))
-                  .findFirst()
-                  .orElseThrow(() -> new IllegalStateException("Native extension target missing"));
-          var schema = (ObjectNode) target.path("schema");
-          if (extension.has("properties"))
-            ((ObjectNode) schema.path("properties"))
-                .setAll((ObjectNode) extension.path("properties"));
-          if (extension.has("definitions"))
-            ((ObjectNode) schema.withObject("/$defs"))
-                .setAll((ObjectNode) extension.path("definitions"));
-        }
-        ((ArrayNode) contract.path("operations")).addAll((ArrayNode) business.path("operations"));
-        for (var credential : business.path("credentials")) {
-          var existing =
-              java.util.stream.StreamSupport.stream(
-                      contract.path("credentials").spliterator(), false)
-                  .filter(
-                      c -> c.path("platform").asText().equals(credential.path("platform").asText()))
-                  .findFirst();
-          if (existing.isPresent())
-            ((ArrayNode) existing.get().path("vars")).addAll((ArrayNode) credential.path("vars"));
-        }
-      }
-    }
-    try (var input = getClass().getResourceAsStream("/discord-contract.json")) {
-      var discord = JsonUtils.MAPPER.readTree(input);
-      for (String section : List.of("operations", "platforms", "credentials"))
-        ((ArrayNode) contract.path(section)).addAll((ArrayNode) discord.path(section));
-    }
-    var tiktok = TikTokCatalog.catalog().contract();
-    for (String section : List.of("operations", "platforms", "credentials"))
-      ((ArrayNode) contract.path(section)).addAll((ArrayNode) tiktok.path(section));
-    for (JsonNode n : contract.path("operations")) {
-      var op = JsonUtils.MAPPER.treeToValue(n, OperationDefinition.class);
-      if (builtins.putIfAbsent(op.key(), op) != null)
-        throw new IllegalStateException("Duplicate operation " + op.key());
-    }
-    contract
-        .path("aliases")
-        .fields()
-        .forEachRemaining(e -> aliases.put(e.getKey(), e.getValue().asText()));
+    var catalog = BuiltinCatalog.standard();
+    contract = catalog.contract();
+    aliases = catalog.aliases();
+    for (var op : catalog.operations()) builtins.put(op.key(), op);
   }
 
   public JsonNode contract() {

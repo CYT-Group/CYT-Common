@@ -19,6 +19,7 @@ public final class GmailCatalog implements PlatformCatalog {
     catalog.operation(messagesSend());
     catalog.operation(profileGet());
     catalog.operation(messagesSearch());
+    catalog.operation(attachmentsGet());
   }
 
   private static PlatformCredentials credentials() {
@@ -64,6 +65,63 @@ public final class GmailCatalog implements PlatformCatalog {
                 true,
                 "GMAIL_{SYSTEM}_REFRESH_TOKEN",
                 false)));
+  }
+
+  private static BuiltinOperation attachmentsGet() {
+    return operation("gmail.attachments.get")
+        .summary("读取原邮件的指定附件")
+        .description("验证实际授权邮箱及原消息 MIME attachmentId 绑定，只返回允许类型、10 MiB内附件。")
+        .quota("120/min")
+        .retries(2)
+        .since("2026-10")
+        .category("消息")
+        .cost("none")
+        .tags("read")
+        .params(
+            object(
+                "additionalProperties", false,
+                "properties",
+                object(
+                    "account",
+                    object(
+                        "maxLength", 254,
+                        "minLength", 3,
+                        "title", "Account",
+                        "type", "string"),
+                    "message_id",
+                    object(
+                        "maxLength", 128,
+                        "minLength", 4,
+                        "pattern", "^[A-Za-z0-9_-]+$",
+                        "title", "Message Id",
+                        "type", "string"),
+                    "attachment_id",
+                    object(
+                        "maxLength", 1024,
+                        "minLength", 1,
+                        "pattern", "^[A-Za-z0-9_-]+$",
+                        "title", "Attachment Id",
+                        "type", "string")),
+                "required", array("account", "message_id", "attachment_id"),
+                "title", "GetAttachmentParams",
+                "type", "object"))
+        .review(
+            new CapabilityReview(
+                "src/main/java/group/cyt/common/module/adapter/google/GoogleAdapter.java",
+                "已实现原生读取与边界校验。",
+                "通过相同操作名和参数在 Java 与 Python 独立运行。",
+                "真实账号权限和供应商网络需在目标环境联调。",
+                "enhance",
+                List.of("gmail.attachments.get"),
+                CapabilityReview.Depth.ENHANCED,
+                "验证身份、分页与响应数据完整性。",
+                "真实供应商凭据和网络仍需在目标环境联调。",
+                List.of(
+                    new CapabilityReview.Evidence(
+                        "src/main/java/group/cyt/common/module/adapter/google/GoogleAdapter.java",
+                        84,
+                        "case \"gmail.attachments.get\""))))
+        .build();
   }
 
   private static BuiltinOperation labelsList() {
@@ -378,10 +436,58 @@ public final class GmailCatalog implements PlatformCatalog {
         .tags("write", "danger")
         .params(
             object(
+                "$defs",
+                object(
+                    "Attachment",
+                    object(
+                        "additionalProperties", false,
+                        "properties",
+                        object(
+                            "filename",
+                            object(
+                                "maxLength", 200,
+                                "minLength", 1,
+                                "title", "Filename",
+                                "type", "string"),
+                            "mime_type", object("title", "Mime Type", "type", "string"),
+                            "content_base64",
+                            object(
+                                "maxLength", 13981016,
+                                "minLength", 1,
+                                "title", "Content Base64",
+                                "type", "string")),
+                        "required", array("filename", "mime_type", "content_base64"),
+                        "title", "Attachment",
+                        "type", "object")),
                 "additionalProperties",
                 false,
                 "properties",
                 object(
+                    "attachments",
+                    object(
+                        "items", object("$ref", "#/$defs/Attachment"),
+                        "maxItems", 5,
+                        "title", "Attachments",
+                        "type", "array",
+                        "default", array()),
+                    "in_reply_to",
+                    object(
+                        "anyOf",
+                        array(
+                            object(
+                                "maxLength", 998,
+                                "pattern", "^<[^<>\\s\\r\\n]+@[^<>\\s\\r\\n]+>$",
+                                "type", "string"),
+                            object("type", "null")),
+                        "default", null,
+                        "title", "In Reply To"),
+                    "references",
+                    object(
+                        "items", object("type", "string"),
+                        "maxItems", 20,
+                        "title", "References",
+                        "type", "array",
+                        "default", array()),
                     "account",
                     object(
                         "default",

@@ -1,6 +1,6 @@
 # Java 内置接口目录
 
-内置接口由 `CYT-Common-API/src/main/java/group/cyt/common/module/registry/catalog/` 维护。原来的七份运行资源 JSON 已移除，Java 是唯一的内置定义来源。
+内置接口由 `CYT-Common-API/src/main/java/group/cyt/common/module/registry/catalog/` 维护。运行时注册、入参校验、响应说明和能力审阅都使用 `BuiltinCatalog.standard()`。
 
 ## 组织方式
 
@@ -33,9 +33,9 @@ java -jar target/common-api-1.0.0-SNAPSHOT.jar --export-catalog
 python tools/export_catalog.py --output target/catalog-export.json
 ```
 
-`--export-catalog` 在 Spring 启动前输出已编译目录，不连接数据库、不读取本机私密配置。JSON 是从 Java 派生的交换格式，导出文件不作为运行时输入。凭据同步工具也使用这个导出入口，因此执行前需要重新打包 JAR。
+`--export-catalog` 在 Spring 启动前输出已编译目录。执行前重新打包 JAR，即可导出最新的接口、平台和凭据元数据、响应结构及能力审阅。
 
-原 Python 契约及能力审阅生成器已移除。历史参数兼容夹具继续保留，Java 目录、兼容夹具和审阅覆盖必须一致，防止出现只改其中一份的情况。
+旧 JSON 快照供历史 Python 契约对照与既有离线脚本使用。修改 Java 内置接口时，在平台目录类中更新定义，通过运行时测试和编译后的目录导出验证。历史参数夹具继续校验现有调用方的兼容性。
 
 ## Java 与 JSON 的使用边界
 

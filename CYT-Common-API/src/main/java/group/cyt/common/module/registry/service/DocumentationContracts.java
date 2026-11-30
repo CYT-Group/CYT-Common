@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
-import group.cyt.common.module.registry.catalog.platform.TikTokCatalog;
+import group.cyt.common.module.registry.catalog.BuiltinCatalog;
 import group.cyt.common.module.registry.model.OperationDefinition;
 import java.util.*;
 import org.springframework.stereotype.Service;
@@ -16,20 +16,10 @@ public class DocumentationContracts {
   private final OperationRegistry registry;
   private final JsonNode contracts;
 
-  public DocumentationContracts(GatewayStore store, OperationRegistry registry) throws Exception {
+  public DocumentationContracts(GatewayStore store, OperationRegistry registry) {
     this.store = store;
     this.registry = registry;
-    try (var input = getClass().getResourceAsStream("/response-contracts.json")) {
-      contracts = JsonUtils.MAPPER.readTree(input);
-    }
-    try (var input = getClass().getResourceAsStream("/discord-response-contracts.json")) {
-      ((com.fasterxml.jackson.databind.node.ObjectNode) contracts)
-          .setAll(
-              (com.fasterxml.jackson.databind.node.ObjectNode) JsonUtils.MAPPER.readTree(input));
-    }
-    var tiktok = TikTokCatalog.catalog().responses();
-    tiktok.remove("$collection");
-    ((com.fasterxml.jackson.databind.node.ObjectNode) contracts).setAll(tiktok);
+    contracts = BuiltinCatalog.standard().responses();
   }
 
   private Map<String, Object> custom(OperationDefinition op) {

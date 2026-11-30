@@ -100,7 +100,7 @@ class OperationContractTest {
         .path("platforms")
         .forEach(node -> declared.add(node.path("platform").asText()));
 
-    assertTrue(operations > 0, "contract.json 里没有操作，导出可能失败");
+    assertTrue(operations > 0, "Java 内置目录里没有操作");
     long newNativeOperations = registry.builtinOperations().stream()
         .filter(operation -> operation.platform().equals("tiktok")).count();
     assertEquals(operations, cases().count() + newNativeOperations, "操作目录与参数夹具条数不一致");

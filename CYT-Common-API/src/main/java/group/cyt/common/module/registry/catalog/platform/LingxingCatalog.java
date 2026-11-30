@@ -31,6 +31,7 @@ public final class LingxingCatalog implements PlatformCatalog {
     catalog.operation(workorderList());
     catalog.operation(ordersCollect());
     catalog.operation(productCollect());
+    catalog.operation(reviewsList());
   }
 
   private static PlatformCredentials credentials() {
@@ -1296,6 +1297,84 @@ public final class LingxingCatalog implements PlatformCatalog {
                         "src/main/java/group/cyt/common/module/adapter/lingxing/LingxingAdapter.java",
                         933,
                         "private Object returnQty("))))
+        .build();
+  }
+
+  private static BuiltinOperation reviewsList() {
+    return operation("lingxing.reviews.list")
+        .summary("查询历史亚马逊 1–3 星商品评价")
+        .description("只读查询评论管理 Review 新接口，按评价日期分页；历史范围须明确指定，不走站内信邮箱，不发起回复或改评。8 月后缺失数据须手工导入。")
+        .quota("30/min")
+        .since("2026-10")
+        .category("客服")
+        .order(4)
+        .cost("none")
+        .tags("read", "review")
+        .params(
+            object(
+                "description",
+                "Historical negative product reviews; independent of mailbox aliases.\n\nOfficial contract: https://apidoc.lingxing.com/new/api-docs/Service/reviewV2/\nThe provider's statistics endpoint is aggregate-only and cannot supply rows.",
+                "properties",
+                object(
+                    "account",
+                    object(
+                        "default", "",
+                        "description", "领星账号名；空则用 LINGXING_ACCOUNT",
+                        "title", "Account",
+                        "type", "string"),
+                    "cursor",
+                    object(
+                        "additionalProperties", true,
+                        "description", "分页游标 {page: 1}",
+                        "title", "Cursor",
+                        "type", "object",
+                        "default", object()),
+                    "limit",
+                    object(
+                        "default", 100,
+                        "description", "每页条数，上限 200",
+                        "maximum", 200,
+                        "minimum", 1,
+                        "title", "Limit",
+                        "type", "integer"),
+                    "start_date",
+                    object(
+                        "description", "开始评价日期 yyyy-mm-dd，不自动截短历史范围",
+                        "format", "date",
+                        "title", "Start Date",
+                        "type", "string"),
+                    "end_date",
+                    object(
+                        "description", "结束评价日期 yyyy-mm-dd",
+                        "format", "date",
+                        "title", "End Date",
+                        "type", "string"),
+                    "sids",
+                    object(
+                        "default", "",
+                        "description", "店铺 ID，多个逗号分隔；空为授权账号下全部店铺",
+                        "pattern", "^(?:[1-9][0-9]*(?:,[1-9][0-9]*)*)?$",
+                        "title", "Sids",
+                        "type", "string")),
+                "required", array("start_date", "end_date"),
+                "title", "ReviewListParams",
+                "type", "object"))
+        .review(
+            new CapabilityReview(
+                "src/main/java/group/cyt/common/module/adapter/lingxing/LingxingAdapter.java",
+                "已实现原生读取与边界校验。",
+                "通过相同操作名和参数在 Java 与 Python 独立运行。",
+                "真实账号权限和供应商网络需在目标环境联调。",
+                "enhance",
+                List.of("lingxing.reviews.list"),
+                CapabilityReview.Depth.ENHANCED,
+                "验证身份、分页与响应数据完整性。",
+                "真实供应商凭据和网络仍需在目标环境联调。",
+                List.of(
+                    new CapabilityReview.Evidence(
+                        "src/main/java/group/cyt/common/module/adapter/lingxing/LingxingAdapter.java",
+                        650,
+                        "private Object reviewsList("))))
         .build();
   }
 

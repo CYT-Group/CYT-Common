@@ -5,6 +5,8 @@ import static group.cyt.common.module.registry.catalog.ContractNodes.object;
 import static org.junit.jupiter.api.Assertions.*;
 
 import group.cyt.common.module.registry.catalog.*;
+import group.cyt.common.module.registry.controller.RegistryController;
+import group.cyt.common.module.registry.service.OperationRegistry;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -80,6 +82,17 @@ class BuiltinCatalogTest {
     assertThrows(
         NullPointerException.class,
         () -> operation("fixture.items.list").summary("Fixture").params(object()).build());
+  }
+
+  @Test
+  void runtimeRegistryAndReviewUseTheJavaCatalog() {
+    var catalog = BuiltinCatalog.standard();
+    var registry = new OperationRegistry(null);
+    assertEquals(catalog.contract(), registry.contract());
+    assertEquals(catalog.operationKeys().size(), registry.builtinOperations().size());
+    for (var operation : catalog.operations())
+      assertEquals(operation, registry.get(operation.key()), operation.key());
+    assertEquals(catalog.capabilityReview(), new RegistryController(registry, null, null).capabilityReview());
   }
 
   @Test

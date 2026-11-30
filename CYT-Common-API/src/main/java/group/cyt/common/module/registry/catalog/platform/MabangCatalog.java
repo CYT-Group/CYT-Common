@@ -37,8 +37,8 @@ public final class MabangCatalog implements PlatformCatalog {
                 false,
                 "马帮开放平台的应用 appkey；与 CYT-Buyer 用同一套即可",
                 "",
-                false,
-                "",
+                true,
+                "MABANG_{SYSTEM}_APP_KEY",
                 false),
             new PlatformCredentials.Variable(
                 "MABANG_SECRET",
@@ -47,8 +47,8 @@ public final class MabangCatalog implements PlatformCatalog {
                 true,
                 "与 appkey 配套，用于 HMAC-SHA256 签名",
                 "",
-                false,
-                "",
+                true,
+                "MABANG_{SYSTEM}_SECRET",
                 false),
             new PlatformCredentials.Variable(
                 "MABANG_PROXY_BASE",

@@ -26,6 +26,7 @@ public final class NasCatalog implements PlatformCatalog {
     catalog.operation(objectsReadHead());
     catalog.operation(objectsStat());
     catalog.operation(objectsCollect());
+    catalog.operation(foldersCreateBatch());
   }
 
   private static PlatformCredentials credentials() {
@@ -255,6 +256,105 @@ public final class NasCatalog implements PlatformCatalog {
                         "src/main/java/group/cyt/common/module/adapter/nas/NasAdapter.java",
                         161,
                         "case \"buckets.list\""))))
+        .build();
+  }
+
+  private static BuiltinOperation foldersCreateBatch() {
+    return operation("nas.folders.create_batch")
+        .summary("批量创建多级目录")
+        .description(
+            "在 MinIO 桶内按相对路径批量创建目录，自动补齐 base_prefix 下的父目录。单批最多 100 个目录（含自动补齐项）。已存在的目录返回 exists，其余目录继续处理。逐项返回结果，需精确授权。")
+        .quota("20/min")
+        .sensitive(true)
+        .timeout(120)
+        .category("目录")
+        .order(16)
+        .cost("none")
+        .tags("write")
+        .params(
+            object(
+                "type", "object",
+                "additionalProperties", false,
+                "required", array("paths"),
+                "properties",
+                object(
+                    "bucket",
+                    object(
+                        "type", "string",
+                        "maxLength", 63,
+                        "description", "可选桶名，默认 NAS_MINIO_BUCKET"),
+                    "base_prefix",
+                    object(
+                        "type", "string",
+                        "default", "",
+                        "maxLength", 500,
+                        "description", "目标父前缀，相对于桶根，默认在桶根创建；支持可选末尾斜杠"),
+                    "paths",
+                    object(
+                        "type", "array",
+                        "minItems", 1,
+                        "maxItems", 100,
+                        "items", object("type", "string", "minLength", 1, "maxLength", 500),
+                        "description",
+                        "相对于 base_prefix 的目录路径，用 / 表示层级；支持中文、空格和可选末尾斜杠。补齐并去重后最多 100 个目录，完整目录键最长 500 UTF-8 字节")),
+                "examples",
+                array(
+                    object(
+                        "base_prefix", "products/SKU-001",
+                        "paths", array("产品图片/拍摄白底图", "产品视频/竖视频/how to use 视频", "产品设计图/海报设计")))))
+        .response(
+            object(
+                "type", "object",
+                "required", array("bucket", "items", "total", "created", "exists", "failed"),
+                "properties",
+                object(
+                    "bucket", object("type", "string", "description", "实际目标桶"),
+                    "total", object("type", "integer", "description", "去重后的目录数，含自动补齐的父目录"),
+                    "created", object("type", "integer", "description", "新建目录数"),
+                    "exists", object("type", "integer", "description", "已存在并跳过的目录数"),
+                    "failed", object("type", "integer", "description", "失败或因父目录失败而未尝试的目录数"),
+                    "items",
+                    object(
+                        "type", "array",
+                        "items",
+                        object(
+                            "type", "object",
+                            "required", array("key", "status"),
+                            "properties",
+                            object(
+                                "key", object("type", "string", "description", "相对于桶根的完整目录键，末尾带 /"),
+                                "status",
+                                object(
+                                    "type", "string",
+                                    "enum", array("created", "exists", "failed")),
+                                "error",
+                                object(
+                                    "type", "object",
+                                    "description", "仅 status=failed 时返回",
+                                    "required", array("code", "message", "retryable"),
+                                    "properties",
+                                    object(
+                                        "code", object("type", "string", "description", "失败代码"),
+                                        "message", object("type", "string", "description", "失败说明"),
+                                        "retryable",
+                                        object("type", "boolean", "description", "是否适合重试")))))),
+                    "_mock", object("type", "boolean", "description", "仅模拟时为 true"))))
+        .review(
+            new CapabilityReview(
+                "src/main/java/group/cyt/common/module/adapter/nas/NasAdapter.java",
+                "按相对路径去重并补齐父目录，目录已存在时跳过，逐项返回创建结果。",
+                "在选定的 MinIO 桶和前缀下提交整套目录模板，根据逐项结果处理失败。",
+                "依赖上游支持条件写入；失败分支保留已经创建的目录。",
+                "ready",
+                List.of(),
+                CapabilityReview.Depth.ENHANCED,
+                "预校验和补齐层级，结合前缀查询及条件写入避免覆盖。",
+                "批量创建按目录写入，可能部分成功。",
+                List.of(
+                    new CapabilityReview.Evidence(
+                        "src/main/java/group/cyt/common/module/adapter/nas/NasAdapter.java",
+                        295,
+                        "private static Map<String, Object> createFolderBatch("))))
         .build();
   }
 

@@ -3,6 +3,7 @@ package group.cyt.common.module.registry.catalog.platform;
 import static group.cyt.common.module.registry.catalog.BuiltinOperation.operation;
 import static group.cyt.common.module.registry.catalog.ContractNodes.*;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import group.cyt.common.module.registry.catalog.*;
 import java.util.List;
 
@@ -240,12 +241,14 @@ public final class DocusignCatalog implements PlatformCatalog {
                                 "integer"),
                             "tabs",
                             object(
-                                "type",
-                                "object",
-                                "additionalProperties",
-                                true,
-                                "description",
-                                "模板预填字段；先通过 templates.get 核对角色和标签")),
+                                "anyOf",
+                                array(
+                                    object(
+                                        "type", "object",
+                                        "additionalProperties", true,
+                                        "description", "模板预填字段；先通过 templates.get 核对角色和标签"),
+                                    object("type", "null")),
+                                "default", null)),
                         "required",
                         array("role_name", "email", "name"),
                         "title",
@@ -409,6 +412,16 @@ public final class DocusignCatalog implements PlatformCatalog {
         .build();
   }
 
+  private static ObjectNode startPosition() {
+    return object(
+            "anyOf",
+            array(
+                object("maximum", 10000000, "minimum", 0, "type", "integer"),
+                object("type", "null")),
+            "default", null,
+            "title", "Start Position");
+  }
+
   private static BuiltinOperation envelopesList() {
     return operation("docusign.envelopes.list")
         .summary("按日期/状态列出信封")
@@ -476,7 +489,7 @@ public final class DocusignCatalog implements PlatformCatalog {
                         "type",
                         "integer"),
                     "start_position",
-                    object("type", "integer", "minimum", 0, "maximum", 10000000)),
+                    startPosition()),
                 "title",
                 "ListEnvelopesParams",
                 "type",
@@ -588,7 +601,7 @@ public final class DocusignCatalog implements PlatformCatalog {
                         "type",
                         "integer"),
                     "start_position",
-                    object("type", "integer", "minimum", 0, "maximum", 10000000)),
+                    startPosition()),
                 "title",
                 "ListTemplatesParams",
                 "type",
