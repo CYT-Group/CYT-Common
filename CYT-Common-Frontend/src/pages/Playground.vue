@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { CaretRight, Refresh } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { api } from '~/api';
-import type { Operation, SystemItem } from '~/api/types';
 import { useRequest, useAction, confirm } from '~/composables/useRequest';
 import { operationExample } from '~/utils/schema';
 import PageHeader from '~/components/PageHeader.vue';
@@ -32,13 +31,74 @@ watch(
     if (key) operation.value = String(key);
   },
 );
-const system = ref('');
-const systems = ref<SystemItem[]>([]);
+const system = ref(String(route.query.system || ''));
+const {
+  data: access,
+  loading: accessLoading,
+  error: accessError,
+  load: loadAccess,
+} = useRequest(async () => {
+  const [{ systems }, matrix] = await Promise.all([api.systems(), api.accessMatrix()]);
+  return { systems, decisions: new Map(matrix.systems.map((caller) => [caller.key, caller])) };
+});
 const params = ref('{}');
 const result = ref<unknown>();
 const active = ref('parameters');
 const idempotency = ref('');
 const selected = computed(() => data.value?.operations.find((o) => o.key === operation.value));
+const callerOptions = computed(() =>
+  (access.value?.systems || []).map((caller) => {
+    const decision = access.value?.decisions.get(caller.key);
+    const needsGrant = !decision?.allowed.includes(operation.value);
+    const needsKey = caller.apikey_count < 1;
+    const requiresDirectCall = decision?.admin_simulation_supported === false;
+    const reasons = [];
+    if (!caller.enabled) reasons.push('调用方已停用');
+    else {
+      if (needsGrant) reasons.push('未授权此接口');
+      if (needsKey) reasons.push('没有有效的 API Key');
+      if (requiresDirectCall) reasons.push('目录授权调用方需携带 API Key 直接调用');
+    }
+    return { ...caller, needsGrant, needsKey, requiresDirectCall, reason: reasons.join(' · ') };
+  }),
+);
+const selectedCaller = computed(() =>
+  callerOptions.value.find((caller) => caller.key === system.value),
+);
+const executionBlocker = computed(() => {
+  if (!selected.value) return '请选择要调试的接口';
+  if (selected.value.transport === 'raw_binary') return '原始文件上传需从接入地址发送 PUT 请求';
+  if (accessError.value) return '调用方状态加载失败，请刷新状态';
+  if (accessLoading.value || !access.value) return '正在检查调用方授权和 API Key';
+  if (selectedCaller.value) return selectedCaller.value.reason;
+  return callerOptions.value.some((caller) => !caller.reason)
+    ? '请选择可执行的调用方'
+    : '没有可执行的调用方，请检查接口授权和 API Key';
+});
+
+watch([selected, callerOptions], () => {
+  if (!selected.value || !access.value || selectedCaller.value) return;
+  system.value = callerOptions.value.find((caller) => !caller.reason)?.key || '';
+});
+watch(
+  () => route.query.system,
+  (key) => {
+    if (key) system.value = String(key);
+  },
+);
+watch(system, () => {
+  result.value = undefined;
+});
+
+function refreshAccess() {
+  if (!accessLoading.value && !busy.value) void loadAccess();
+}
+function openCallerSetup(tab: 'access' | 'keys') {
+  void router.push({
+    path: `/systems/${encodeURIComponent(system.value)}`,
+    query: { tab, operation: operation.value, direction: direction.value },
+  });
+}
 function reset() {
   params.value = JSON.stringify(selected.value ? operationExample(selected.value) : {}, null, 2);
   result.value = undefined;
@@ -46,22 +106,21 @@ function reset() {
 }
 watch(selected, reset);
 onMounted(async () => {
+  refreshAccess();
+  window.addEventListener('focus', refreshAccess);
   await load();
   if (operation.value && !route.query.direction)
     direction.value =
       data.value?.operations.find((o) => o.key === operation.value)?.integration_kind ||
       'third_party';
   if (!operation.value) operation.value = operations.value[0]?.key || '';
-  const response = await run(api.systems);
-  systems.value = response?.systems.filter((s) => s.enabled) || [];
-  system.value =
-    systems.value.find((s) => s.key === route.query.system)?.key || systems.value[0]?.key || '';
 });
+onUnmounted(() => window.removeEventListener('focus', refreshAccess));
 async function execute() {
-  if (selected.value?.transport === 'raw_binary') {
-    ElMessage.warning('文件上传请在业务后端使用 PUT 原始文件流；本调试台不执行二进制上传');
-    return;
-  }
+  const target = selected.value;
+  const caller = system.value;
+  const requestId = idempotency.value || undefined;
+  if (!target || executionBlocker.value || busy.value) return;
   let body: unknown;
   try {
     body = JSON.parse(params.value);
@@ -70,23 +129,21 @@ async function execute() {
     ElMessage.error('参数必须是合法的 JSON 对象');
     return;
   }
-  if (
-    selected.value?.sensitive &&
-    !(await confirm(
-      `即将以 ${system.value} 身份执行敏感操作「${selected.value.summary}」。确认继续？`,
-      '确认执行',
-    ))
-  )
-    return;
-  const response = await run(() =>
-    api.simulate({
-      system: system.value,
-      operation: operation.value,
+  const response = await run(async () => {
+    if (
+      target.sensitive &&
+      !(await confirm(`即将以 ${caller} 身份执行敏感操作「${target.summary}」。确认继续？`, '确认执行'))
+    )
+      return;
+    if (executionBlocker.value || selected.value !== target || system.value !== caller) return;
+    return api.simulate({
+      system: caller,
+      operation: target.key,
       params: body,
-      idempotency_key: idempotency.value || undefined,
-    }),
-  );
-  if (response) {
+      idempotency_key: requestId,
+    });
+  });
+  if (response && selected.value === target && system.value === caller) {
     result.value = response;
     active.value = 'result';
   }
@@ -121,13 +178,44 @@ async function execute() {
                     :value="o.key"
                     :label="`${o.key} · ${o.summary}`" /></el-select></el-form-item
               ><el-form-item label="调用方系统" required
-                ><el-select v-model="system"
+                ><el-select
+                  v-model="system"
+                  :loading="accessLoading"
+                  :disabled="!selected || accessError || busy"
+                  fit-input-width
+                  aria-describedby="playground-access-status"
+                  placeholder="选择调用方系统"
                   ><el-option
-                    v-for="s in systems"
+                    v-for="s in callerOptions"
                     :key="s.key"
                     :value="s.key"
-                    :label="s.display_name" /></el-select
-              ></el-form-item>
+                    :label="s.display_name"
+                    :disabled="accessLoading || Boolean(s.reason)"
+                    class="playground-caller-item"
+                  >
+                    <div class="playground-caller-option">
+                      <span>{{ s.display_name }}</span>
+                      <small v-if="s.reason" :title="s.reason">{{ s.reason }}</small>
+                    </div>
+                  </el-option>
+                </el-select>
+                <div class="playground-access">
+                  <span id="playground-access-status" role="status">
+                    {{ executionBlocker || '可执行 · 已授权且有有效 API Key' }}
+                  </span>
+                  <template v-if="selectedCaller?.enabled && !selectedCaller.requiresDirectCall && !accessLoading">
+                    <el-button v-if="selectedCaller.needsGrant" link type="primary" @click="openCallerSetup('access')"
+                      >配置授权</el-button
+                    >
+                    <el-button v-if="selectedCaller.needsKey" link type="primary" @click="openCallerSetup('keys')"
+                      >管理密钥</el-button
+                    >
+                  </template>
+                  <el-button link :disabled="accessLoading || busy" @click="refreshAccess"
+                    >刷新状态</el-button
+                  >
+                </div>
+              </el-form-item>
             </div>
             <template v-if="selected"
               ><div class="endpoint">
@@ -181,12 +269,14 @@ async function execute() {
           ></el-form>
         </div>
         <footer class="playground-footer">
+          <span v-if="executionBlocker" class="playground-execution-hint">{{ executionBlocker }}</span>
           <el-button :icon="Refresh" @click="reset">重置参数</el-button
           ><el-button
             type="primary"
             :icon="CaretRight"
             :loading="busy"
-            :disabled="!operation || !system || selected?.transport === 'raw_binary'"
+            :disabled="busy || Boolean(executionBlocker)"
+            aria-describedby="playground-access-status"
             @click="execute"
             >执行请求</el-button
           >
@@ -214,3 +304,43 @@ async function execute() {
     >
   </div>
 </template>
+<style scoped>
+.playground-caller-item {
+  height: auto;
+  min-height: 34px;
+  padding-block: 6px;
+  line-height: 1.5;
+}
+.playground-caller-option > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.playground-caller-option small {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.playground-caller-option small,
+.playground-access,
+.playground-execution-hint {
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.playground-access {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: 100%;
+  margin-top: 6px;
+}
+.playground-execution-hint {
+  align-self: center;
+  margin-right: auto;
+}
+.playground-footer {
+  flex-wrap: wrap;
+}
+</style>

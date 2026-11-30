@@ -144,6 +144,8 @@ public class AuthorizationService {
                         s.get("key"),
                         "display_name",
                         s.get("display_name"),
+                        "admin_simulation_supported",
+                        !NasDirectoryGrant.caller(JsonUtils.str(s, "key")),
                         "allowed",
                         ops.stream()
                             .filter(

@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.persistence.GatewayStore;
+import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.registry.service.OperationRegistry;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -49,5 +50,23 @@ class NasDirectoryGrantTest {
     expired.put("expires_at","2000-01-01T00:00:00Z");
     when(store.rows(sql,S)).thenReturn(List.of(expired));
     assertThrows(GatewayException.class, () -> auth.checkDirectory(S, op, valid, "42"));
+  }
+
+  @Test
+  void matrixDistinguishesDirectoryCallersFromOrdinaryAdminSimulation() {
+    var store = mock(GatewayStore.class);
+    when(store.rows("SELECT key,display_name FROM gateway_system WHERE enabled=true ORDER BY id"))
+        .thenReturn(List.of(Map.of("key", S), Map.of("key", "oa")));
+    when(store.rows("SELECT * FROM gateway_grant"))
+        .thenReturn(List.of(
+            Map.of("system", S, "operation_pattern", "nas.objects.list", "effect", "scoped"),
+            Map.of("system", "oa", "operation_pattern", "wecom.directory.search_users", "effect", "allow")));
+    var auth = new AuthorizationService(store, new OperationRegistry(store));
+
+    var callers = JsonUtils.tree(auth.matrix()).path("systems");
+    assertFalse(callers.get(0).path("admin_simulation_supported").asBoolean(true));
+    assertEquals("nas.objects.list", callers.get(0).path("allowed").get(0).asText());
+    assertTrue(callers.get(1).path("admin_simulation_supported").asBoolean(false));
+    assertEquals("wecom.directory.search_users", callers.get(1).path("allowed").get(0).asText());
   }
 }

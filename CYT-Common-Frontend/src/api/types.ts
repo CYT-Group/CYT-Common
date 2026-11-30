@@ -137,6 +137,11 @@ export interface SystemItem {
   apikey_count: number;
   created_at: string;
 }
+export interface CallerAccess {
+  key: string;
+  allowed: string[];
+  admin_simulation_supported: boolean;
+}
 export interface CallLog {
   id: number;
   trace_id: string;

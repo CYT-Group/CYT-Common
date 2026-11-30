@@ -3,6 +3,7 @@ import type {
   Operation,
   Platform,
   SystemItem,
+  CallerAccess,
   CallLog,
   Page,
   Overview,
@@ -73,6 +74,7 @@ export const api = {
   deleteGrant: (id: number) => remove(`${base}/grants/${id}`),
   effective: (system: string) =>
     get<{ operations: GrantDecision[] }>(`${base}/effective/${encodeURIComponent(system)}`),
+  accessMatrix: () => get<{ systems: CallerAccess[] }>(`${base}/access-matrix`),
   toggleGrant: (system: string, operation: string, enabled: boolean, confirm_sensitive = false) =>
     post(`${base}/grants/toggle`, { system, operation, enabled, confirm_sensitive }),
   previewGrantBatch: (body: GrantBatchRequest) =>
