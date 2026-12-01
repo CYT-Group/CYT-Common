@@ -83,6 +83,7 @@ class PublicCapabilitiesTest {
         "shopify.draft_orders.copy_source",
         "shopify.draft_orders.inspect",
         "shopify.draft_orders.create",
+        "shopify.draft_orders.update_items",
         "shopify.draft_orders.invoice",
         "shopify.draft_orders.complete",
         "shopify.disputes.list",

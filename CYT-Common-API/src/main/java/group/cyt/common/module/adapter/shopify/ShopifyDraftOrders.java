@@ -14,6 +14,7 @@ final class ShopifyDraftOrders {
       totalPriceSet { presentmentMoney { amount currencyCode } }
       order { id name displayFinancialStatus }
       """;
+  private static final int MAX_EDIT_LINES = 100;
 
   private final String store;
   private final BiFunction<String, Map<String, Object>, Map<String, Object>> query;
@@ -145,28 +146,158 @@ final class ShopifyDraftOrders {
     if (drafts.isEmpty()) return result("draft", null);
     var draft = drafts.getFirst();
     if (!Boolean.TRUE.equals(p.get("include_lines"))) return result("draft", draft);
-    return detail(reference, JsonUtils.str(draft, "id"));
+    var details = readDetails(reference, JsonUtils.str(draft, "id"));
+    String block = editBlock(details);
+    var visible = new LinkedHashMap<>(details);
+    var lines = JsonUtils.map(details.get("lineItems"));
+    visible.put("lineItems", JsonUtils.obj("pageInfo", lines.get("pageInfo"), "nodes",
+        nodes(details, "lineItems").stream().map(row -> JsonUtils.obj(
+            "id", row.get("id"), "uuid", row.get("uuid"), "name", row.get("name"),
+            "sku", row.get("sku"), "quantity", row.get("quantity"), "variant", row.get("variant"),
+            "discountedTotalSet", row.get("discountedTotalSet"))).toList()));
+    return result("draft", visible, "edit_token", editToken(details), "edit_block", block);
   }
 
-  private Object detail(String reference, String id) {
-    // Fetch lines for the matched draft only so nested connection costs are
-    // not multiplied by the number of top-level draft search results.
-    var data = query.apply("""
-        query DraftDetails($id: ID!) {
+  private Map<String, Object> readDetails(String reference, String id) {
+    String document = """
+        query DraftDetails($id: ID!, $after: String) {
           draftOrder(id: $id) {
             %s
             note: note2
-            lineItems(first: 100) {
-              nodes { id name sku quantity discountedTotalSet { presentmentMoney { amount currencyCode } } }
-              pageInfo { hasNextPage }
+            lineItems(first: 25, after: $after) {
+              nodes {
+                id uuid name sku quantity title custom requiresShipping taxable
+                variant { id }
+                components { id }
+                customAttributes { key value }
+                weight { value unit }
+                originalUnitPriceWithCurrency { amount currencyCode }
+                originalUnitPriceSet { presentmentMoney { amount currencyCode } }
+                priceOverride { amount currencyCode }
+                appliedDiscount { title description value valueType amountSet { presentmentMoney { amount currencyCode } } }
+                discountedTotalSet { presentmentMoney { amount currencyCode } }
+              }
+              pageInfo { hasNextPage endCursor }
             }
           }
         }
-        """.formatted(RECEIPT), Map.of("id", id));
-    var draft = JsonUtils.map(data.get("draftOrder"));
-    if (!id.equals(draft.get("id")) || !JsonUtils.list(draft.get("tags")).contains(tag(reference)))
-      throw GatewayException.invalid("无法确认目标草稿属于当前 CS 请求");
-    return result("draft", draft);
+        """.formatted(RECEIPT);
+    var draft = new LinkedHashMap<String, Object>();
+    var lines = new ArrayList<Map<String, Object>>();
+    String after = null;
+    boolean more;
+    for (int page = 0; ; page++) {
+      var next = JsonUtils.map(query.apply(document, JsonUtils.obj("id", id, "after", after)).get("draftOrder"));
+      if (!id.equals(next.get("id")) || !JsonUtils.list(next.get("tags")).contains(tag(reference)))
+        throw GatewayException.invalid("无法确认目标草稿属于当前 CS 请求");
+      if (page == 0) draft.putAll(next);
+      else if (!Objects.equals(draft.get("updatedAt"), next.get("updatedAt")))
+        throw new GatewayException(409, "draft_changed", "读取时草稿已变化，请重试", false);
+      lines.addAll(nodes(next, "lineItems"));
+      more = Boolean.TRUE.equals(JsonUtils.at(next, "lineItems.pageInfo.hasNextPage"));
+      if (!more || lines.size() >= MAX_EDIT_LINES) break;
+      String nextCursor = Objects.toString(JsonUtils.at(next, "lineItems.pageInfo.endCursor"), "");
+      if (nextCursor.isEmpty() || nextCursor.equals(after) || page >= 3)
+        throw new GatewayException(502, "upstream_error", "Shopify 草稿商品分页不完整", false);
+      after = nextCursor;
+    }
+    draft.put("lineItems", JsonUtils.obj("nodes", lines, "pageInfo", Map.of("hasNextPage", more)));
+    return draft;
+  }
+
+  private static String editBlock(Map<String, Object> draft) {
+    if (!"OPEN".equals(draft.get("status")) || draft.get("invoiceSentAt") != null || draft.get("order") != null)
+      return "仅可编辑尚未发送账单的未结草稿";
+    if (Boolean.TRUE.equals(JsonUtils.at(draft, "lineItems.pageInfo.hasNextPage")))
+      return "商品行超过 100 条，请在 Shopify 中编辑";
+    for (var line : nodes(draft, "lineItems")) {
+      if (!JsonUtils.list(line.get("components")).isEmpty())
+        return "草稿含组合商品，请在 Shopify 中编辑以保留组合配置";
+      if (!Boolean.TRUE.equals(line.get("custom")) && JsonUtils.at(line, "variant.id") == null)
+        return "草稿含已失效的商品规格，请在 Shopify 中编辑";
+      if (Boolean.TRUE.equals(line.get("custom")) && line.get("originalUnitPriceWithCurrency") == null
+          && JsonUtils.at(line, "originalUnitPriceSet.presentmentMoney") == null)
+        return "无法读取自定义商品价格，请在 Shopify 中编辑";
+    }
+    return "";
+  }
+
+  private static String editToken(Map<String, Object> draft) {
+    return JsonUtils.sha(JsonUtils.write(JsonUtils.sorted(JsonUtils.obj(
+        "updatedAt", draft.get("updatedAt"), "lineItems", draft.get("lineItems")))));
+  }
+
+  Object updateItems(Map<String, Object> p) {
+    String id = JsonUtils.str(p, "draft_id");
+    var draft = readDetails(JsonUtils.str(p, "reference"), id);
+    String block = editBlock(draft);
+    if (!block.isEmpty()) throw GatewayException.invalid(block);
+    if (!editToken(draft).equals(p.get("expected_edit_token")))
+      throw new GatewayException(409, "draft_changed", "草稿已变化，请重新读取商品后再编辑", false);
+
+    var existing = nodes(draft, "lineItems");
+    var existingById = new LinkedHashMap<String, Map<String, Object>>();
+    var usedVariants = new HashSet<Object>();
+    var usedUuids = new HashSet<Object>();
+    var changes = JsonUtils.list(p.get("changes")).stream().map(JsonUtils::map).toList();
+    var changedIds = changes.stream().map(change -> JsonUtils.str(change, "line_id")).toList();
+    for (var line : existing) {
+      existingById.put(JsonUtils.str(line, "id"), line);
+      if (!changedIds.contains(line.get("id"))) usedVariants.add(JsonUtils.at(line, "variant.id"));
+      usedUuids.add(line.get("uuid"));
+    }
+    var replacements = new HashMap<String, Map<String, Object>>();
+    var additions = new ArrayList<Map<String, Object>>();
+    for (var change : changes) {
+      String lineId = JsonUtils.str(change, "line_id");
+      var existingLine = existingById.get(lineId);
+      if (!lineId.isEmpty() && (existingLine == null || JsonUtils.at(existingLine, "variant.id") == null))
+        throw GatewayException.invalid("只能更换该草稿已有商品行的 SKU");
+      if (!usedVariants.add(change.get("variant_id")) || !usedUuids.add(change.get("uuid")))
+        throw GatewayException.invalid("同一规格或商品行编号不可重复添加");
+      var input = JsonUtils.obj("variantId", change.get("variant_id"), "uuid", change.get("uuid"),
+          "quantity", existingLine == null ? 1 : existingLine.get("quantity"));
+      if (existingLine == null) additions.add(input);
+      else if (replacements.putIfAbsent(lineId, input) != null)
+        throw GatewayException.invalid("同一个商品行只能更换一次");
+    }
+    if (existing.size() + additions.size() > MAX_EDIT_LINES)
+      throw GatewayException.invalid("草稿最多可在 CS 编辑 100 条商品行");
+    var lineItems = new ArrayList<Map<String, Object>>();
+    for (var line : existing) {
+      var replacement = replacements.get(JsonUtils.str(line, "id"));
+      lineItems.add(replacement == null ? keepLine(line) : replacement);
+    }
+    lineItems.addAll(additions);
+    return mutation("draftOrderUpdate", """
+        mutation CsDraftUpdateItems($id: ID!, $input: DraftOrderInput!) {
+          draftOrderUpdate(id: $id, input: $input) { draftOrder { %s } userErrors { message field } }
+        }
+        """.formatted(RECEIPT), JsonUtils.obj("id", id, "input", JsonUtils.obj("lineItems", lineItems)));
+  }
+
+  private static Map<String, Object> keepLine(Map<String, Object> line) {
+    var input = JsonUtils.obj("uuid", line.get("uuid"), "quantity", line.get("quantity"),
+        "customAttributes", line.get("customAttributes"));
+    if (Boolean.TRUE.equals(line.get("custom"))) {
+      Object price = line.get("originalUnitPriceWithCurrency");
+      input.put("originalUnitPriceWithCurrency", price != null ? price
+          : JsonUtils.at(line, "originalUnitPriceSet.presentmentMoney"));
+      for (String field : List.of("title", "sku", "requiresShipping", "taxable", "weight"))
+        if (line.get(field) != null) input.put(field, line.get(field));
+    } else {
+      input.put("variantId", JsonUtils.at(line, "variant.id"));
+      if (line.get("priceOverride") != null) input.put("priceOverride", line.get("priceOverride"));
+    }
+    var discount = JsonUtils.map(line.get("appliedDiscount"));
+    if (!discount.isEmpty()) {
+      var value = JsonUtils.obj("value", discount.get("value"), "valueType", discount.get("valueType"),
+          "title", discount.get("title"), "description", discount.get("description"));
+      if ("FIXED_AMOUNT".equals(discount.get("valueType")))
+        value.put("amountWithCurrency", JsonUtils.at(discount, "amountSet.presentmentMoney"));
+      input.put("appliedDiscount", value);
+    }
+    return input;
   }
 
   Object create(Map<String, Object> p) {

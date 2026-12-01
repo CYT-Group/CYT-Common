@@ -96,7 +96,8 @@ class ShopifyDraftOrdersTest {
 
   @Test
   void inspectCanReturnSavedProductLinesWithoutAMutation() {
-    var line = Map.of("id","line-1","name","Fixture keyboard","sku","KB-1","quantity",2);
+    var line = Map.of("id","line-1","name","Fixture keyboard","sku","KB-1","quantity",2,
+        "variant", Map.of("id","gid://shopify/ProductVariant/3"));
     var saved = receipt();
     saved.put("note","Fixture note");
     saved.put("lineItems",Map.of("nodes",List.of(line)));
@@ -107,13 +108,59 @@ class ShopifyDraftOrdersTest {
       }
       assertTrue(document.contains("query DraftDetails"));
       assertTrue(document.contains("note: note2"));
-      assertTrue(document.contains("lineItems(first: 100)"));
+      assertTrue(document.contains("lineItems(first: 25, after: $after)"));
       assertEquals(DRAFT, variables.get("id"));
       return Map.of("draftOrder",saved);
     });
     var result = service.inspect(Map.of("reference",REFERENCE,"include_lines",true));
-    assertEquals(List.of(line),JsonUtils.at(result,"draft.lineItems.nodes"));
+    assertEquals("KB-1",JsonUtils.at(result,"draft.lineItems.nodes.0.sku"));
+    assertEquals("",JsonUtils.at(result,"edit_block"));
     assertEquals("Fixture note",JsonUtils.at(result,"draft.note"));
+  }
+
+  @Test
+  void updateAddsAndReplacesVariantsOnSameDraftAndPreservesUntouchedItems() {
+    String existingId = "gid://shopify/DraftOrderLineItem/1";
+    String sku = "gid://shopify/ProductVariant/";
+    var old = JsonUtils.obj("id", existingId, "uuid", "existing", "variant", Map.of("id", sku + "3"),
+        "quantity", 2, "priceOverride", Map.of("amount", "12.00", "currencyCode", "USD"));
+    var unchanged = JsonUtils.obj("id", "gid://shopify/DraftOrderLineItem/2", "uuid", "unchanged",
+        "variant", Map.of("id", sku + "8"), "quantity", 3,
+        "priceOverride", Map.of("amount", "18.75", "currencyCode", "USD"),
+        "customAttributes", List.of(Map.of("key", "packing", "value", "box")));
+    var fee = JsonUtils.obj("id", "gid://shopify/DraftOrderLineItem/3", "uuid", "fee", "custom", true,
+        "title", "Handling", "quantity", 1, "taxable", true, "requiresShipping", false,
+        "originalUnitPriceWithCurrency", Map.of("amount", "3.00", "currencyCode", "USD"));
+    var stored = receipt();
+    stored.put("note", "keep this note");
+    stored.put("lineItems", Map.of("nodes", List.of(old, unchanged, fee)));
+    var mutations = new ArrayList<Map<String, Object>>();
+    var service = new ShopifyDraftOrders(STORE,(document, variables) -> {
+      if (document.contains("query DraftByReference")) return Map.of("draftOrders", Map.of("nodes", List.of(receipt())));
+      if (document.contains("query DraftDetails")) return Map.of("draftOrder", stored);
+      assertTrue(document.contains("draftOrderUpdate"));
+      assertEquals(DRAFT, variables.get("id"));
+      mutations.add(JsonUtils.map(variables.get("input")));
+      return JsonUtils.obj("draftOrderUpdate", JsonUtils.obj("draftOrder", receipt(), "userErrors", List.of()));
+    });
+    Object token = JsonUtils.at(service.inspect(Map.of("reference", REFERENCE, "include_lines", true)), "edit_token");
+    var args = JsonUtils.obj("draft_id", DRAFT, "reference", REFERENCE, "expected_edit_token", token,
+        "changes", List.of(Map.of("variant_id", sku + "4", "line_id", existingId, "uuid", "replacement"),
+            Map.of("variant_id", sku + "5", "uuid", "addition")));
+    assertEquals(DRAFT, JsonUtils.at(service.updateItems(args), "draft.id"));
+    assertEquals(Set.of("lineItems"), mutations.getFirst().keySet());
+    var lines = JsonUtils.list(mutations.getFirst().get("lineItems"));
+    assertEquals(Map.of("variantId", sku + "4", "quantity", 2, "uuid", "replacement"), lines.getFirst());
+    assertEquals("18.75", JsonUtils.at(lines.get(1), "priceOverride.amount"));
+    assertEquals("box", JsonUtils.at(lines.get(1), "customAttributes.0.value"));
+    assertEquals("3.00", JsonUtils.at(lines.get(2), "originalUnitPriceWithCurrency.amount"));
+    assertEquals(Map.of("variantId", sku + "5", "quantity", 1, "uuid", "addition"), lines.getLast());
+    old.put("quantity", 9);
+    assertThrows(GatewayException.class, () -> service.updateItems(args));
+    assertEquals(1, mutations.size());
+    stored.put("invoiceSentAt", VERSION);
+    assertThrows(GatewayException.class, () -> service.updateItems(args));
+    assertEquals(1, mutations.size());
   }
 
   @Test

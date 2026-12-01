@@ -827,6 +827,37 @@
     }
   },
   {
+    "operation": "shopify.draft_orders.update_items",
+    "params": {
+      "store": "fixture.myshopify.com",
+      "reference": "550e8400-e29b-41d4-a716-446655440000",
+      "draft_id": "gid://shopify/DraftOrder/42",
+      "confirm": true,
+      "expected_edit_token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "changes": [
+        {
+          "line_id": "gid://shopify/DraftOrderLineItem/43",
+          "variant_id": "gid://shopify/ProductVariant/8",
+          "uuid": "550e8400-e29b-41d4-a716-446655440001"
+        }
+      ]
+    },
+    "normalized": {
+      "store": "fixture.myshopify.com",
+      "reference": "550e8400-e29b-41d4-a716-446655440000",
+      "draft_id": "gid://shopify/DraftOrder/42",
+      "confirm": true,
+      "expected_edit_token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "changes": [
+        {
+          "line_id": "gid://shopify/DraftOrderLineItem/43",
+          "variant_id": "gid://shopify/ProductVariant/8",
+          "uuid": "550e8400-e29b-41d4-a716-446655440001"
+        }
+      ]
+    }
+  },
+  {
     "operation": "shopify.draft_orders.invoice",
     "params": {
       "store": "fixture.myshopify.com",

@@ -105,6 +105,7 @@ public class ShopifyAdapter implements PlatformAdapter {
         case "draft_orders.copy_source" -> drafts.source(p);
         case "draft_orders.inspect" -> drafts.inspect(p);
         case "draft_orders.create" -> drafts.create(p);
+        case "draft_orders.update_items" -> drafts.updateItems(p);
         case "draft_orders.invoice" -> drafts.finalize("invoice", p);
         case "draft_orders.complete" -> drafts.finalize("complete", p);
         default -> throw GatewayException.config("未知 Shopify 草稿操作");

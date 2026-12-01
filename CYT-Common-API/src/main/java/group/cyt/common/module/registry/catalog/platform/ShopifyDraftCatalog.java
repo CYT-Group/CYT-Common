@@ -57,6 +57,16 @@ final class ShopifyDraftCatalog {
             "items", array(object("variant_id", "gid://shopify/ProductVariant/1000000003", "quantity", 1)),
             "note", "客服报价订单",
             "shipping_price", "5.00")));
+    var skuChange = schema(array("variant_id", "uuid"), "variant_id", gid("ProductVariant"),
+        "uuid", reference, "line_id", gid("DraftOrderLineItem"));
+    catalog.operation(write("update_items", "更新 Shopify 草稿商品规格", "draftOrderUpdate",
+        schema(array("store", "reference", "draft_id", "confirm", "expected_edit_token", "changes"),
+            "store", store, "reference", reference, "draft_id", gid("DraftOrder"), "confirm", object("const", true),
+            "expected_edit_token", pattern("^[0-9a-f]{64}$"),
+            "changes", object("type", "array", "minItems", 1, "maxItems", 100, "items", skuChange)),
+        object("store", EXAMPLE_STORE, "reference", EXAMPLE_REFERENCE, "draft_id", "gid://shopify/DraftOrder/1000000002",
+            "confirm", true, "expected_edit_token", "a".repeat(64),
+            "changes", array(object("variant_id", "gid://shopify/ProductVariant/1000000003", "uuid", EXAMPLE_REFERENCE)))));
     for (String action : List.of("invoice","complete")) {
       boolean invoice = action.equals("invoice");
       var props = object("store",store,"reference",reference,"draft_id",gid("DraftOrder"),
