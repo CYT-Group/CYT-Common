@@ -64,6 +64,37 @@ class ShopifyDraftOrdersTest {
   }
 
   @Test
+  void catalogSearchesProductsAndPaginatesVariantsInTheSelectedProduct() {
+    String product = "gid://shopify/Product/8";
+    var active = Map.of("id",product,"title","Fixture keyboard","status","ACTIVE");
+    var matching = Map.of("id","gid://shopify/ProductVariant/81","sku","KB-1",
+        "displayName","Fixture keyboard - Blue","product",Map.of("id",product,"status","ACTIVE"));
+    var unrelated = Map.of("id","gid://shopify/ProductVariant/99","product",
+        Map.of("id","gid://shopify/Product/9","status","ACTIVE"));
+    var service = new ShopifyDraftOrders(STORE,(document,variables)-> {
+      String filter = variables.get("query").toString();
+      if (document.contains("DraftCatalogProducts")) {
+        assertTrue(filter.contains("title:Fixture*"));
+        assertTrue(filter.contains("sku:\"Fixture key\""));
+        assertTrue(filter.contains("variant_title:key*"));
+        return Map.of("products",Map.of("nodes",List.of(active,Map.of("status","ARCHIVED")),
+            "pageInfo",Map.of("hasNextPage",true,"endCursor","next-product")));
+      }
+      assertTrue(filter.startsWith("product_status:active AND product_id:8"));
+      assertTrue(filter.contains("sku:KB-1*"));
+      assertEquals("cursor",variables.get("after"));
+      return Map.of("shop",Map.of("currencyCode","USD"),
+          "productVariants",Map.of("nodes",List.of(matching,unrelated)));
+    });
+    var products = service.lookup(Map.of("catalog_term","Fixture key"));
+    assertEquals(List.of(active),JsonUtils.at(products,"products"));
+    assertEquals("next-product",JsonUtils.at(products,"next_cursor"));
+    var variants = service.lookup(Map.of("catalog_term","KB-1","catalog_product",product,"catalog_after","cursor"));
+    assertEquals(List.of(matching),JsonUtils.at(variants,"catalog_variants"));
+    assertEquals("USD",JsonUtils.at(variants,"currency"));
+  }
+
+  @Test
   void copyReadsOriginalCurrencyContactAndCurrentProductQuantity() {
     String original = "gid://shopify/Order/44";
     var data = JsonUtils.obj("id",original,"email",EMAIL,"presentmentCurrencyCode","EUR",
