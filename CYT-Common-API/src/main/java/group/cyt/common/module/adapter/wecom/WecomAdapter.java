@@ -568,11 +568,9 @@ public class WecomAdapter implements PlatformAdapter {
   }
 
   private Object directory(Context c, String key, Map<String, Object> p) {
-    var rawDepartments =
-        JsonUtils.list(call(c, "GET", "/department/list", Map.of(), null, true).get("department"))
-            .stream()
-            .map(JsonUtils::map)
-            .toList();
+    boolean snapshot = key.equals("directory.list");
+    Object departmentRows = call(c, "GET", "/department/list", Map.of(), null, true).get("department");
+    var rawDepartments = directoryRows(departmentRows, snapshot).stream().map(JsonUtils::map).toList();
     Map<Integer, Map<String, Object>> byId = new LinkedHashMap<>();
     for (var d : rawDepartments) byId.put(JsonUtils.integer(d.get("id"), 0), d);
     Map<Integer, String> paths = new HashMap<>(), names = new HashMap<>();
@@ -647,6 +645,7 @@ public class WecomAdapter implements PlatformAdapter {
     }
     Map<String, Map<String, Object>> users = new LinkedHashMap<>();
     List<Object> missing = new ArrayList<>();
+    Set<String> requestedIds = new LinkedHashSet<>();
     String mode = "contact_secret";
     if (p.get("userids") != null) {
       mode = "user_get";
@@ -663,24 +662,29 @@ public class WecomAdapter implements PlatformAdapter {
                 "fetch_child",
                 JsonUtils.integer(p.get("fetch_child"), 1));
         if (!c.contactSecret().isBlank()) {
-          for (Object u :
-              JsonUtils.list(call(c, "GET", "/user/list", q, null, true).get("userlist")))
-            users.put(JsonUtils.str(JsonUtils.map(u), "userid"), JsonUtils.map(u));
+          for (Object value : directoryRows(call(c, "GET", "/user/list", q, null, true).get("userlist"), snapshot)) {
+            var user = JsonUtils.map(value);
+            String id = JsonUtils.str(user, "userid");
+            requestedIds.add(id);
+            users.put(id, user);
+          }
         } else {
           mode = "app_secret_simplelist";
           List<Object> simple;
           try {
             simple =
-                JsonUtils.list(call(c, "GET", "/user/simplelist", q, null, false).get("userlist"));
+                directoryRows(call(c, "GET", "/user/simplelist", q, null, false).get("userlist"), snapshot);
           } catch (GatewayException e) {
             if (e.status == 429) throw e;
-            simple = JsonUtils.list(call(c, "GET", "/user/list", q, null, false).get("userlist"));
+            simple = directoryRows(call(c, "GET", "/user/list", q, null, false).get("userlist"), snapshot);
             mode = "app_secret_user_list";
           }
           for (Object v : simple) {
             var u = JsonUtils.map(v);
             String id = JsonUtils.str(u, "userid");
-            detailIds.add(id);
+            requestedIds.add(id);
+            if ("app_secret_user_list".equals(mode)) users.put(id, u);
+            else detailIds.add(id);
           }
         }
       }
@@ -711,8 +715,24 @@ public class WecomAdapter implements PlatformAdapter {
             mode,
             "app",
             c.app());
-    if (key.equals("directory.list")) result.put("departments", deptViews);
+    if (snapshot) {
+      result.put("departments", deptViews);
+      boolean fullRoot = JsonUtils.integer(p.get("department_id"), 1) == 1
+          && JsonUtils.integer(p.get("fetch_child"), 1) == 1;
+      var failed = requestedIds.stream().filter(id -> !users.containsKey(id)).toList();
+      boolean complete = fullRoot && !requestedIds.isEmpty() && !requestedIds.contains("")
+          && missing.isEmpty() && missingPaths.isEmpty() && users.keySet().equals(requestedIds);
+      result.put("completeness", JsonUtils.obj("departments", !deptViews.isEmpty() && byId.size() == deptViews.size(),
+          "users", complete, "requested_users", requestedIds.size(), "returned_users", views.size(),
+          "failed_userids", failed));
+    }
     return result;
+  }
+
+  private static List<Object> directoryRows(Object value, boolean expectArray) {
+    if (expectArray && !(value instanceof List<?>))
+      throw new GatewayException(502, "upstream_error", "企微通讯录数据缺失", true);
+    return JsonUtils.list(value);
   }
 
   /** 先读完全部详情再返回快照；失败、限流或超时均不返回半套通讯录。 */

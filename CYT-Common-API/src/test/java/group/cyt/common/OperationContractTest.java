@@ -180,7 +180,8 @@ class OperationContractTest {
     long newNativeOperations = registry.builtinOperations().stream()
         .filter(operation -> operation.platform().equals("tiktok")
             || operation.key().equals("shopify.disputes.list")
-            || operation.key().equals("wecom.directory.search_users"))
+            || operation.key().equals("wecom.directory.search_users")
+            || operation.key().equals("portal.directory.search_users"))
         .count();
     assertEquals(operations, cases().count() + newNativeOperations, "操作目录与参数夹具条数不一致");
     assertEquals(platforms, declared, "操作引用的平台未在平台清单中声明");

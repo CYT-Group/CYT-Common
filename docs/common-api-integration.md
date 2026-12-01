@@ -113,6 +113,12 @@ const data = await gateway.call("docusign.templates.list", { page_size: 1 });
 
 管理员可从网关“接入文档”选择调用方并导出专属接入包。专属接入包按授权提供调用方可用的内置和自定义接口。
 
+## 门户企微通讯录
+
+`POST /integrations/portal/directory/search-users`（`portal.directory.search_users`），请求示例 `{"keyword":"张三"}`。由调用方的 Common API Key 决定系统身份，再在门户配置该系统可见的部门。返回 `users`、`total`、`synced_at` 和 `version`。通过 `userid` 区分同名成员，保留原始大小写。门户首次同步成功后即可查询，后续同步由已有的管理入口和定时任务负责。
+
+Common 运行配置使用 `PORTAL_DIRECTORY_BASE_URL` 和 `PORTAL_DIRECTORY_QUERY_TOKEN`。门户须配置对应查询令牌和调用系统的部门范围。测试 OA 同步使用 OA 的原有企微配置。
+
 ## 专用业务路由
 
 `POST /integrations/shopify/stores/list` 供客服系统 `cs` 核对店铺，依赖 `shopify.orders.list` 授权。请求传 `{"stores":["example.myshopify.com"]}`，每次最多 250 个域名。`data.stores[]` 按店铺返回核对状态，可取 `authorized`、`pending` 或 `unavailable`。授权店铺还可返回店铺 ID、名称、币种、时区和权限范围等字段。

@@ -116,6 +116,7 @@ public final class BuiltinCatalog {
             List.of(
                 new DocusignCatalog(),
                 new WecomCatalog(),
+                new PortalCatalog(),
                 new ShopifyCatalog(),
                 new GmailCatalog(),
                 new GdriveCatalog(),
