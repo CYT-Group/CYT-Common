@@ -39,7 +39,8 @@ final class ShopifyDraftCatalog {
         schema(array("store","order_id"), "store", store, "order_id", gid("Order")),
         object("store", EXAMPLE_STORE, "order_id", "gid://shopify/Order/1000000001")));
     catalog.operation(read("inspect", "按 CS 请求编号核对 Shopify 草稿", "草稿状态查询",
-        schema(array("store","reference"), "store", store, "reference", reference),
+        schema(array("store","reference"), "store", store, "reference", reference,
+            "include_lines", object("type","boolean")),
         object("store", EXAMPLE_STORE, "reference", EXAMPLE_REFERENCE)));
     catalog.operation(write("create", "创建 Shopify 草稿订单", "draftOrderCreate",
         schema(array("store","reference","confirm","email","currency","items"),

@@ -135,10 +135,20 @@ final class ShopifyDraftOrders {
   Object inspect(Map<String, Object> p) {
     String reference = JsonUtils.str(p, "reference");
     var data = query.apply("""
-        query DraftByReference($search: String!) {
-          draftOrders(first: 3, query: $search) { nodes { %s } }
+        query DraftByReference($search: String!, $lines: Boolean!) {
+          draftOrders(first: 3, query: $search) {
+            nodes {
+              %s
+              note @include(if: $lines)
+              lineItems(first: 100) @include(if: $lines) {
+                nodes { id name sku quantity discountedTotalSet { presentmentMoney { amount currencyCode } } }
+                pageInfo { hasNextPage }
+              }
+            }
+          }
         }
-        """.formatted(RECEIPT), Map.of("search", search("tag", tag(reference))));
+        """.formatted(RECEIPT), Map.of("search", search("tag", tag(reference)),
+            "lines", Boolean.TRUE.equals(p.get("include_lines"))));
     var drafts = nodes(data, "draftOrders").stream()
         .filter(row -> JsonUtils.list(row.get("tags")).contains(tag(reference))).toList();
     if (drafts.size() > 1) throw GatewayException.invalid("检测到重复草稿，请在 Shopify 核对");

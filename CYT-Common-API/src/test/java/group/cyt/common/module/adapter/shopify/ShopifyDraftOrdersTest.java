@@ -95,6 +95,23 @@ class ShopifyDraftOrdersTest {
   }
 
   @Test
+  void inspectCanReturnSavedProductLinesWithoutAMutation() {
+    var line = Map.of("id","line-1","name","Fixture keyboard","sku","KB-1","quantity",2);
+    var saved = receipt();
+    saved.put("note","Fixture note");
+    saved.put("lineItems",Map.of("nodes",List.of(line)));
+    var service = new ShopifyDraftOrders(STORE,(document,variables)-> {
+      assertTrue(document.contains("query DraftByReference"));
+      assertTrue(document.contains("lineItems(first: 100) @include"));
+      assertEquals(true, variables.get("lines"));
+      return Map.of("draftOrders",Map.of("nodes",List.of(saved)));
+    });
+    var result = service.inspect(Map.of("reference",REFERENCE,"include_lines",true));
+    assertEquals(List.of(line),JsonUtils.at(result,"draft.lineItems.nodes"));
+    assertEquals("Fixture note",JsonUtils.at(result,"draft.note"));
+  }
+
+  @Test
   void copyReadsOriginalCurrencyContactAndCurrentProductQuantity() {
     String original = "gid://shopify/Order/44";
     var data = JsonUtils.obj("id",original,"email",EMAIL,"presentmentCurrencyCode","EUR",
