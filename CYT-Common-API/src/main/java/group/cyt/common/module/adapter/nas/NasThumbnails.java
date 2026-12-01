@@ -5,8 +5,11 @@ import group.cyt.common.core.util.JsonUtils;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.URI;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -23,7 +26,16 @@ final class NasThumbnails {
   private static final Set<String> IMAGES = Set.of("png", "jpg", "jpeg", "webp", "gif", "bmp");
   private static final Set<String> VIDEOS = Set.of("mp4", "mov", "m4v", "webm", "mkv", "avi");
 
-  record Source(long size, String contentType, String etag) {}
+  record Source(long size, String contentType, String etag) {
+    String version() {
+      return normalizeEtag(etag);
+    }
+  }
+
+  static String normalizeEtag(String value) {
+    return value.replace("\"", "");
+  }
+
   record Scope(String system, URI endpoint, String bucket, String accessKey) {}
   private record CacheKey(Scope scope, String key, Source source, int edge) {}
   private record Rendered(String kind, NasThumbnailRenderer.Preview preview) {}
@@ -43,13 +55,13 @@ final class NasThumbnails {
         }
       });
 
-  Object list(Map<String, Object> params, Scope scope, ObjectReader reader) {
+  Object list(Map<String, Object> params, Scope scope, ObjectReader reader, NasFileStation fileStation) {
     List<String> keys = keys(params);
     int edge = edge(params);
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(25);
     var byKey = new LinkedHashMap<String, Map<String, Object>>();
     var items = keys.stream()
-        .map(key -> byKey.computeIfAbsent(key, name -> item(scope, name, edge, reader, deadline)))
+        .map(key -> byKey.computeIfAbsent(key, name -> item(scope, name, edge, reader, fileStation, deadline)))
         .toList();
     return response(scope.bucket(), edge, items);
   }
@@ -64,27 +76,41 @@ final class NasThumbnails {
       String kind = kind(key, "");
       return kind.equals("other")
           ? unavailable(key, kind, "unsupported", "unsupported_format", false)
-          : ready(key, kind, preview);
+          : ready(key, kind, preview, "");
     }).toList();
     return response(bucket, edge, items);
   }
 
-  private Map<String, Object> item(Scope scope, String key, int edge, ObjectReader reader, long deadline) {
+  private Map<String, Object> item(Scope scope, String key, int edge, ObjectReader reader,
+      NasFileStation fileStation, long deadline) {
     String kind = kind(key, "");
     if (!slots.tryAcquire()) return unavailable(key, kind, "failed", "preview_busy", true);
     try {
       Source source = reader.head(key, timeout(deadline));
       kind = kind(key, source.contentType());
       if (kind.equals("other")) return unavailable(key, kind, "unsupported", "unsupported_format", false);
-      if (source.size() > MAX_SOURCE_BYTES)
-        return unavailable(key, kind, "too_large", "source_size_limit", false);
       if (source.size() < 1) return unavailable(key, kind, "failed", "invalid_source_size", false);
-      var cacheKey = source.etag().isBlank() ? null : new CacheKey(scope, key, source, edge);
+      String nativePath = fileStation == null ? null : fileStation.path(key);
+      var cacheKey = source.version().isBlank() || nativePath != null ? null : new CacheKey(scope, key, source, edge);
       var rendered = cacheKey == null ? null : cached.get(cacheKey);
       if (rendered == null) {
-        byte[] bytes = reader.get(key, source, timeout(deadline));
-        if (bytes.length != source.size())
-          return unavailable(key, kind, "failed", "object_changed", true);
+        byte[] bytes = null;
+        if (nativePath != null && !source.version().isBlank()) {
+          String digest = source.version();
+          if (!digest.matches("(?i)[0-9a-f]{32}")) {
+            if (source.size() <= MAX_SOURCE_BYTES) {
+              bytes = read(key, source, reader, deadline);
+              digest = md5(bytes);
+            } else digest = "";
+          }
+          if (!digest.isEmpty()) {
+            var nativePreview = fileStation.preview(nativePath, edge, digest, deadline);
+            if (nativePreview != null) return ready(key, kind, nativePreview, source.version());
+          }
+        }
+        if (source.size() > MAX_SOURCE_BYTES)
+          return unavailable(key, kind, "too_large", "source_size_limit", false);
+        if (bytes == null) bytes = read(key, source, reader, deadline);
         if (NasThumbnailRenderer.videoContainer(bytes)) {
           kind = "video";
           rendered = new Rendered(kind, NasThumbnailRenderer.video(bytes, edge, deadline));
@@ -93,7 +119,7 @@ final class NasThumbnails {
         }
         if (cacheKey != null) cached.put(cacheKey, rendered);
       }
-      return ready(key, rendered.kind(), rendered.preview());
+      return ready(key, rendered.kind(), rendered.preview(), source.version());
     } catch (NasThumbnailRenderer.Unavailable e) {
       return switch (e.reason) {
         case "unsupported_format", "invalid_or_unsupported_video" ->
@@ -117,6 +143,21 @@ final class NasThumbnails {
       return unavailable(key, kind, "failed", "invalid_media", false);
     } finally {
       slots.release();
+    }
+  }
+
+  private static byte[] read(String key, Source source, ObjectReader reader, long deadline) {
+    byte[] bytes = reader.get(key, source, timeout(deadline));
+    if (bytes.length != source.size())
+      throw new GatewayException(412, "object_changed", "读取缩略图时对象已更新", true).code("UPSTREAM_HTTP_412");
+    return bytes;
+  }
+
+  private static String md5(byte[] bytes) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(bytes));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
     }
   }
 
@@ -157,16 +198,17 @@ final class NasThumbnails {
         "total", items.size(), "ready", ready, "unavailable", items.size() - ready);
   }
 
-  private static Map<String, Object> ready(String key, String kind, NasThumbnailRenderer.Preview preview) {
+  private static Map<String, Object> ready(String key, String kind, NasThumbnailRenderer.Preview preview,
+      String etag) {
     return JsonUtils.obj("key", key, "media_type", kind, "status", "ready",
         "thumbnail_url", "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(preview.jpeg()),
-        "width", preview.width(), "height", preview.height());
+        "width", preview.width(), "height", preview.height(), "source_etag", etag.isBlank() ? null : etag);
   }
 
   private static Map<String, Object> unavailable(String key, String kind, String status, String reason,
       boolean retryable) {
     return JsonUtils.obj("key", key, "media_type", kind, "status", status,
-        "thumbnail_url", null, "reason", reason, "retryable", retryable);
+        "thumbnail_url", null, "reason", reason, "retryable", retryable, "source_etag", null);
   }
 
   private static NasThumbnailRenderer.Preview mockPreview(int edge) {

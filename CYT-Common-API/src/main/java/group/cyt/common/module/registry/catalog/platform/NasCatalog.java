@@ -92,6 +92,16 @@ public final class NasCatalog implements PlatformCatalog {
                 "us-east-1",
                 false,
                 "",
+                false),
+            new PlatformCredentials.Variable(
+                "NAS_FILESTATION_THUMBNAILS",
+                "File Station 原生缩略图配置",
+                false,
+                true,
+                "仅在调用系统配置，JSON 包含 endpoint、account、password 和 mounts",
+                "",
+                true,
+                "NAS_FILESTATION_{SYSTEM}_THUMBNAILS",
                 false)));
   }
 
@@ -887,7 +897,7 @@ public final class NasCatalog implements PlatformCatalog {
   private static BuiltinOperation objectsThumbnails() {
     var thumbnail = object(
         "type", "object",
-        "required", array("key", "media_type", "status", "thumbnail_url"),
+        "required", array("key", "media_type", "status", "thumbnail_url", "source_etag"),
         "properties", object(
             "key", object("type", "string", "description", "原始文件的对象键"),
             "media_type", object("type", "string", "enum", array("image", "video", "other")),
@@ -895,13 +905,15 @@ public final class NasCatalog implements PlatformCatalog {
                 "enum", array("ready", "not_found", "unsupported", "too_large", "failed")),
             "thumbnail_url", object("type", array("string", "null"),
                 "description", "成功时为 JPEG data URL，可直接绑定到 img.src"),
+            "source_etag", object("type", array("string", "null"),
+                "description", "生成缩略图所用原件的 MinIO ETag，与对象列表 etag 格式一致。无可确认版本时为 null"),
             "width", object("type", "integer", "description", "成功时返回缩略图宽度"),
             "height", object("type", "integer", "description", "成功时返回缩略图高度"),
             "reason", object("type", "string", "description", "未生成时的原因代码"),
             "retryable", object("type", "boolean", "description", "未生成时是否建议逐项重试")));
     return operation("nas.objects.thumbnails")
         .summary("批量获取素材缩略图")
-        .description("按传入的对象键顺序返回图片缩略图或 MP4/MOV 视频首帧。文件缺失、过大或格式不支持时返回逐项状态，其他结果仍可展示。")
+        .description("按传入的对象键顺序返回图片缩略图或 MP4/MOV 视频首帧。已配置且版本已核验的共享目录素材通过群晖 File Station 取图。逐项返回源 ETag、缩略图和状态。")
         .quota("30/min")
         .timeout(30)
         .retries(0)
@@ -936,12 +948,12 @@ public final class NasCatalog implements PlatformCatalog {
                 "items", array(
                     object(
                         "key", "products/DEMO-MACROPAD/白底图.png", "media_type", "image", "status", "ready",
-                        "width", 160, "height", 80,
+                        "width", 160, "height", 80, "source_etag", "f393a34bd866f28440d45509b02cfc5c",
                         "thumbnail_url", "data:image/jpeg;base64,"
                             + "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYxLjE5LjEwMAD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABNAAEBAAAAAAAAAAAAAAAAAAAABwEBAQEAAAAAAAAAAAAAAAAAAAUHEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAUACgAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AjgDf0sAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB/9k="),
                     object(
                         "key", "products/DEMO-MACROPAD/示例视频.mp4", "media_type", "video",
-                        "status", "too_large", "thumbnail_url", null, "reason", "source_size_limit",
+                        "status", "too_large", "thumbnail_url", null, "source_etag", null, "reason", "source_size_limit",
                         "retryable", false))))))
         .review(new CapabilityReview(
             "src/main/java/group/cyt/common/module/adapter/nas/NasAdapter.java",
@@ -951,8 +963,8 @@ public final class NasCatalog implements PlatformCatalog {
             "ready",
             List.of(),
             CapabilityReview.Depth.ENHANCED,
-            "按实际内容解码并按对象版本缓存，逐项报告失败。",
-            "图片和视频源文件最大 12 MiB，视频取 MP4 或 MOV 首帧。",
+            "核对共享目录和源对象版本，逐项返回缩略图和源 ETag。",
+            "MinIO 本地生成的源文件最大 12 MiB。群晖原生视频缩略图受媒体索引限制。",
             List.of(new CapabilityReview.Evidence(
                 "src/main/java/group/cyt/common/module/adapter/nas/NasAdapter.java",
                 465,

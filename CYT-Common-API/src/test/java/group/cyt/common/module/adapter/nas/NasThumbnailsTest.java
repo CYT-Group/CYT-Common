@@ -91,6 +91,8 @@ class NasThumbnailsTest {
       var items = result.path("items");
       assertEquals(keys, JsonUtils.list(JsonUtils.parse(items.toString())).stream()
           .map(item -> JsonUtils.str(JsonUtils.map(item), "key")).toList());
+      assertEquals("1", items.get(0).path("source_etag").asText());
+      assertTrue(items.get(1).path("source_etag").isNull());
       assertEquals(5, result.path("total").asInt());
       assertEquals(2, result.path("ready").asInt());
       assertEquals(3, result.path("unavailable").asInt());
@@ -112,7 +114,9 @@ class NasThumbnailsTest {
       assertEquals(result, JsonUtils.tree(adapter.invoke(op, params, "assets")));
       assertEquals(1, downloads.get());
       version.incrementAndGet();
-      assertEquals(result, JsonUtils.tree(adapter.invoke(op, params, "assets")));
+      var newer = JsonUtils.tree(adapter.invoke(op, params, "assets")).path("items");
+      assertEquals("2", newer.get(0).path("source_etag").asText());
+      assertEquals("2", newer.get(4).path("source_etag").asText());
       assertEquals(2, downloads.get());
     } finally {
       server.stop(0);

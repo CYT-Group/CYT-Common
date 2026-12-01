@@ -116,10 +116,28 @@ curl --fail-with-body --request POST \
 ```
 
 - `data.items[]` 与输入顺序一致。重复键保留原位置，同批只处理一次。`total`、`ready`、`unavailable` 统计本批结果。
-- `status=ready` 时，将 `thumbnail_url` 直接绑定到 `<img src>` 即可展示。该字段是 JPEG data URL，包含缩小后的图像。返回 `width`、`height`，方便列表预留尺寸。页面如启用了 CSP，图片策略需允许 `data:`，或由前端转为页面允许的 Blob URL。Common API Key 由业务后端持有。
-- PNG、JPEG、WebP、GIF、BMP 按实际内容解码。MP4、MOV 视频取首帧。单个源文件最大 12 MiB，图片保持比例并且只缩小。部署镜像包含 FFmpeg，本地运行时 PATH 中需有 FFmpeg 6.1 或更新版本才能生成视频首帧。
+- `source_etag` 是该缩略图所用 MinIO 原件的 ETag，与 `nas.objects.list`、`nas.objects.stat` 的 `etag` 格式一致。业务方可比对当前素材的 ETag，一致才展示。失败项、模拟响应及上游未提供 ETag 的结果返回 `null`。
+- `status=ready` 时，将 JPEG data URL `thumbnail_url` 直接绑定到 `<img src>` 即可展示。返回 `width`、`height`，方便列表预留尺寸。页面如启用了 CSP，图片策略需允许 `data:`，或由前端转为页面允许的 Blob URL。Common API Key 由业务后端持有。
+- PNG、JPEG、WebP、GIF、BMP 按实际内容解码。MP4、MOV 视频取首帧。Common 本地生成时，单个源文件最大 12 MiB，图片保持比例并且只缩小。部署镜像包含 FFmpeg，本地运行时 PATH 中需有 FFmpeg 6.1 或更新版本才能生成视频首帧。
 - `not_found`、`unsupported`、`too_large`、`failed` 时 `thumbnail_url` 为 `null`。用 `media_type` 选择图片、视频或通用文件占位，用 `reason` 诊断。仅重试 `retryable=true` 的项。
 - 用 `nas.objects.list` 分页浏览目录时，可将本页需展示的对象键批量提交。点击素材打开原件可另用有独立授权的 `nas.objects.presign_get`。
+
+### File Station 原生缩略图
+
+调用系统可选配置独立密钥 `NAS_FILESTATION_<SYSTEM>_THUMBNAILS`。在 Common 授权通过后，按存储桶和最长对象键前缀映射到群晖共享目录。账号只需映射共享目录的读取权限。
+
+```json
+{
+  "endpoint": "https://dsm-test.example.com",
+  "account": "preview-readonly",
+  "password": "<由密钥管理提供>",
+  "mounts": [
+    {"bucket": "example-assets", "prefix": "products/", "root": "/photo/materials"}
+  ]
+}
+```
+
+配置中的示例把 `products/demo/image.png` 映射到 `/photo/materials/demo/image.png`。Common 核对共享目录文件的 MD5 后调用 `SYNO.FileStation.Thumb`，取图后再次核对。存在 32 位十六进制 ETag 时先用它比较；分段上传对象在 12 MiB 内可用原件摘要核对，仍返回原始 ETag。未映射、共享目录缺图、版本不一致时可按既有规则生成小图。File Station 拒绝访问时，该项返回 `FILE_STATION_FORBIDDEN`。原生视频取图受群晖媒体索引限制。[群晖官方缩略图接口](https://global.download.synology.com/download/Document/Software/DeveloperGuide/Package/FileStation/All/enu/Synology_File_Station_API_Guide.pdf#page=58)
 
 ## 下载与上传
 

@@ -463,8 +463,10 @@ public class NasAdapter implements PlatformAdapter {
   }
 
   private Object thumbnailList(Config cfg, Map<String, Object> params, String system) {
-    return thumbnails.list(params,
-        new NasThumbnails.Scope(system, cfg.endpoint(), cfg.bucket(), cfg.access()),
+    String nativeConfig =
+        credentials.raw("NAS_FILESTATION_" + CredentialService.accountKey(system) + "_THUMBNAILS");
+    var scope = new NasThumbnails.Scope(system, cfg.endpoint(), cfg.bucket(), cfg.access());
+    var reader =
         new NasThumbnails.ObjectReader() {
           @Override
           public NasThumbnails.Source head(String key, double timeout) {
@@ -480,9 +482,17 @@ public class NasAdapter implements PlatformAdapter {
             var headers = new LinkedHashMap<String, String>();
             headers.put("Range", "bytes=0-" + (source.size() - 1));
             if (!source.etag().isBlank()) headers.put("If-Match", source.etag());
-            return send(cfg, "GET", cfg.bucket(), key, Map.of(), headers, null, timeout).body();
+            var response = send(cfg, "GET", cfg.bucket(), key, Map.of(), headers, null, timeout);
+            String readEtag = NasThumbnails.normalizeEtag(response.headers().getOrDefault("ETag", ""));
+            if (!readEtag.isBlank() && !source.version().isBlank() && !readEtag.equals(source.version()))
+              throw new GatewayException(412, "object_changed", "读取缩略图时对象已更新", true)
+                  .code("UPSTREAM_HTTP_412");
+            return response.body();
           }
-        });
+        };
+    try (var fileStation = NasFileStation.configured(nativeConfig, cfg.bucket(), http)) {
+      return thumbnails.list(params, scope, reader, fileStation);
+    }
   }
 
   public static Object mockThumbnails(Map<String, Object> params) {
