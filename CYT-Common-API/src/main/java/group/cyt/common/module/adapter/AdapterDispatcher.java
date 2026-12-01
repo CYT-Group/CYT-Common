@@ -2,6 +2,7 @@ package group.cyt.common.module.adapter;
 
 import group.cyt.common.core.config.GatewaySettings;
 import group.cyt.common.core.exception.GatewayException;
+import group.cyt.common.module.adapter.portal.PortalDirectoryAdapter;
 import group.cyt.common.module.adapter.support.BusinessWorkflows;
 import group.cyt.common.module.adapter.shopify.ShopifyAdapter;
 import group.cyt.common.module.adapter.wecom.approval.WecomApprovalService;
@@ -41,10 +42,14 @@ public class AdapterDispatcher {
   public boolean mock(OperationDefinition op) {
     // Upload never inherits the local default MOCK_ALL=true or a resource-level switch.
     if (op.rawBinary()) return settings.flag("NAS_MOCK", settings.flag("MOCK_ALL", false));
-    if (op.platform().equals("discord") || op.platform().equals("tiktok")) return false;
+    if (op.platform().equals("discord") || op.platform().equals("tiktok") || op.platform().equals("portal")) return false;
     if (!registry.builtin(op.key())) return false;
     for (String flag : mockFlags(op)) if (settings.isSet(flag)) return settings.flag(flag, false);
     return settings.mock();
+  }
+
+  public boolean mock(OperationDefinition op, Map<String, Object> params) {
+    return !PortalDirectoryAdapter.usesSnapshot(op, params) && mock(op);
   }
 
   /** 该操作的模拟开关名，按优先级排列；生产环境用同一份口径拒绝任何被打开的模拟开关。 */
@@ -65,21 +70,21 @@ public class AdapterDispatcher {
     if (op.rawBinary()) throw GatewayException.invalid("此操作需要 PUT 原始文件流");
     if (approvals.supports(op.key())) return approvals.invoke(op, params, system, mock(op));
     if (workflows.supports(op.key())) return workflows.invoke(op, params, system, mock(op));
-    if (mock(op)) return mock.invoke(op, params, system);
-    return adapter(op).invoke(op, params, system);
+    if (mock(op, params)) return mock.invoke(op, params, system);
+    return adapter(op, params).invoke(op, params, system);
   }
 
   public void checkSimulationConfiguration(OperationDefinition op, String system) {
     if (!op.rawBinary() && !mock(op) && !approvals.supports(op.key()) && !workflows.supports(op.key()))
-      adapter(op).checkSimulationConfiguration(op, system);
+      adapter(op, Map.of()).checkSimulationConfiguration(op, system);
   }
 
-  private PlatformAdapter adapter(OperationDefinition op) {
+  private PlatformAdapter adapter(OperationDefinition op, Map<String, Object> params) {
+    String platform = PortalDirectoryAdapter.usesSnapshot(op, params) ? "portal" : op.platform();
     return adapters.stream()
-        .filter(
-            a -> a.supports(op.platform()) || a.supports("custom") && !registry.builtin(op.key()))
+        .filter(a -> a.supports(platform) || a.supports("custom") && !registry.builtin(op.key()))
         .findFirst()
-        .orElseThrow(() -> GatewayException.config("平台适配器未加载: " + op.platform()));
+        .orElseThrow(() -> GatewayException.config("平台适配器未加载: " + platform));
   }
 
   public Object invokeCsOrderWriteback(

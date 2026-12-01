@@ -14,6 +14,9 @@ public final class ParameterRules {
 
   public static Map<String, Object> normalize(String key, Map<String, Object> input) {
     var p = new LinkedHashMap<>(input);
+    if (key.equals("wecom.directory.list") && p.containsKey("snapshot")
+        && Stream.of("department_id", "fetch_child", "app", "credential_profile").anyMatch(p::containsKey))
+      throw GatewayException.invalid("snapshot 不能与实时通讯录参数一起使用");
     if (Set.of(
             "shopify.refunds.quote", "shopify.refunds.execute_plan", "shopify.store_credit.credit")
         .contains(key))

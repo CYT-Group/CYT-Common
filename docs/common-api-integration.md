@@ -114,6 +114,14 @@ const data = await gateway.call("docusign.templates.list", { page_size: 1 });
 
 管理员可从网关“接入文档”选择调用方并导出专属接入包。专属接入包按授权提供调用方可用的内置和自定义接口。
 
+## 门户企微通讯录
+
+`POST /integrations/portal/directory/search-users`（`portal.directory.search_users`），请求示例 `{"keyword":"张三"}`。由调用方的 Common API Key 决定系统身份，再在门户配置该系统可见的部门。返回 `users`、`total`、`synced_at` 和 `version`。通过 `userid` 区分同名成员，保留原始大小写。门户首次同步成功后即可查询，后续同步由已有的管理入口和定时任务负责。
+
+批量拉名单沿用 `POST /integrations/wecom/directory/list` 和既有的 `wecom.directory.list` 授权。首屏传 `{"snapshot":{"page":1,"page_size":50}}`，每页最多 200 条，可在 `snapshot` 内传 `department_id` 精确筛选部门。响应的 `departments` 可用作当前系统的部门下拉选项，`total` 是筛选后的可见人数。根据 `has_more` 请求下一页，后续页可带首屏的 `version`，例如 `{"snapshot":{"page":2,"page_size":50,"version":8}}`。收到 `409 directory_snapshot_changed` 后从第一页重拉。快照成员返回姓名、原始 `userid` 和可见部门。同名成员各自返回。省略 `snapshot` 的请求沿用原实时契约，可读取部门树和已授权的详细资料。
+
+Common 使用 `PORTAL_DIRECTORY_BASE_URL` 和 `PORTAL_DIRECTORY_QUERY_TOKEN` 查询门户。门户须配置查询令牌和调用系统的部门范围。门户同步走内部实时入口，配置 `CYT_PORTAL_DIRECTORY_REFRESH_TOKEN`，其值与 Common 为同步调用系统设置的 `PORTAL_DIRECTORY_REFRESH_TOKEN_<SYSTEM>` 一致。同步沿用网关身份、操作授权和已绑定的企微应用。
+
 ## 专用业务路由
 
 `POST /integrations/shopify/stores/list` 供客服系统 `cs` 核对店铺，依赖 `shopify.orders.list` 授权。请求传 `{"stores":["example.myshopify.com"]}`，每次最多 250 个域名。`data.stores[]` 按店铺返回核对状态，可取 `authorized`、`pending` 或 `unavailable`。授权店铺还可返回店铺 ID、名称、币种、时区和权限范围等字段。

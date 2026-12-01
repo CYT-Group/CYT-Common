@@ -53,6 +53,10 @@ class PublicCapabilitiesTest {
             JsonUtils.tree(Map.of("type", "string", "format", "email", "maxLength", 254)),
             normalize(email, email));
       }
+      if (key.equals("wecom.directory.list")) {
+        operationSchema = operationSchema.deepCopy();
+        assertNotNull(((ObjectNode) operationSchema.path("properties")).remove("snapshot"));
+      }
       String schema =
           JsonUtils.write(
               JsonUtils.sorted(
@@ -91,6 +95,7 @@ class PublicCapabilitiesTest {
         "nas.objects.thumbnails",
         "nas.folders.create_batch",
         "wecom.directory.search_users",
+        "portal.directory.search_users",
         "wecom.wedrive.file_list",
         "wecom.wedrive.file_download")) {
       assertNotNull(actual.remove(key), key);
