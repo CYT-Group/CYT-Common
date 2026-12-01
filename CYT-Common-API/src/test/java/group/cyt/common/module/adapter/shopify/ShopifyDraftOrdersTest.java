@@ -106,6 +106,7 @@ class ShopifyDraftOrdersTest {
         return Map.of("draftOrders",Map.of("nodes",List.of(receipt())));
       }
       assertTrue(document.contains("query DraftDetails"));
+      assertTrue(document.contains("note: note2"));
       assertTrue(document.contains("lineItems(first: 100)"));
       assertEquals(DRAFT, variables.get("id"));
       return Map.of("draftOrder",saved);

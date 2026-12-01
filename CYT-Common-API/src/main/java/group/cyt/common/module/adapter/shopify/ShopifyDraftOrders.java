@@ -155,7 +155,7 @@ final class ShopifyDraftOrders {
         query DraftDetails($id: ID!) {
           draftOrder(id: $id) {
             %s
-            note
+            note: note2
             lineItems(first: 100) {
               nodes { id name sku quantity discountedTotalSet { presentmentMoney { amount currencyCode } } }
               pageInfo { hasNextPage }
