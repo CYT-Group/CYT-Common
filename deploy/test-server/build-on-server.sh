@@ -6,14 +6,14 @@ set -Eeuo pipefail
 # 可选环境变量：
 #   REGISTRY=192.168.1.182:5000
 #   BASE_REGISTRY=docker.m.daocloud.io/   Docker Hub 拉不动时的加速前缀
-#   NPM_REGISTRY=https://registry.npmmirror.com
+#   NPM_REGISTRY=https://mirrors.huaweicloud.com/repository/npm/
 #   NO_PUSH=1                             只构建不推送（调试用）
 
 SRC_DIR="${1:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}"
 REGISTRY="${REGISTRY:-192.168.1.182:5000}"
 IMAGE="${COMMON_JAVA_IMAGE:-$REGISTRY/cyt-common-java:latest}"
 BASE_REGISTRY="${BASE_REGISTRY:-}"
-NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmmirror.com}"
+NPM_REGISTRY="${NPM_REGISTRY:-https://mirrors.huaweicloud.com/repository/npm/}"
 NO_PUSH="${NO_PUSH:-0}"
 
 command -v docker >/dev/null 2>&1 || { echo "ERROR: 服务器上没有 docker" >&2; exit 2; }
