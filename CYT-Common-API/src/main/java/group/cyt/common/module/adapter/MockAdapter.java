@@ -288,6 +288,7 @@ public class MockAdapter {
                   "application/octet-stream");
     if (op.platform().equals("nas")) {
       if (key.equals("nas.folders.create_batch")) return NasAdapter.mockCreateFolders(p);
+      if (key.equals("nas.objects.thumbnails")) return NasAdapter.mockThumbnails(p);
       if (action.equals("presign_get"))
         return JsonUtils.obj(
             "items",

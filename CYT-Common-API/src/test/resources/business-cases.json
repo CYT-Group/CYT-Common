@@ -936,5 +936,17 @@
       "paths": ["产品图片/拍摄白底图", "产品视频/竖视频/how to use 视频"],
       "base_prefix": ""
     }
+  },
+  {
+    "operation": "nas.objects.thumbnails",
+    "params": {
+      "bucket": "example-assets",
+      "keys": ["products/DEMO-MACROPAD/白底图.png", "products/DEMO-MACROPAD/示例视频.mp4"]
+    },
+    "normalized": {
+      "bucket": "example-assets",
+      "keys": ["products/DEMO-MACROPAD/白底图.png", "products/DEMO-MACROPAD/示例视频.mp4"],
+      "size": 160
+    }
   }
 ]

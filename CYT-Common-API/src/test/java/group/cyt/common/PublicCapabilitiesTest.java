@@ -88,6 +88,7 @@ class PublicCapabilitiesTest {
         "paypal.disputes.closures",
         "paypal.disputes.closure_history",
         "nas.objects.upload",
+        "nas.objects.thumbnails",
         "nas.folders.create_batch",
         "wecom.directory.search_users",
         "wecom.wedrive.file_list",

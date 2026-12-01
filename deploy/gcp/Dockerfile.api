@@ -17,7 +17,10 @@ COPY deploy/gcp/application-prod.yml ./src/main/resources/application-prod.yml
 RUN mvn -B -q -Dmaven.test.skip=true -Dfmt.skip=true package
 
 FROM eclipse-temurin:21-jre-noble AS runtime
-RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app
 WORKDIR /app
 COPY --from=backend --chown=app:app /build/CYT-Common-API/target/common-api-1.0.0-SNAPSHOT.jar /app/app.jar
 ENV TZ=UTC HOST=0.0.0.0 PORT=8080 SPRING_PROFILES_ACTIVE=prod

@@ -97,6 +97,30 @@ curl --fail-with-body --request POST \
 - 请求示例 `{"bucket":"example-docs","key":"projects/demo/plan.pdf","head_bytes":4096}`。
 - `data` 返回 `bucket`、`key`、`size_bytes`、`returned_bytes`、`content_type`、`content_base64` 和 `inspection`。`inspection` 按实际读取的文件头识别格式及可解析的图片尺寸。
 
+### 批量获取素材缩略图
+
+`POST /integrations/nas/objects/thumbnails` · `nas.objects.thumbnails` · `30/min`
+
+素材列表已有文件键时，业务后端可以一次请求当页缩略图。必填 `keys`（1–20 个键），可选 `bucket` 和 `size`（长边上限 64–320 像素，默认 160）。目录授权调用方须显式指定桶，并为这个接口配置覆盖所有键的目录授权。跨出目录的批次在读取任何文件前整体拒绝。
+
+```json
+{
+  "bucket": "example-assets",
+  "keys": [
+    "products/DEMO-MACROPAD/白底图.png",
+    "products/DEMO-MACROPAD/社交图.webp",
+    "products/DEMO-MACROPAD/示例视频.mp4"
+  ],
+  "size": 160
+}
+```
+
+- `data.items[]` 与输入顺序一致。重复键保留原位置，同批只处理一次。`total`、`ready`、`unavailable` 统计本批结果。
+- `status=ready` 时，将 `thumbnail_url` 直接绑定到 `<img src>` 即可展示。该字段是 JPEG data URL，包含缩小后的图像。返回 `width`、`height`，方便列表预留尺寸。页面如启用了 CSP，图片策略需允许 `data:`，或由前端转为页面允许的 Blob URL。Common API Key 由业务后端持有。
+- PNG、JPEG、WebP、GIF、BMP 按实际内容解码。MP4、MOV 视频取首帧。单个源文件最大 12 MiB，图片保持比例并且只缩小。部署镜像包含 FFmpeg，本地运行时 PATH 中需有 FFmpeg 6.1 或更新版本才能生成视频首帧。
+- `not_found`、`unsupported`、`too_large`、`failed` 时 `thumbnail_url` 为 `null`。用 `media_type` 选择图片、视频或通用文件占位，用 `reason` 诊断。仅重试 `retryable=true` 的项。
+- 用 `nas.objects.list` 分页浏览目录时，可将本页需展示的对象键批量提交。点击素材打开原件可另用有独立授权的 `nas.objects.presign_get`。
+
 ## 下载与上传
 
 ### 批量签发读取链接

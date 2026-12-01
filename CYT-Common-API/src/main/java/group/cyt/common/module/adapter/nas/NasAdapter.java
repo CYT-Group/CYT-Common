@@ -28,6 +28,7 @@ public class NasAdapter implements PlatformAdapter {
 
   private final CredentialService credentials;
   private final UpstreamHttp http;
+  private final NasThumbnails thumbnails = new NasThumbnails();
 
   public NasAdapter(CredentialService credentials, UpstreamHttp http) {
     this.credentials = credentials;
@@ -97,6 +98,7 @@ public class NasAdapter implements PlatformAdapter {
             p.get("expires"));
       }
       case "objects.list" -> list(cfg, p);
+      case "objects.thumbnails" -> thumbnailList(cfg, p, system);
       case "folders.create_batch" ->
           createFolderBatch(p, bucket, (name, deadline) -> createFolder(cfg, name, deadline));
       case "objects.stat" -> {
@@ -458,6 +460,33 @@ public class NasAdapter implements PlatformAdapter {
         Boolean.parseBoolean(text(doc.getDocumentElement(), "IsTruncated")),
         "next_token",
         emptyNull(text(doc.getDocumentElement(), "NextContinuationToken")));
+  }
+
+  private Object thumbnailList(Config cfg, Map<String, Object> params, String system) {
+    return thumbnails.list(params,
+        new NasThumbnails.Scope(system, cfg.endpoint(), cfg.bucket(), cfg.access()),
+        new NasThumbnails.ObjectReader() {
+          @Override
+          public NasThumbnails.Source head(String key, double timeout) {
+            var result = send(cfg, "HEAD", cfg.bucket(), key, Map.of(), Map.of(), null, timeout);
+            return new NasThumbnails.Source(
+                Long.parseLong(result.headers().getOrDefault("Content-Length", "-1")),
+                result.headers().getOrDefault("Content-Type", ""),
+                result.headers().getOrDefault("ETag", ""));
+          }
+
+          @Override
+          public byte[] get(String key, NasThumbnails.Source source, double timeout) {
+            var headers = new LinkedHashMap<String, String>();
+            headers.put("Range", "bytes=0-" + (source.size() - 1));
+            if (!source.etag().isBlank()) headers.put("If-Match", source.etag());
+            return send(cfg, "GET", cfg.bucket(), key, Map.of(), headers, null, timeout).body();
+          }
+        });
+  }
+
+  public static Object mockThumbnails(Map<String, Object> params) {
+    return NasThumbnails.mock(params);
   }
 
   private Object copy(Config cfg, String fromBucket, String from, String toBucket, String to) {

@@ -14,7 +14,7 @@ public final class NasDirectoryGrant {
 
   static final Set<String> OPERATIONS = Set.of(
       "nas.objects.list", "nas.objects.stat", "nas.objects.read_head", "nas.objects.presign_get",
-      "nas.objects.copy", "nas.objects.delete", "nas.objects.upload");
+      "nas.objects.copy", "nas.objects.delete", "nas.objects.upload", "nas.objects.thumbnails");
 
   static boolean validScope(String bucket, String prefix) {
     return bucket.matches("[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
@@ -41,7 +41,7 @@ public final class NasDirectoryGrant {
     return switch (op) {
       case "nas.objects.list" -> p.get("prefix") instanceof String dir && dir.startsWith(prefix)
           && clean(dir.endsWith("/") ? dir.substring(0, dir.length() - 1) : dir);
-      case "nas.objects.presign_get" -> p.get("keys") instanceof List<?> keys && !keys.isEmpty()
+      case "nas.objects.presign_get", "nas.objects.thumbnails" -> p.get("keys") instanceof List<?> keys && !keys.isEmpty()
           && keys.stream().allMatch(k -> object(prefix, k));
       case "nas.objects.stat", "nas.objects.read_head", "nas.objects.upload", "nas.objects.delete" ->
           object(prefix, p.get("key"));

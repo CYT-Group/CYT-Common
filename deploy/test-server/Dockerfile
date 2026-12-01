@@ -36,6 +36,9 @@ RUN mvn -B -q -DskipTests -Dfmt.skip=true package
 
 # ── 3) 运行：JRE + 一个 JAR，同源提供 API 与管理页面 ──
 FROM ${BASE_REGISTRY}eclipse-temurin:21-jre-noble AS runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=backend /build/CYT-Common-API/target/common-api-1.0.0-SNAPSHOT.jar /app/app.jar
 ENV HOST=0.0.0.0 PORT=8189

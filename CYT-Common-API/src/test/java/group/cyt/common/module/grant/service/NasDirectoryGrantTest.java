@@ -53,6 +53,19 @@ class NasDirectoryGrantTest {
   }
 
   @Test
+  void allThumbnailKeysMustBeInsideTheAuthorizedDirectory() {
+    String op = "nas.objects.thumbnails";
+    assertTrue(NasDirectoryGrant.permits(op, B, P,
+        Map.of("bucket", B, "keys", List.of(P + "图.png", P + "nested/video.mp4"))));
+    assertFalse(NasDirectoryGrant.permits(op, B, P,
+        Map.of("bucket", B, "keys", List.of(P + "图.png", "qa/dir2/image.png"))));
+    assertFalse(NasDirectoryGrant.permits(op, B, P,
+        Map.of("bucket", B, "keys", List.of(P + "../image.png"))));
+    assertFalse(NasDirectoryGrant.permits(op, B, P,
+        Map.of("bucket", "other-bucket", "keys", List.of(P + "图.png"))));
+  }
+
+  @Test
   void matrixDistinguishesDirectoryCallersFromOrdinaryAdminSimulation() {
     var store = mock(GatewayStore.class);
     when(store.rows("SELECT key,display_name FROM gateway_system WHERE enabled=true ORDER BY id"))
