@@ -21,6 +21,7 @@ public class CallLogService {
           "body",
           "body_text",
           "body_html",
+          "thumbnail_url",
           "text",
           "html",
           "content",

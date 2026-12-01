@@ -32,7 +32,7 @@ const metrics = computed(() => {
       value: String(o?.p95_latency_ms || 0),
       unit: 'ms',
       icon: Timer,
-      note: '95% 的请求响应时间低于此值',
+      note: data.value?.latency_estimated ? '根据历史耗时分布估算' : '95% 的请求响应时间低于此值',
     },
     {
       label: '失败调用',
@@ -77,7 +77,12 @@ watch(hours, load);
           <header class="panel-head">
             <div>
               <h2>调用趋势</h2>
-              <p>所选范围内的调用分布 · 时间以 UTC 计</p>
+              <p>
+                所选范围内的调用分布 · 时间以 UTC 计
+                <template v-if="data?.latency_estimated && data.window_start">
+                  · 起始于 {{ data.window_start.slice(0, 16).replace('T', ' ') }}
+                </template>
+              </p>
             </div>
             <el-tag type="info" effect="plain">{{ hours <= 48 ? '按小时' : '按天' }}</el-tag>
           </header>

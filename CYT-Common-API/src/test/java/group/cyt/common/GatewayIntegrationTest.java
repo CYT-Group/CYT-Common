@@ -10,6 +10,8 @@ import group.cyt.common.module.grant.service.AuthorizationService;
 import group.cyt.common.module.registry.controller.RegistryController;
 import group.cyt.common.module.registry.service.OperationRegistry;
 import java.sql.*;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
@@ -63,6 +65,9 @@ class GatewayIntegrationTest {
     p.add("CREDENTIAL_MASTER_KEY", () -> "fixture-master-key");
     p.add("CUSTOM_API_ALLOW_LOOPBACK", () -> "true");
     p.add("WECOM_EVENT_INITIAL_DELAY_MS", () -> "3600000");
+    p.add("GATEWAY_CALL_RETENTION_ENABLED", () -> "false");
+    p.add("GATEWAY_CALL_RETENTION_BATCH_SIZE", () -> "2");
+    p.add("GATEWAY_CALL_RETENTION_MAX_BATCHES", () -> "2");
   }
 
   @Autowired TestRestTemplate http;
@@ -1571,6 +1576,134 @@ class GatewayIntegrationTest {
     assertEquals(1L, ((Number) events.session(bot).get("sequence_no")).longValue());
     events.release(bot, owner);
     assertTrue(events.claim(bot, "next-owner"));
+  }
+
+  @Test
+  @Order(Integer.MAX_VALUE)
+  void callLogRetentionPreservesOverviewAcrossBatchesAndExpiresOldDetails() {
+    logs.flush();
+    String token = admin();
+    String purge = "/admin/api/maintenance/purge";
+    String overview = "/admin/api/overview?hours=";
+    String calls = "/admin/api/calls/";
+    String system = "retention_fixture";
+    Instant now = Instant.now().truncatedTo(ChronoUnit.HOURS);
+    store.update(
+        """
+        INSERT INTO gateway_call_log
+          (trace_id, system, platform, operation, called_at, status, error_type, latency_ms, cost_usd, source)
+        VALUES
+          ('retention-live', ?, 'retention', 'retention.check', ?, 'ok', NULL, 124, 1.25, 'live'),
+          ('retention-keep-error', ?, 'retention', 'retention.check', ?, 'error', 'upstream', 425, 0.5, 'live'),
+          ('retention-move-ok-1', ?, 'retention', 'retention.check', ?, 'ok', NULL, 401, 0.25, 'live'),
+          ('retention-move-ok-2', ?, 'retention', 'retention.check', ?, 'ok', NULL, 420, 0.25, 'live'),
+          ('retention-move-seed', ?, 'retention', 'retention.check', ?, 'ok', NULL, 1451, 0.25, 'seed'),
+          ('retention-move-error', ?, 'retention', 'retention.check', ?, 'error', 'upstream', 602, 0.5, 'live'),
+          ('retention-drop', ?, 'retention', 'retention.check', ?, 'ok', NULL, 10, 0, 'live')
+        """,
+        system, Timestamp.from(now.minusSeconds(60)),
+        system, Timestamp.from(now.minus(10, ChronoUnit.DAYS)),
+        system, Timestamp.from(now.minus(10, ChronoUnit.DAYS)),
+        system, Timestamp.from(now.minus(10, ChronoUnit.DAYS)),
+        system, Timestamp.from(now.minus(15, ChronoUnit.DAYS)),
+        system, Timestamp.from(now.minus(40, ChronoUnit.DAYS)),
+        system, Timestamp.from(now.minus(100, ChronoUnit.DAYS)));
+    store.update(
+        """
+        INSERT INTO gateway_call_log_hourly VALUES
+        (?, ?, 'retention', 'retention.check', 'live', '', 25, 1, 0, 10, 0)
+        """,
+        Timestamp.from(now.minus(91, ChronoUnit.DAYS)), system);
+
+    var recentBefore = request(HttpMethod.GET, overview + "24", null, token).getBody().get("overview");
+    var monthBefore = request(HttpMethod.GET, overview + "720", null, token).getBody();
+    var quarterBefore = request(HttpMethod.GET, overview + "2160", null, token).getBody();
+    assertEquals(401, request(HttpMethod.POST, purge, Map.of("dry_run", true), null).getStatusCode().value());
+    assertEquals(422, request(HttpMethod.POST, purge, Map.of(), token).getStatusCode().value());
+    var preview = request(HttpMethod.POST, purge, Map.of("dry_run", true), token).getBody();
+    assertEquals(4, preview.get("expired_success"));
+    assertEquals(1, preview.get("expired_failure"));
+    assertEquals(1, preview.get("expired_rollups"));
+    assertEquals(7, store.count("SELECT COUNT(*) FROM gateway_call_log WHERE system=?", system));
+    assertEquals(0, store.count("SELECT COUNT(*) FROM gateway_admin_audit WHERE action='logs_purge'"));
+
+    store.update("""
+        ALTER TABLE gateway_call_log_hourly ADD CONSTRAINT reject_retention_fixture
+        CHECK (system <> 'retention_fixture') NOT VALID
+        """);
+    try {
+      assertEquals(409, request(HttpMethod.POST, purge, Map.of("confirm", true), token)
+          .getStatusCode().value());
+      assertEquals(7, store.count("SELECT COUNT(*) FROM gateway_call_log WHERE system=?", system));
+      assertEquals(1, store.count("SELECT COUNT(*) FROM gateway_call_log_hourly WHERE system=?", system));
+    } finally {
+      store.update("ALTER TABLE gateway_call_log_hourly DROP CONSTRAINT reject_retention_fixture");
+    }
+
+    var first = request(HttpMethod.POST, purge, Map.of("confirm", true), token).getBody();
+    assertEquals(4, first.get("deleted"));
+    assertEquals(3, first.get("archived"));
+    assertEquals(1, first.get("deleted_rollups"));
+    assertEquals(true, first.get("more_pending"));
+    var second = request(HttpMethod.POST, purge, Map.of("confirm", true), token).getBody();
+    assertEquals(1, second.get("deleted"));
+    assertEquals(1, second.get("archived"));
+    assertEquals(false, second.get("more_pending"));
+    var retry = request(HttpMethod.POST, purge, Map.of("confirm", true), token).getBody();
+    assertEquals(0, retry.get("deleted"));
+    assertEquals(4, store.count("SELECT SUM(calls) FROM gateway_call_log_hourly WHERE system=?", system));
+    assertEquals(2, store.count(
+        "SELECT calls FROM gateway_call_log_hourly WHERE system=? AND latency_bucket_ms=425", system));
+    assertEquals(4, store.count("SELECT COUNT(*) FROM gateway_admin_audit WHERE action='logs_purge'"));
+    assertEquals(1, JsonUtils.list(request(HttpMethod.GET, calls + "retention-keep-error", null, token)
+        .getBody().get("items")).size());
+    assertEquals(List.of(), request(HttpMethod.GET, calls + "retention-move-ok-1", null, token)
+        .getBody().get("items"));
+
+    var recent = request(HttpMethod.GET, overview + "24", null, token).getBody();
+    assertEquals(recentBefore, recent.get("overview"));
+    assertEquals(false, recent.get("latency_estimated"));
+    for (var entry : List.of(Map.entry("720", monthBefore), Map.entry("2160", quarterBefore))) {
+      var before = entry.getValue();
+      var after = request(HttpMethod.GET, overview + entry.getKey(), null, token).getBody();
+      assertEquals(true, after.get("latency_estimated"));
+      assertEquals(Instant.parse(after.get("window_start").toString()).truncatedTo(ChronoUnit.HOURS).toString(),
+          after.get("window_start"));
+      var oldTotals = JsonUtils.map(before.get("overview"));
+      var newTotals = JsonUtils.map(after.get("overview"));
+      for (String field : List.of("total_calls", "error_count", "seed_calls"))
+        assertEquals(oldTotals.get(field), newTotals.get(field), field);
+      assertRetentionMetric(oldTotals, newTotals, "success_rate");
+      assertRetentionMetric(oldTotals, newTotals, "cost_usd");
+      for (String dimension : List.of("system", "platform", "operation")) {
+        String key = "by_" + dimension;
+        var oldGroup = retentionGroup(before.get(key), dimension);
+        var newGroup = retentionGroup(after.get(key), dimension);
+        for (String field : List.of("calls", "errors", "avg_latency_ms", "success_rate", "cost_usd"))
+          assertRetentionMetric(oldGroup, newGroup, field);
+      }
+      assertEquals(before.get("series"), after.get("series"));
+      assertEquals(
+          new HashSet<>(JsonUtils.list(before.get("error_types"))),
+          new HashSet<>(JsonUtils.list(after.get("error_types"))));
+      assertTrue(JsonUtils.integer(newTotals.get("p95_latency_ms"), -1)
+          >= JsonUtils.integer(oldTotals.get("p95_latency_ms"), 0));
+    }
+  }
+
+  private static Map<String, Object> retentionGroup(Object groups, String dimension) {
+    return JsonUtils.list(groups).stream()
+        .map(JsonUtils::map)
+        .filter(group -> JsonUtils.str(group, dimension).startsWith("retention"))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static void assertRetentionMetric(
+      Map<String, Object> before, Map<String, Object> after, String field) {
+    assertEquals(
+        ((Number) before.get(field)).doubleValue(), ((Number) after.get(field)).doubleValue(),
+        0.000001, field);
   }
 
   @AfterAll

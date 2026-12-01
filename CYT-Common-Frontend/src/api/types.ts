@@ -164,6 +164,8 @@ export interface Page<T> {
   page_size: number;
 }
 export interface Overview {
+  window_start?: string;
+  latency_estimated?: boolean;
   overview: {
     total_calls: number;
     error_count: number;

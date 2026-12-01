@@ -9,9 +9,72 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class MonitoringService {
+  private static final String RETAINED_OVERVIEW = """
+      WITH samples AS MATERIALIZED (
+        SELECT bucket_start, system, platform, operation, source, error_type,
+               latency_bucket_ms, calls, errors, latency_total_ms, cost_usd
+        FROM gateway_call_log_hourly WHERE bucket_start >= ? AND bucket_start < ?
+        UNION ALL
+        SELECT date_trunc('hour', called_at, 'UTC'), system, platform, operation, source,
+               COALESCE(error_type, ''), gateway_call_log_latency_bucket(latency_ms),
+               1, CASE WHEN status <> 'ok' THEN 1 ELSE 0 END, latency_ms, cost_usd
+        FROM gateway_call_log WHERE called_at >= ? AND called_at < ?
+      ), totals AS (
+        SELECT COALESCE(SUM(calls), 0) AS total_calls,
+               COALESCE(SUM(errors), 0) AS error_count,
+               COALESCE(SUM(cost_usd), 0) AS cost_usd,
+               COALESCE(SUM(calls) FILTER (WHERE source = 'seed'), 0) AS seed_calls
+        FROM samples
+      ), latency AS (
+        SELECT latency_bucket_ms, SUM(SUM(calls)) OVER (ORDER BY latency_bucket_ms) AS running_count
+        FROM samples GROUP BY latency_bucket_ms
+      ), trend AS (
+        SELECT TO_CHAR(bucket_start AT TIME ZONE 'UTC', ?) AS ts,
+               SUM(calls) AS calls, SUM(errors) AS errors
+        FROM samples GROUP BY ts
+      ), dimensions AS (
+        SELECT CASE WHEN GROUPING(platform) = 0 THEN 'platform'
+                    WHEN GROUPING(operation) = 0 THEN 'operation' ELSE 'system' END AS dimension,
+               COALESCE(platform, operation, system) AS name,
+               SUM(calls) AS calls, SUM(errors) AS errors,
+               SUM(latency_total_ms)::DOUBLE PRECISION / SUM(calls) AS avg_latency_ms,
+               SUM(cost_usd) AS cost_usd
+        FROM samples GROUP BY GROUPING SETS ((platform), (operation), (system))
+      ), ranked AS (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY dimension ORDER BY calls DESC, name) AS rank
+        FROM dimensions
+      ), groups AS (
+        SELECT dimension, jsonb_agg(jsonb_build_object(
+                 dimension, name, 'calls', calls, 'errors', errors,
+                 'avg_latency_ms', avg_latency_ms, 'cost_usd', cost_usd,
+                 'success_rate', (calls - errors)::DOUBLE PRECISION / calls
+               ) ORDER BY calls DESC, name) AS items
+        FROM ranked WHERE rank <= 100 GROUP BY dimension
+      ), error_types AS (
+        SELECT error_type, SUM(calls) AS count FROM samples
+        WHERE error_type <> '' GROUP BY error_type
+      )
+      SELECT CAST(jsonb_build_object(
+        'overview', jsonb_build_object(
+          'total_calls', t.total_calls, 'error_count', t.error_count, 'cost_usd', t.cost_usd,
+          'seed_calls', t.seed_calls,
+          'success_rate', CASE WHEN t.total_calls = 0 THEN 1.0
+                          ELSE (t.total_calls - t.error_count)::DOUBLE PRECISION / t.total_calls END,
+          'p95_latency_ms', COALESCE((SELECT MIN(latency_bucket_ms) FROM latency
+                          WHERE running_count > ROUND((t.total_calls - 1) * 0.95)), 0),
+          'p50_latency_ms', COALESCE((SELECT MIN(latency_bucket_ms) FROM latency
+                          WHERE running_count > ROUND((t.total_calls - 1) * 0.50)), 0)),
+        'series', COALESCE((SELECT jsonb_agg(trend ORDER BY ts) FROM trend), '[]'),
+        'groups', COALESCE((SELECT jsonb_object_agg(dimension, items) FROM groups), '{}'),
+        'error_types', COALESCE((SELECT jsonb_agg(error_types ORDER BY error_type) FROM error_types), '[]')
+      ) AS TEXT) AS data FROM totals t
+      """;
+
   private final GatewayStore store;
 
   public MonitoringService(GatewayStore store) {
@@ -78,9 +141,18 @@ public class MonitoringService {
         store.rows("SELECT * FROM gateway_call_log WHERE trace_id=? ORDER BY id", trace));
   }
 
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public Object overview(int hours) {
     hours = bounded(Integer.toString(hours), 24, 1, 2160);
     Instant now = Instant.now(), start = now.minus(hours, ChronoUnit.HOURS);
+    var bucketStart = start.truncatedTo(ChronoUnit.HOURS);
+    if (JsonUtils.bool(store.one("""
+        SELECT EXISTS (
+          SELECT 1 FROM gateway_call_log_hourly WHERE bucket_start >= ? AND bucket_start < ?
+        ) AS retained
+        """, Timestamp.from(bucketStart), Timestamp.from(now)).get("retained"))) {
+      return retainedOverview(hours, bucketStart, now);
+    }
     Timestamp since = Timestamp.from(start);
     var summary =
         store.one(
@@ -102,26 +174,19 @@ public class MonitoringService {
             "SELECT TO_CHAR(called_at AT TIME ZONE 'UTC',?) AS ts,COUNT(*) AS calls,SUM(CASE WHEN status<>'ok' THEN 1 ELSE 0 END) AS errors FROM gateway_call_log WHERE called_at>=? GROUP BY ts ORDER BY ts",
             fmt,
             since);
-    Map<String, Map<String, Object>> series = new LinkedHashMap<>();
-    DateTimeFormatter formatter =
-        DateTimeFormatter.ofPattern(daily ? "yyyy-MM-dd" : "yyyy-MM-dd HH:00")
-            .withZone(ZoneOffset.UTC);
-    Instant cursor = start.truncatedTo(daily ? ChronoUnit.DAYS : ChronoUnit.HOURS);
-    while (!cursor.isAfter(now)) {
-      String time = formatter.format(cursor);
-      series.put(time, JsonUtils.obj("ts", time, "calls", 0, "errors", 0));
-      cursor = cursor.plus(1, daily ? ChronoUnit.DAYS : ChronoUnit.HOURS);
-    }
-    for (var row : counts) series.put(JsonUtils.str(row, "ts"), row);
     return JsonUtils.obj(
         "range_hours",
         hours,
         "generated_at",
         now.toString(),
+        "window_start",
+        start.toString(),
+        "latency_estimated",
+        false,
         "overview",
         summary,
         "series",
-        new ArrayList<>(series.values()),
+        series(start, now, daily, counts),
         "by_platform",
         group("platform", since),
         "by_operation",
@@ -133,9 +198,48 @@ public class MonitoringService {
             "SELECT error_type,COUNT(*) AS count FROM gateway_call_log WHERE called_at>=? AND error_type IS NOT NULL GROUP BY error_type",
             since),
         "recent",
-        store.rows(
-            "SELECT * FROM gateway_call_log WHERE called_at>=? ORDER BY called_at DESC,id DESC LIMIT 8",
-            since));
+        recent(since));
+  }
+
+  private Object retainedOverview(int hours, Instant start, Instant now) {
+    var since = Timestamp.from(start);
+    var until = Timestamp.from(now);
+    boolean daily = hours > 48;
+    var row = store.one(RETAINED_OVERVIEW, since, until, since, until,
+        daily ? "YYYY-MM-DD" : "YYYY-MM-DD HH24:00");
+    var result = JsonUtils.read(JsonUtils.str(row, "data"));
+    var groups = JsonUtils.map(result.remove("groups"));
+    result.put("range_hours", hours);
+    result.put("generated_at", now.toString());
+    result.put("window_start", start.toString());
+    result.put("latency_estimated", true);
+    result.put("series", series(start, now, daily, JsonUtils.list(result.get("series"))));
+    for (String dimension : List.of("platform", "operation", "system"))
+      result.put("by_" + dimension, groups.getOrDefault(dimension, List.of()));
+    result.put("recent", recent(since));
+    return result;
+  }
+
+  private List<Map<String, Object>> recent(Timestamp since) {
+    return store.rows(
+        "SELECT * FROM gateway_call_log WHERE called_at>=? ORDER BY called_at DESC,id DESC LIMIT 8",
+        since);
+  }
+
+  private List<Map<String, Object>> series(Instant start, Instant now, boolean daily, List<?> counts) {
+    var series = new LinkedHashMap<String, Map<String, Object>>();
+    var interval = daily ? ChronoUnit.DAYS : ChronoUnit.HOURS;
+    var formatter = DateTimeFormatter.ofPattern(daily ? "yyyy-MM-dd" : "yyyy-MM-dd HH:00")
+        .withZone(ZoneOffset.UTC);
+    for (Instant cursor = start.truncatedTo(interval); !cursor.isAfter(now); cursor = cursor.plus(1, interval)) {
+      String time = formatter.format(cursor);
+      series.put(time, JsonUtils.obj("ts", time, "calls", 0, "errors", 0));
+    }
+    for (Object item : counts) {
+      var row = JsonUtils.map(item);
+      series.put(JsonUtils.str(row, "ts"), row);
+    }
+    return new ArrayList<>(series.values());
   }
 
   private int percentile(Timestamp since, long count, double p) {

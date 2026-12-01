@@ -25,3 +25,16 @@ bash deploy/test-server/publish-jenkins-base-images.sh
 编排不公开数据库端口。修改源码或部署文件并不等于已部署；本次验收只创建本机临时 PG 实例，没有修改测试服或生产数据。
 
 新旧网关能力与 SQL 变更见 [PG 修正记录](../../docs/postgresql-main-correction.md) 和 [数据迁移](../../docs/migration.md)。
+
+### 调用日志留存
+
+成功明细默认保留 7 天，失败明细默认保留 30 天，小时汇总默认保留 90 天。明细清理与汇总更新在同一批事务内执行。看板合并在库明细和小时汇总，包含汇总时从 UTC 整点起算，并根据耗时分布估算 P50 和 P95。调用明细、追踪和 CSV 仅显示尚未清理的原始记录。管理审计和幂等记录走各自的数据流程。
+
+管理员可调用 `POST /admin/api/maintenance/purge`。请求体 `{"dry_run":true}` 返回待清理的成功明细、失败明细与汇总行数量。请求体 `{"confirm":true}` 执行清理并写入管理审计。响应中的 `more_pending=true` 表示可再次执行以继续处理积压，`busy=true` 表示同时有其他清理批次在运行。可选 `days` 会为这次请求统一覆盖两类明细的留存天数。
+
+- `GATEWAY_CALL_RETENTION_ENABLED` 默认关闭。测试编排常驻时可在 `.env` 中设为 `true`，默认每天北京时间 03:30 运行。可用 `GATEWAY_CALL_RETENTION_CRON` 指定 Spring 六段 cron。
+- `GATEWAY_CALL_RETENTION_DRY_RUN` 默认开启，调度时只记录预览数量。核对后设为 `false` 可启用定时清理。
+- `GATEWAY_CALL_SUCCESS_DAYS`、`GATEWAY_CALL_FAILURE_DAYS` 和 `GATEWAY_CALL_SUMMARY_DAYS` 可调整留存期。失败明细至少与成功明细保留一样久，汇总至少保留 90 天，以覆盖看板接口现有查询范围。
+- `GATEWAY_CALL_RETENTION_BATCH_SIZE` 和 `GATEWAY_CALL_RETENTION_MAX_BATCHES` 默认分别为 5,000 和 50，单次执行最多清理 25 万条明细。超过限额的积压可分多次处理。
+
+使用按请求分配 CPU 的 Cloud Run 服务时，定点执行需要外部调度器调用受现有管理员认证保护的维护入口，或者由具备后台运行条件的常驻实例执行。

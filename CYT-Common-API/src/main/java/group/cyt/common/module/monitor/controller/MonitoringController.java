@@ -1,13 +1,13 @@
 package group.cyt.common.module.monitor.controller;
 
 import group.cyt.common.core.config.GatewaySettings;
-import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.AdapterDispatcher;
 import group.cyt.common.module.auth.service.AuthenticationService;
 import group.cyt.common.module.credential.service.CredentialService;
 import group.cyt.common.module.grant.service.QuotaService;
+import group.cyt.common.module.monitor.service.CallLogRetention;
 import group.cyt.common.module.monitor.service.MonitoringService;
 import group.cyt.common.module.registry.service.OperationRegistry;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 public class MonitoringController {
   private final MonitoringService monitoring;
+  private final CallLogRetention retention;
   private final OperationRegistry registry;
   private final QuotaService quota;
   private final GatewaySettings settings;
@@ -27,6 +28,7 @@ public class MonitoringController {
 
   public MonitoringController(
       MonitoringService monitoring,
+      CallLogRetention retention,
       OperationRegistry registry,
       QuotaService quota,
       GatewaySettings settings,
@@ -34,6 +36,7 @@ public class MonitoringController {
       AdapterDispatcher adapters,
       CredentialService credentials) {
     this.monitoring = monitoring;
+    this.retention = retention;
     this.registry = registry;
     this.quota = quota;
     this.settings = settings;
@@ -203,21 +206,6 @@ public class MonitoringController {
 
   @PostMapping("/admin/api/maintenance/purge")
   public Object purge(@RequestBody Map<String, Object> body, HttpServletRequest request) {
-    int days = MonitoringService.bounded(JsonUtils.str(body, "days", "30"), 30, 1, 36500);
-    if (!JsonUtils.bool(body.get("confirm"))) throw GatewayException.invalid("清理日志需要 confirm=true");
-    return store.atomic(
-        () -> {
-          int deleted =
-              store.update(
-                  "DELETE FROM gateway_call_log WHERE called_at<?",
-                  java.sql.Timestamp.from(
-                      java.time.Instant.now().minus(days, java.time.temporal.ChronoUnit.DAYS)));
-          store.audit(
-              AuthenticationService.actor(request),
-              "logs_purge",
-              "gateway_call_log",
-              JsonUtils.obj("days", days, "deleted", deleted));
-          return JsonUtils.obj("ok", true, "deleted", deleted);
-        });
+    return retention.manual(body, AuthenticationService.actor(request));
   }
 }
