@@ -32,7 +32,8 @@ final class ShopifyDraftCatalog {
             "quantity", object("type", "integer", "minimum", 1, "maximum", 10000),
             "requires_shipping", object("type", "boolean"), "taxable", object("type", "boolean")));
     catalog.operation(read("lookup", "按邮箱匹配客户或按 SKU 查找商品", "客户匹配查询",
-        schema(array("store"), "store", store, "email", email, "sku", string(200)),
+        schema(array("store"), "store", store, "email", email, "sku", string(200),
+            "catalog_term", string(120), "catalog_product", gid("Product"), "catalog_after", string(512)),
         object("store", EXAMPLE_STORE, "email", EXAMPLE_EMAIL, "sku", "KB-104-BLACK")));
     catalog.operation(read("copy_source", "读取原订单的复制内容", "原订单读取",
         schema(array("store","order_id"), "store", store, "order_id", gid("Order")),

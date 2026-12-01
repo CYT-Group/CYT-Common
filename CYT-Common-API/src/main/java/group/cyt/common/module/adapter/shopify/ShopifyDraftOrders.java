@@ -24,6 +24,7 @@ final class ShopifyDraftOrders {
   }
 
   Object lookup(Map<String, Object> p) {
+    if (p.containsKey("catalog_term")) return catalog(p);
     String email = JsonUtils.str(p, "email"), sku = JsonUtils.str(p, "sku");
     var data = query.apply("""
         query DraftLookup($email: String!, $sku: String!, $customer: Boolean!, $variants: Boolean!) {
@@ -48,6 +49,61 @@ final class ShopifyDraftOrders {
       throw GatewayException.invalid("SKU 匹配结果过多，请先核对店铺商品");
     return result("customer", customers.isEmpty() ? null : customers.getFirst(),
         "variants", variants, "currency", JsonUtils.at(data, "shop.currencyCode"));
+  }
+
+  private Object catalog(Map<String, Object> p) {
+    String term = JsonUtils.str(p, "catalog_term").trim();
+    String product = JsonUtils.str(p, "catalog_product");
+    String after = JsonUtils.str(p, "catalog_after");
+    Object cursor = after.isBlank() ? null : after;
+    if (product.isBlank()) {
+      String filter = "status:active";
+      if (!term.isBlank())
+        filter += " AND (" + matches("title", term) + " OR " + matches("sku", term)
+            + " OR " + matches("variant_title", term) + ")";
+      var data = query.apply("""
+          query DraftCatalogProducts($query: String!, $after: String) {
+            products(first: 16, query: $query, after: $after) {
+              nodes { id title status variantsCount { count } }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+          """, JsonUtils.obj("query", filter, "after", cursor));
+      return result("products", nodes(data, "products").stream()
+          .filter(row -> "ACTIVE".equals(row.get("status"))).toList(),
+          "next_cursor", nextCursor(data, "products"));
+    }
+    if (!product.matches("gid://shopify/Product/[0-9]+"))
+      throw GatewayException.invalid("商品编号无效");
+    String filter = "product_status:active AND product_id:" + product.substring(product.lastIndexOf('/') + 1);
+    if (!term.isBlank()) filter += " AND (" + matches("sku", term) + " OR " + matches("title", term) + ")";
+    var data = query.apply("""
+        query DraftCatalogVariants($query: String!, $after: String) {
+          shop { currencyCode }
+          productVariants(first: 24, query: $query, after: $after) {
+            nodes { id title sku displayName price inventoryQuantity product { id status } }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+        """, JsonUtils.obj("query", filter, "after", cursor));
+    return result("catalog_variants", nodes(data, "productVariants").stream()
+        .filter(row -> product.equals(JsonUtils.at(row, "product.id"))
+            && "ACTIVE".equals(JsonUtils.at(row, "product.status"))).toList(),
+        "currency", JsonUtils.at(data, "shop.currencyCode"),
+        "next_cursor", nextCursor(data, "productVariants"));
+  }
+
+  private static String matches(String field, String term) {
+    String exact = search(field, term);
+    if (!term.matches("[\\p{L}\\p{N}_.-]+(\\s+[\\p{L}\\p{N}_.-]+)*")) return exact;
+    String prefix = String.join(" AND ", Arrays.stream(term.split("\\s+"))
+        .map(token -> field + ":" + token + "*").toList());
+    return "(" + exact + " OR (" + prefix + "))";
+  }
+
+  private static Object nextCursor(Map<String, Object> data, String field) {
+    return Boolean.TRUE.equals(JsonUtils.at(data, field + ".pageInfo.hasNextPage"))
+        ? JsonUtils.at(data, field + ".pageInfo.endCursor") : null;
   }
 
   Object source(Map<String, Object> p) {
