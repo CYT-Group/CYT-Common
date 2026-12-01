@@ -26,7 +26,7 @@ class PortalDirectoryAdapterTest {
     var members = List.of(Map.of("userid", "Zhang_1", "name", "张三", "departments", List.of()),
         Map.of("userid", "ZHANG_2", "name", "张三", "departments", List.of()));
     var body = Map.of("code", 0, "data", Map.of(
-        "users", members, "total", 2, "version", 9, "synced_at", "2026-12-01T06:30:00Z"));
+        "users", members, "total", 2, "version", "9", "synced_at", "2026-12-01T06:30:00Z"));
     when(http.quietExchange(eq("POST"), eq("http://portal.test/api/portal/internal/wecom-directory/search"),
         anyMap(), any(), eq(5d))).thenAnswer(call -> {
           assertEquals("test-token", ((Map<?, ?>) call.getArgument(2)).get("X-Cyt-Directory-Token"));
@@ -35,7 +35,9 @@ class PortalDirectoryAdapterTest {
           return new UpstreamHttp.ResponseData(200, Map.of(), JsonUtils.write(body).getBytes(StandardCharsets.UTF_8));
         });
     var op = registry.get(PortalDirectoryAdapter.OPERATION);
-    assertEquals(members, JsonUtils.map(adapter.invoke(op, Map.of("keyword", " 张三 ", "caller", "cs"), "oa")).get("users"));
+    var response = JsonUtils.map(adapter.invoke(op, Map.of("keyword", " 张三 ", "caller", "cs"), "oa"));
+    assertEquals(members, response.get("users"));
+    assertEquals(9L, response.get("version"));
     assertThrows(GatewayException.class, () -> registry.validate(op, Map.of("keyword", "张三", "caller", "cs")));
   }
 

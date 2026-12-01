@@ -57,8 +57,15 @@ public class PortalDirectoryAdapter implements PlatformAdapter {
     var data = JsonUtils.map(envelope.get("data"));
     if (!(data.get("users") instanceof java.util.List<?> users)
         || JsonUtils.integer(data.get("total"), -1) != users.size()
-        || !(data.get("version") instanceof Number) || JsonUtils.str(data, "synced_at").isBlank())
+        || JsonUtils.str(data, "synced_at").isBlank())
       throw upstream();
+    try {
+      long version = Long.parseLong(JsonUtils.str(data, "version"));
+      if (version < 1) throw upstream();
+      data.put("version", version);
+    } catch (NumberFormatException e) {
+      throw upstream();
+    }
     return data;
   }
 
