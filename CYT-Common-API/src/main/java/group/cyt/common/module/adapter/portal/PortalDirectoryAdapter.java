@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class PortalDirectoryAdapter implements PlatformAdapter {
   public static final String OPERATION = "portal.directory.search_users";
-  public static final String LIST = "portal.directory.list";
+  private static final String LIST = "wecom.directory.list";
   private static final String PATH = "/api/portal/internal/wecom-directory/";
   private final GatewaySettings settings;
   private final CredentialService credentials;
@@ -34,11 +34,12 @@ public class PortalDirectoryAdapter implements PlatformAdapter {
   }
 
   @Override public Object invoke(OperationDefinition op, Map<String, Object> params, String system) {
-    boolean list = op.key().equals(LIST);
+    boolean list = usesSnapshot(op, params);
+    var snapshot = JsonUtils.map(params.get("snapshot"));
     Map<String, Object> request = list
-        ? JsonUtils.obj("caller", system, "page", JsonUtils.integer(params.get("page"), 1),
-            "page_size", JsonUtils.integer(params.get("page_size"), 50),
-            "department_id", params.get("department_id"), "version", params.get("version"))
+        ? JsonUtils.obj("caller", system, "page", JsonUtils.integer(snapshot.get("page"), 1),
+            "page_size", JsonUtils.integer(snapshot.get("page_size"), 50),
+            "department_id", snapshot.get("department_id"), "version", snapshot.get("version"))
         : searchRequest(params, system);
     var response = http.quietExchange("POST", endpoint(system, list ? "list" : "search"),
         Map.of("Content-Type", "application/json",
@@ -78,6 +79,10 @@ public class PortalDirectoryAdapter implements PlatformAdapter {
       throw upstream();
     }
     return data;
+  }
+
+  public static boolean usesSnapshot(OperationDefinition op, Map<String, Object> params) {
+    return op.key().equals(LIST) && params != null && params.get("snapshot") instanceof Map<?, ?>;
   }
 
   private static Map<String, Object> searchRequest(Map<String, Object> params, String system) {

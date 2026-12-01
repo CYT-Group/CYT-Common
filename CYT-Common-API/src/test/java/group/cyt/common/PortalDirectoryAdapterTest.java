@@ -7,7 +7,12 @@ import group.cyt.common.core.config.GatewaySettings;
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.http.UpstreamHttp;
 import group.cyt.common.core.util.JsonUtils;
+import group.cyt.common.module.adapter.AdapterDispatcher;
+import group.cyt.common.module.adapter.MockAdapter;
+import group.cyt.common.module.adapter.PlatformAdapter;
 import group.cyt.common.module.adapter.portal.PortalDirectoryAdapter;
+import group.cyt.common.module.adapter.support.BusinessWorkflows;
+import group.cyt.common.module.adapter.wecom.approval.WecomApprovalService;
 import group.cyt.common.module.credential.service.CredentialService;
 import group.cyt.common.module.registry.service.OperationRegistry;
 import java.nio.charset.StandardCharsets;
@@ -52,8 +57,8 @@ class PortalDirectoryAdapterTest {
 
   @Test void listsPositionsAndDefaultsUnderTheActualCallerIdentity() {
     init();
-    var op = registry.get(PortalDirectoryAdapter.LIST);
-    var params = registry.validate(op, Map.of("department_id", 12, "version", 17));
+    var op = registry.get("wecom.directory.list");
+    var params = registry.validate(op, Map.of("snapshot", Map.of("department_id", 12, "version", 17)));
     var members = List.of(Map.of("userid", "LeeMixedCase", "name", "李一", "departments", List.of()));
     var page = Map.of("users", members, "total", 1, "page", 1, "page_size", 50, "has_more", false,
         "departments", List.of(Map.of("id", 12, "name", "销售")), "version", "17", "synced_at", "2026-12-01T06:30:00Z");
@@ -67,18 +72,40 @@ class PortalDirectoryAdapterTest {
     var data = JsonUtils.map(adapter.invoke(op, params, "oa"));
     assertEquals(members, data.get("users"));
     assertEquals(17L, data.get("version"));
-    assertThrows(GatewayException.class, () -> registry.validate(op, Map.of("page_size", 201)));
-    assertThrows(GatewayException.class, () -> registry.validate(op, Map.of("caller", "cs")));
+    assertThrows(GatewayException.class, () -> registry.validate(op, Map.of("snapshot", Map.of("page_size", 201))));
+    assertThrows(GatewayException.class, () -> registry.validate(op, Map.of("snapshot", Map.of("caller", "cs"))));
   }
 
   @Test void aChangedSnapshotRequiresRestartingAtTheFirstPage() {
     init();
     when(http.quietExchange(eq("POST"), anyString(), anyMap(), any(), eq(5d)))
         .thenReturn(new UpstreamHttp.ResponseData(200, Map.of(), "{\"code\":409}".getBytes(StandardCharsets.UTF_8)));
-    var op = registry.get(PortalDirectoryAdapter.LIST);
-    var error = assertThrows(GatewayException.class, () -> adapter.invoke(op, Map.of("page", 2, "version", 7), "oa"));
+    var op = registry.get("wecom.directory.list");
+    var error = assertThrows(GatewayException.class, () -> adapter.invoke(op, Map.of("snapshot", Map.of("page", 2, "version", 7)), "oa"));
     assertEquals(409, error.status);
     assertEquals("directory_snapshot_changed", error.type);
+  }
+
+  @Test void onlyExplicitSnapshotSelectionUsesThePortalAdapter() {
+    var op = registry.get("wecom.directory.list");
+    var portal = mock(PlatformAdapter.class);
+    var live = mock(PlatformAdapter.class);
+    when(portal.supports("portal")).thenReturn(true);
+    when(live.supports("wecom")).thenReturn(true);
+    var settings = mock(GatewaySettings.class);
+    var dispatcher = new AdapterDispatcher(List.of(portal, live), new MockAdapter(), settings,
+        registry, mock(WecomApprovalService.class), mock(BusinessWorkflows.class));
+    assertThrows(GatewayException.class, () -> registry.validate(op,
+        Map.of("snapshot", Map.of(), "department_id", 1)));
+    var liveParams = registry.validate(op, Map.of());
+    assertEquals(1, liveParams.get("department_id"));
+    dispatcher.invoke(op, liveParams, "oa");
+    verify(live).invoke(op, liveParams, "oa");
+    var snapshotParams = registry.validate(op, Map.of("snapshot", Map.of()));
+    when(settings.mock()).thenReturn(true);
+    dispatcher.invoke(op, snapshotParams, "oa");
+    assertFalse(dispatcher.mock(op, snapshotParams));
+    verify(portal).invoke(op, snapshotParams, "oa");
   }
 
   private void init() {
