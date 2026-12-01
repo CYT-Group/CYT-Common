@@ -50,6 +50,37 @@ class PortalDirectoryAdapterTest {
         () -> adapter.invoke(op, Map.of("keyword", "张三"), "oa")).status);
   }
 
+  @Test void listsPositionsAndDefaultsUnderTheActualCallerIdentity() {
+    init();
+    var op = registry.get(PortalDirectoryAdapter.LIST);
+    var params = registry.validate(op, Map.of("department_id", 12, "version", 17));
+    var members = List.of(Map.of("userid", "LeeMixedCase", "name", "李一", "departments", List.of()));
+    var page = Map.of("users", members, "total", 1, "page", 1, "page_size", 50, "has_more", false,
+        "departments", List.of(Map.of("id", 12, "name", "销售")), "version", "17", "synced_at", "2026-12-01T06:30:00Z");
+    when(http.quietExchange(eq("POST"), eq("http://portal.test/api/portal/internal/wecom-directory/list"),
+        anyMap(), any(), eq(5d))).thenAnswer(call -> {
+          byte[] request = call.getArgument(3);
+          assertEquals(Map.of("caller", "oa", "page", 1, "page_size", 50, "department_id", 12, "version", 17),
+              JsonUtils.read(new String(request, StandardCharsets.UTF_8)));
+          return new UpstreamHttp.ResponseData(200, Map.of(), JsonUtils.write(Map.of("code", 0, "data", page)).getBytes(StandardCharsets.UTF_8));
+        });
+    var data = JsonUtils.map(adapter.invoke(op, params, "oa"));
+    assertEquals(members, data.get("users"));
+    assertEquals(17L, data.get("version"));
+    assertThrows(GatewayException.class, () -> registry.validate(op, Map.of("page_size", 201)));
+    assertThrows(GatewayException.class, () -> registry.validate(op, Map.of("caller", "cs")));
+  }
+
+  @Test void aChangedSnapshotRequiresRestartingAtTheFirstPage() {
+    init();
+    when(http.quietExchange(eq("POST"), anyString(), anyMap(), any(), eq(5d)))
+        .thenReturn(new UpstreamHttp.ResponseData(200, Map.of(), "{\"code\":409}".getBytes(StandardCharsets.UTF_8)));
+    var op = registry.get(PortalDirectoryAdapter.LIST);
+    var error = assertThrows(GatewayException.class, () -> adapter.invoke(op, Map.of("page", 2, "version", 7), "oa"));
+    assertEquals(409, error.status);
+    assertEquals("directory_snapshot_changed", error.type);
+  }
+
   private void init() {
     when(credentials.required("PORTAL_DIRECTORY_BASE_URL", "oa")).thenReturn("http://portal.test");
     when(credentials.required("PORTAL_DIRECTORY_QUERY_TOKEN", "oa")).thenReturn("test-token");

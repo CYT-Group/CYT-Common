@@ -91,6 +91,7 @@ class PublicCapabilitiesTest {
         "nas.folders.create_batch",
         "wecom.directory.search_users",
         "portal.directory.search_users",
+        "portal.directory.list",
         "wecom.wedrive.file_list",
         "wecom.wedrive.file_download")) {
       assertNotNull(actual.remove(key), key);
