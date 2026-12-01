@@ -101,10 +101,14 @@ class ShopifyDraftOrdersTest {
     saved.put("note","Fixture note");
     saved.put("lineItems",Map.of("nodes",List.of(line)));
     var service = new ShopifyDraftOrders(STORE,(document,variables)-> {
-      assertTrue(document.contains("query DraftByReference"));
-      assertTrue(document.contains("lineItems(first: 100) @include"));
-      assertEquals(true, variables.get("lines"));
-      return Map.of("draftOrders",Map.of("nodes",List.of(saved)));
+      if (document.contains("query DraftByReference")) {
+        assertFalse(document.contains("lineItems"));
+        return Map.of("draftOrders",Map.of("nodes",List.of(receipt())));
+      }
+      assertTrue(document.contains("query DraftDetails"));
+      assertTrue(document.contains("lineItems(first: 100)"));
+      assertEquals(DRAFT, variables.get("id"));
+      return Map.of("draftOrder",saved);
     });
     var result = service.inspect(Map.of("reference",REFERENCE,"include_lines",true));
     assertEquals(List.of(line),JsonUtils.at(result,"draft.lineItems.nodes"));

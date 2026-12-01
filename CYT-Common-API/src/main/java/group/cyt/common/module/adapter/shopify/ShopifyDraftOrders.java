@@ -135,24 +135,38 @@ final class ShopifyDraftOrders {
   Object inspect(Map<String, Object> p) {
     String reference = JsonUtils.str(p, "reference");
     var data = query.apply("""
-        query DraftByReference($search: String!, $lines: Boolean!) {
-          draftOrders(first: 3, query: $search) {
-            nodes {
-              %s
-              note @include(if: $lines)
-              lineItems(first: 100) @include(if: $lines) {
-                nodes { id name sku quantity discountedTotalSet { presentmentMoney { amount currencyCode } } }
-                pageInfo { hasNextPage }
-              }
-            }
-          }
+        query DraftByReference($search: String!) {
+          draftOrders(first: 3, query: $search) { nodes { %s } }
         }
-        """.formatted(RECEIPT), Map.of("search", search("tag", tag(reference)),
-            "lines", Boolean.TRUE.equals(p.get("include_lines"))));
+        """.formatted(RECEIPT), Map.of("search", search("tag", tag(reference))));
     var drafts = nodes(data, "draftOrders").stream()
         .filter(row -> JsonUtils.list(row.get("tags")).contains(tag(reference))).toList();
     if (drafts.size() > 1) throw GatewayException.invalid("检测到重复草稿，请在 Shopify 核对");
-    return result("draft", drafts.isEmpty() ? null : drafts.getFirst());
+    if (drafts.isEmpty()) return result("draft", null);
+    var draft = drafts.getFirst();
+    if (!Boolean.TRUE.equals(p.get("include_lines"))) return result("draft", draft);
+    return detail(reference, JsonUtils.str(draft, "id"));
+  }
+
+  private Object detail(String reference, String id) {
+    // Fetch lines for the matched draft only so nested connection costs are
+    // not multiplied by the number of top-level draft search results.
+    var data = query.apply("""
+        query DraftDetails($id: ID!) {
+          draftOrder(id: $id) {
+            %s
+            note
+            lineItems(first: 100) {
+              nodes { id name sku quantity discountedTotalSet { presentmentMoney { amount currencyCode } } }
+              pageInfo { hasNextPage }
+            }
+          }
+        }
+        """.formatted(RECEIPT), Map.of("id", id));
+    var draft = JsonUtils.map(data.get("draftOrder"));
+    if (!id.equals(draft.get("id")) || !JsonUtils.list(draft.get("tags")).contains(tag(reference)))
+      throw GatewayException.invalid("无法确认目标草稿属于当前 CS 请求");
+    return result("draft", draft);
   }
 
   Object create(Map<String, Object> p) {
