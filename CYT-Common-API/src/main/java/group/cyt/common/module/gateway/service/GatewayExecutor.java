@@ -84,7 +84,7 @@ public class GatewayExecutor {
       var op = registry.get(key);
       key = op.key();
       platform = op.platform();
-      mock = adapters.mock(op);
+      mock = adapters.mock(op, params);
       if (op.tags() != null && op.tags().contains("idempotency_required")) {
         String requestId = JsonUtils.str(params == null ? Map.of() : params, "request_id");
         if (idempotencyKey == null || idempotencyKey.isBlank()) idempotencyKey = requestId;

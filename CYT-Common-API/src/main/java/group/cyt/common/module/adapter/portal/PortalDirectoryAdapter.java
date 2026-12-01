@@ -1,0 +1,138 @@
+package group.cyt.common.module.adapter.portal;
+
+import group.cyt.common.core.config.GatewaySettings;
+import group.cyt.common.core.exception.GatewayException;
+import group.cyt.common.core.http.UpstreamHttp;
+import group.cyt.common.core.util.JsonUtils;
+import group.cyt.common.module.adapter.PlatformAdapter;
+import group.cyt.common.module.credential.service.CredentialService;
+import group.cyt.common.module.registry.model.OperationDefinition;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
+import java.util.Map;
+import java.util.Set;
+import org.springframework.stereotype.Component;
+
+@Component
+public class PortalDirectoryAdapter implements PlatformAdapter {
+  public static final String OPERATION = "portal.directory.search_users";
+  private static final String LIST = "wecom.directory.list";
+  private static final String PATH = "/api/portal/internal/wecom-directory/";
+  private final GatewaySettings settings;
+  private final CredentialService credentials;
+  private final UpstreamHttp http;
+
+  public PortalDirectoryAdapter(GatewaySettings settings, CredentialService credentials, UpstreamHttp http) {
+    this.settings = settings;
+    this.credentials = credentials;
+    this.http = http;
+  }
+
+  @Override public boolean supports(String platform) {
+    return platform.equals("portal");
+  }
+
+  @Override public Object invoke(OperationDefinition op, Map<String, Object> params, String system) {
+    boolean list = usesSnapshot(op, params);
+    var snapshot = JsonUtils.map(params.get("snapshot"));
+    Map<String, Object> request = list
+        ? JsonUtils.obj("caller", system, "page", JsonUtils.integer(snapshot.get("page"), 1),
+            "page_size", JsonUtils.integer(snapshot.get("page_size"), 50),
+            "department_id", snapshot.get("department_id"), "version", snapshot.get("version"))
+        : searchRequest(params, system);
+    var response = http.quietExchange("POST", endpoint(system, list ? "list" : "search"),
+        Map.of("Content-Type", "application/json",
+            "X-Cyt-Directory-Token", credentials.required("PORTAL_DIRECTORY_QUERY_TOKEN", system)),
+        JsonUtils.write(request).getBytes(StandardCharsets.UTF_8), 5);
+    if (response.status() == 403) throw forbidden(list);
+    if (list && response.status() == 409) throw snapshotChanged();
+    if (response.status() == 503) throw unavailable();
+    if (response.status() / 100 != 2) throw upstream();
+    Map<String, Object> envelope;
+    try {
+      envelope = JsonUtils.read(new String(response.body(), StandardCharsets.UTF_8));
+    } catch (RuntimeException e) {
+      throw upstream();
+    }
+    int code = JsonUtils.integer(envelope.get("code"), -1);
+    if (code == 403) throw forbidden(list);
+    if (list && code == 409) throw snapshotChanged();
+    if (code == 503) throw unavailable();
+    if (code == 422) throw GatewayException.invalid(
+        list ? "通讯录分页参数无效" : "姓名关键词须为 1–64 个字符");
+    if (code != 0) throw upstream();
+    var data = JsonUtils.map(envelope.get("data"));
+    if (!(data.get("users") instanceof java.util.List<?> users)
+        || JsonUtils.str(data, "synced_at").isBlank())
+      throw upstream();
+    int total = JsonUtils.integer(data.get("total"), -1);
+    if (list) {
+      if (total < 0) throw upstream();
+      validatePage(data, request, total, users.size());
+    } else if (total != users.size()) throw upstream();
+    try {
+      long version = Long.parseLong(JsonUtils.str(data, "version"));
+      if (version < 1) throw upstream();
+      data.put("version", version);
+    } catch (NumberFormatException e) {
+      throw upstream();
+    }
+    return data;
+  }
+
+  public static boolean usesSnapshot(OperationDefinition op, Map<String, Object> params) {
+    return op.key().equals(LIST) && params != null && params.get("snapshot") instanceof Map<?, ?>;
+  }
+
+  private static Map<String, Object> searchRequest(Map<String, Object> params, String system) {
+    String keyword = Normalizer.normalize(JsonUtils.str(params, "keyword"), Normalizer.Form.NFKC).strip();
+    if (keyword.isEmpty() || keyword.codePointCount(0, keyword.length()) > 64)
+      throw GatewayException.invalid("姓名关键词须为 1–64 个字符");
+    return JsonUtils.obj("caller", system, "keyword", keyword);
+  }
+
+  private static void validatePage(Map<String, Object> data, Map<String, Object> request, int total, int returned) {
+    int page = (Integer) request.get("page");
+    int size = (Integer) request.get("page_size");
+    long offset = (page - 1L) * size;
+    int expected = (int) Math.min(size, Math.max(0L, total - offset));
+    if (JsonUtils.integer(data.get("page"), -1) != page || JsonUtils.integer(data.get("page_size"), -1) != size
+        || !(data.get("departments") instanceof java.util.List<?>)
+        || !(data.get("has_more") instanceof Boolean more) || more != (offset + returned < total)
+        || returned != expected) throw upstream();
+  }
+
+  private static GatewayException forbidden(boolean list) {
+    return GatewayException.forbidden(list
+        ? "当前系统无权查看门户通讯录或指定部门"
+        : "当前系统未配置门户通讯录可见范围");
+  }
+
+  private static GatewayException snapshotChanged() {
+    return new GatewayException(409, "directory_snapshot_changed", "通讯录快照已更新，请从第一页重新获取", false);
+  }
+
+  private String endpoint(String system, String action) {
+    URI uri;
+    try {
+      uri = URI.create(credentials.required("PORTAL_DIRECTORY_BASE_URL", system));
+    } catch (IllegalArgumentException e) {
+      throw GatewayException.config("门户通讯录地址无效");
+    }
+    if (uri.getHost() == null || !Set.of("http", "https").contains(uri.getScheme())
+        || settings.production() && !"https".equals(uri.getScheme())
+        || uri.getUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
+        || !Set.of("", "/").contains(uri.getPath()))
+      throw GatewayException.config("门户通讯录地址无效");
+    return uri.getScheme() + "://" + uri.getRawAuthority() + PATH + action;
+  }
+
+  private static GatewayException unavailable() {
+    return new GatewayException(503, "directory_unavailable", "门户通讯录尚未可用，请核对最近同步", true);
+  }
+
+  private static GatewayException upstream() {
+    return new GatewayException(502, "upstream_error", "门户通讯录查询失败", true);
+  }
+}

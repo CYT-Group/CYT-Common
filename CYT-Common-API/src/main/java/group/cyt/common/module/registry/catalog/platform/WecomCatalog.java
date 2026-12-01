@@ -1110,10 +1110,10 @@ public final class WecomCatalog implements PlatformCatalog {
 
   private static BuiltinOperation directoryList() {
     return operation("wecom.directory.list")
-        .requestExample(object("department_id", 2, "fetch_child", 1, "app", null))
-        .summary("获取企业通讯录（部门树 + 全员）")
+        .requestExample(object("snapshot", object("page", 1, "page_size", 50)))
+        .summary("获取企业通讯录（门户快照或实时全量）")
         .description(
-            "一次拉全企业通讯录：部门树 + 成员列表，字段已规范化（见下）。配了通讯录 Secret（WEWORK_CONTACT_SECRET）走 user/list 快路径，一次拿全量；没配则用应用 Secret：先 simplelist 再逐人补详情，组织大了会明显变慢（与 Portal 现网相同）。部门树始终返回全量——成员的 department_names / path 依赖完整树解析；department_id + fetch_child 只圈定成员范围。响应里的 mode 标注本次实际走了哪条路径，排查慢/权限问题时先看它。已做连接池复用 + 补详情并发（20），同样的参数 60 秒内直接返回缓存，不会重复打上游。配额只有 10/min：应用 Secret 路径一次调用会放大成 1+N 次上游请求，别当热接口用。\n规范化说明（三个通讯录操作一致）：\n- 成员：userid / name / alias / position / department_ids（主部门排第一）/ main_department / main_department_name / department_names / mobile / telephone / email / avatar / status（上游原值）/ active（1=已激活 的布尔）\n- 部门：id / name / parent_id / path（完整层级路径，如「畅韵科技/运营部/亚马逊运营部」）/ order\n- 上游噪音字段（errcode/extattr/external_profile/hide_mobile 等）不透传；需要时再申请加，避免 schema 被上游接口形状牵着走")
+            "传 snapshot 分页读取门户最近成功同步的名单，适合列表和成员选择。按调用系统授权范围返回原始 userid、姓名和部门。翻页可复用首页 version，版本变化返回 409。省略 snapshot 则沿用实时全量契约。\n\n实时模式：一次拉全企业通讯录，返回部门树和成员资料。配了通讯录 Secret（WEWORK_CONTACT_SECRET）走 user/list 快路径，一次拿全量；没配则用应用 Secret：先 simplelist 再逐人补详情，组织大了会明显变慢（与 Portal 现网相同）。部门树始终返回全量——成员的 department_names / path 依赖完整树解析；department_id + fetch_child 只圈定成员范围。响应里的 mode 标注本次实际走了哪条路径，排查慢/权限问题时先看它。已做连接池复用 + 补详情并发（20），同样的参数 60 秒内直接返回缓存，不会重复打上游。配额只有 10/min：应用 Secret 路径一次调用会放大成 1+N 次上游请求，别当热接口用。\n规范化说明（三个通讯录操作一致）：\n- 成员：userid / name / alias / position / department_ids（主部门排第一）/ main_department / main_department_name / department_names / mobile / telephone / email / avatar / status（上游原值）/ active（1=已激活 的布尔）\n- 部门：id / name / parent_id / path（完整层级路径，如「畅韵科技/运营部/亚马逊运营部」）/ order\n- 上游噪音字段（errcode/extattr/external_profile/hide_mobile 等）不透传；需要时再申请加，避免 schema 被上游接口形状牵着走")
         .quota("10/min")
         .timeout(180)
         .since("2026-10")
@@ -1129,12 +1129,26 @@ public final class WecomCatalog implements PlatformCatalog {
                 "获取企业通讯录：部门树 + 成员列表，一次拉全。\n\n上游是 department/list + user/list/simplelist 等多个接口的拼接，\n网关合并成一次调用并做字段规范化，调用方拿到的就是「能直接用的通讯录」。",
                 "properties",
                 object(
+                    "snapshot",
+                    object(
+                        "type", "object",
+                        "additionalProperties", false,
+                        "description", "分页读取门户快照，与实时查询参数互斥",
+                        "properties", object(
+                            "page", object("type", "integer", "minimum", 1, "maximum", 1_000_000,
+                                "default", 1, "description", "页码，从 1 开始"),
+                            "page_size", object("type", "integer", "minimum", 1, "maximum", 200,
+                                "default", 50, "description", "每页成员数"),
+                            "department_id", object("type", "integer", "minimum", 1, "maximum", Integer.MAX_VALUE,
+                                "description", "精确匹配部门 ID；省略时查询全部可见成员"),
+                            "version", object("type", "integer", "minimum", 1, "maximum", Long.MAX_VALUE,
+                                "description", "首屏返回的快照版本，续页时可带回"))),
                     "department_id",
                     object(
                         "default",
                         1,
                         "description",
-                        "从哪个部门开始拉成员，1 = 根部门（整个企业）",
+                        "实时全量模式的起始部门，1 = 根部门（整个企业）",
                         "minimum",
                         1,
                         "title",
@@ -1146,7 +1160,7 @@ public final class WecomCatalog implements PlatformCatalog {
                         "default",
                         1,
                         "description",
-                        "1 = 递归包含子部门成员；0 = 只拉当前部门",
+                        "实时全量模式中，1 = 递归包含子部门成员；0 = 只拉当前部门",
                         "enum",
                         array(0, 1),
                         "title",
@@ -1177,6 +1191,12 @@ public final class WecomCatalog implements PlatformCatalog {
                 "",
                 "properties",
                 object(
+                    "total", object("type", "integer", "description", "快照模式下符合筛选条件的成员总数"),
+                    "page", object("type", "integer", "description", "快照模式下的页码"),
+                    "page_size", object("type", "integer", "description", "快照模式下的每页成员数"),
+                    "has_more", object("type", "boolean", "description", "快照模式下是否还有下一页"),
+                    "version", object("type", "integer", "description", "门户快照版本"),
+                    "synced_at", object("type", "string", "format", "date-time", "description", "最近成功同步时间"),
                     "resolved_paths",
                     object(
                         "type",
@@ -1239,6 +1259,9 @@ public final class WecomCatalog implements PlatformCatalog {
                                 object("type", "string", "description", "企微成员唯一标识"),
                                 "name",
                                 object("type", "string", "description", "成员显示姓名"),
+                                "departments", object("type", "array", "description", "快照模式下可见的所属部门",
+                                    "items", object("type", "object", "properties", object(
+                                        "id", object("type", "integer"), "name", object("type", "string")))),
                                 "alias",
                                 object("type", "string", "description", "成员别名"),
                                 "position",
@@ -1290,7 +1313,7 @@ public final class WecomCatalog implements PlatformCatalog {
                         "type",
                         "array",
                         "description",
-                        "组织部门树节点，不包含经理关系",
+                        "实时模式返回组织部门树，快照模式返回可见部门筛选项（仅 id、name）",
                         "items",
                         object(
                             "type",
