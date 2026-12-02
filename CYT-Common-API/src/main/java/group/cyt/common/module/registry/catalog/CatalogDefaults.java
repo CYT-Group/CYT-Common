@@ -68,6 +68,7 @@ final class CatalogDefaults {
         new Grant("cs", "gmail.messages.list", "120/min", "工单关联邮件"),
         new Grant("cs", "gmail.messages.get", "120/min", ""),
         new Grant("cs", "shopify.orders.get", "120/min", "订单查询"),
+        new Grant("cs", "shopify.orders.tags", "120/min", "查询店铺订单标签"),
         new Grant("cs", "shopify.disputes.list", "90/min", "Shopify Payments 拒付同步"),
         new Grant("cs", "shopify.products.get", "120/min", ""),
         new Grant("cs", "wecom.messages.send_markdown", "60/min", "告警通知"),

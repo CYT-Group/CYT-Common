@@ -114,6 +114,8 @@ public class ShopifyAdapter implements PlatformAdapter {
     }
     return switch (key) {
       case "orders.get" -> getOrder(c, p);
+      case "orders.tags" -> ShopifyOrderTags.read(c.store(), JsonUtils.str(p, "tag_query"),
+          (document, variables) -> graphql(c, document, variables));
       case "products.get" ->
           JsonUtils.obj(
               "product",

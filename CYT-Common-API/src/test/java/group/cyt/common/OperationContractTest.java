@@ -180,6 +180,7 @@ class OperationContractTest {
     long newNativeOperations = registry.builtinOperations().stream()
         .filter(operation -> operation.platform().equals("tiktok")
             || operation.key().equals("shopify.disputes.list")
+            || operation.key().equals("shopify.orders.tags")
             || operation.key().equals("wecom.directory.search_users")
             || operation.platform().equals("portal"))
         .count();

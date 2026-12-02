@@ -20,6 +20,7 @@ public final class ShopifyCatalog implements PlatformCatalog {
     catalog.operation(inventorySet());
     catalog.operation(ordersCreate());
     catalog.operation(ordersGet());
+    catalog.operation(orderTags());
     catalog.operation(ordersList());
     catalog.operation(disputesList());
     catalog.operation(ordersUpdate());
@@ -498,6 +499,28 @@ public final class ShopifyCatalog implements PlatformCatalog {
                         "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyAdapter.java",
                         69,
                         "case \"products.get\""))))
+        .build();
+  }
+
+  private static BuiltinOperation orderTags() {
+    String adapter = "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyOrderTags.java";
+    return operation("shopify.orders.tags")
+        .requestExample(object("store", "example-shop.myshopify.com"))
+        .summary("查找店铺已有的 Shopify 订单标签")
+        .description("读取店铺订单标签目录。目录不完整时可传 tag_query 核对同名标签。")
+        .category("订单")
+        .quota("120/min")
+        .tags("read")
+        .params(object("type", "object", "additionalProperties", false, "required", array("store"),
+            "properties", object(
+                "store", object("type", "string", "pattern", "^[a-z0-9][a-z0-9-]*\\.myshopify\\.com$"),
+                "tag_query", object("type", "string", "minLength", 1, "maxLength", 255))))
+        .officialDocs("https://shopify.dev/docs/api/admin-graphql/latest/objects/Shop#field-Shop.fields.orderTags")
+        .review(new CapabilityReview(adapter, "读取授权店铺的订单标签，支持核对输入的标签名。",
+            "使用 Shop.orderTags，并在目录截断时按标签查询订单。",
+            "Shopify 目录限 250 个。订单权限不足时，无法确认的同名查询结果为 null。", "ready",
+            List.of(), CapabilityReview.Depth.ENHANCED, "仅回传标签和匹配状态。",
+            "不读取订单客户信息。", List.of(new CapabilityReview.Evidence(adapter, 32, "read"))))
         .build();
   }
 

@@ -94,6 +94,7 @@ class PublicCapabilitiesTest {
         "shopify.draft_orders.complete",
         "shopify.draft_orders.delete",
         "shopify.disputes.list",
+        "shopify.orders.tags",
         "stripe.disputes.closures",
         "stripe.disputes.closure_history",
         "stripe.disputes.order_reference",
