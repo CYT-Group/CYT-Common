@@ -116,6 +116,17 @@ query Product($id: ID!) {
   }
 }
 """),
+  ORDER_TAGS_DELTA("""
+      mutation ChangeOrderTags($id: ID!, $add: [String!]!, $remove: [String!]!,
+                               $adding: Boolean!, $removing: Boolean!) {
+        tagsRemove(id: $id, tags: $remove) @include(if: $removing) {
+          node { ... on Order { id tags updatedAt } } userErrors { field message }
+        }
+        tagsAdd(id: $id, tags: $add) @include(if: $adding) {
+          node { ... on Order { id tags updatedAt } } userErrors { field message }
+        }
+      }
+      """),
   ORDER_UPDATE(
 """
 

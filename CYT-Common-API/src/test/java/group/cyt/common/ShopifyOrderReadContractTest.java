@@ -71,6 +71,32 @@ class ShopifyOrderReadContractTest {
   }
 
   @Test
+  void tagDeltaUsesNativeMutationsAndPreservesConcurrentTags() {
+    var http = mock(UpstreamHttp.class);
+    var retained = JsonUtils.obj("id", ID, "tags", List.of("from-another-app"), "updatedAt", VERSION);
+    var updated = JsonUtils.obj("id", ID, "tags", List.of("from-another-app", "new"), "updatedAt", VERSION);
+    var args = JsonUtils.obj("store", STORE, "order_id", ID, "tags_add", List.of("new"), "tags_remove", List.of("old"));
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenAnswer(a -> {
+      var body = JsonUtils.map(a.getArgument(3));
+      assertTrue(body.get("query").toString().contains("tagsAdd(id:"));
+      assertTrue(body.get("query").toString().contains("tagsRemove(id:"));
+      assertFalse(body.get("query").toString().contains("orderUpdate("));
+      assertEquals(JsonUtils.obj("id", ID, "add", List.of("new"), "remove", List.of("old"), "adding", true,
+          "removing", true), body.get("variables"));
+      return JsonUtils.obj("data", JsonUtils.obj("tagsRemove", JsonUtils.obj("node", retained, "userErrors", List.of()),
+          "tagsAdd", JsonUtils.obj("node", updated, "userErrors", List.of())));
+    });
+    var result = JsonUtils.map(adapter(http).invoke(operation("orders.update"), args, "fixture"));
+    assertEquals(STORE, result.get("store"));
+    assertEquals(updated, result.get("order"));
+    reset(http);
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(JsonUtils.obj("data",
+        JsonUtils.obj("tagsRemove", JsonUtils.obj("userErrors", List.of(JsonUtils.obj("message", "rejected"))),
+            "tagsAdd", JsonUtils.obj("node", updated, "userErrors", List.of()))));
+    assertThrows(GatewayException.class, () -> adapter(http).invoke(operation("orders.update"), args, "fixture"));
+  }
+
+  @Test
   void orderUpdateSendsAndReturnsTheOrderContactEmail() {
     var http = mock(UpstreamHttp.class);
     var email = "new@example.invalid";

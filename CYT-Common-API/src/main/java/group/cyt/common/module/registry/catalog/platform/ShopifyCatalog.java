@@ -648,6 +648,11 @@ public final class ShopifyCatalog implements PlatformCatalog {
         .build();
   }
 
+  private static ObjectNode tagDeltaSchema(int maxLength) {
+    return object("type", "array", "minItems", 1, "maxItems", 250, "uniqueItems", true,
+        "items", object("type", "string", "minLength", 1, "maxLength", maxLength, "pattern", "^[^,]+$"));
+  }
+
   private static BuiltinOperation ordersUpdate() {
     return operation("shopify.orders.update")
         .requestExample(
@@ -658,7 +663,7 @@ public final class ShopifyCatalog implements PlatformCatalog {
                 "note", "客户确认更新订单联系信息",
                 "tags", array("support-reviewed")))
         .summary("更新订单备注 / 标签 / 收货地址 / 联系邮箱")
-        .description("覆盖写：tags 传什么就是什么，不是追加。已发货订单改地址会被 Shopify 拒绝。")
+        .description("tags 全量替换；使用 tags_add / tags_remove 单独提交标签增删，保留其他标签。")
         .since("2026-10")
         .category("订单")
         .order(15)
@@ -828,6 +833,8 @@ public final class ShopifyCatalog implements PlatformCatalog {
                         "标签（覆盖写）",
                         "title",
                         "Tags"),
+                    "tags_add", tagDeltaSchema(55),
+                    "tags_remove", tagDeltaSchema(255),
                     "shipping_address",
                     object(
                         "anyOf",
@@ -846,13 +853,13 @@ public final class ShopifyCatalog implements PlatformCatalog {
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyAdapter.java",
                 "转换备注、标签与收货地址更新。",
-                "增加字段级变更预览；标签区分追加、删除和全量替换。",
+                "支持通过 Shopify 标签增删操作更新本次选项。",
                 "覆盖标签前需读取最新状态。",
                 "enhance",
                 List.of(),
                 CapabilityReview.Depth.BASIC,
                 "映射备注、标签、地址等更新字段。",
-                "没有现状读取、标签增删语义和差异预览。",
+                "标签增删返回 Shopify 确认的订单标签。",
                 List.of(
                     new CapabilityReview.Evidence(
                         "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyAdapter.java",

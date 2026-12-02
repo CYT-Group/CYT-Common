@@ -136,11 +136,23 @@ public final class ParameterRules {
         && JsonUtils.str(p, "create_date").isBlank()
         && JsonUtils.str(p, "close_date").isBlank())
       throw GatewayException.invalid("create_date 与 close_date 至少提供一个");
-    if (key.equals("shopify.orders.update")
-        && p.get("note") == null
-        && p.get("tags") == null
-        && p.get("email") == null
-        && p.get("shipping_address") == null) throw GatewayException.invalid("至少提供一项订单变更");
+    if (key.equals("shopify.orders.update")) {
+      boolean delta = p.get("tags_add") != null || p.get("tags_remove") != null;
+      boolean fields = p.get("note") != null || p.get("tags") != null
+          || p.get("email") != null || p.get("shipping_address") != null;
+      if (delta && fields) throw GatewayException.invalid("标签增删须单独提交");
+      if (!delta && !fields) throw GatewayException.invalid("至少提供一项订单变更");
+      if (delta) {
+        var seen = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        for (var field : List.of("tags_add", "tags_remove"))
+          for (var item : JsonUtils.list(p.get(field))) {
+            String tag = item.toString();
+            if (tag.isBlank() || !tag.equals(tag.strip()) || tag.chars().anyMatch(Character::isISOControl)
+                || !seen.add(tag))
+              throw GatewayException.invalid("标签名称不能为空、重复或同时添加与移除");
+          }
+      }
+    }
     if (Set.of(
             "shopify.refunds.create", "shopify.refunds.execute_plan", "shopify.store_credit.credit")
         .contains(key)) {

@@ -45,10 +45,16 @@ class PublicCapabilitiesTest {
       assertEquals(item.path("timeout_s").asDouble(), row.path("timeout_s").asDouble(), key);
       var operationSchema = row.path("schema");
       if (key.equals("shopify.orders.update")) {
-        // Order contact email is a Java-only optional field outside the shared Python snapshot.
+        // These optional fields belong to the Java runtime outside the shared Python snapshot.
         operationSchema = operationSchema.deepCopy();
         var email = ((ObjectNode) operationSchema.path("properties")).remove("email");
         assertNotNull(email);
+        for (String field : List.of("tags_add", "tags_remove")) {
+          var delta = ((ObjectNode) operationSchema.path("properties")).remove(field);
+          assertEquals("array", delta.path("type").asText());
+          assertEquals(250, delta.path("maxItems").asInt());
+          assertEquals(field.equals("tags_add") ? 55 : 255, delta.at("/items/maxLength").asInt());
+        }
         assertEquals(
             JsonUtils.tree(Map.of("type", "string", "format", "email", "maxLength", 254)),
             normalize(email, email));

@@ -124,6 +124,8 @@ public class ShopifyAdapter implements PlatformAdapter {
       case "disputes.list" ->
           new ShopifyDisputes(c.store(), (query, variables) -> request(c, query, variables)).list(p);
       case "orders.update" -> {
+        if (p.get("tags_add") != null || p.get("tags_remove") != null)
+          yield changeOrderTags(c, p);
         var input = JsonUtils.obj("id", p.get("order_id"));
         for (String field : List.of("note", "tags", "email"))
           if (p.get(field) != null) input.put(field, p.get(field));
@@ -160,6 +162,24 @@ public class ShopifyAdapter implements PlatformAdapter {
       case "store_credit.credit" -> new ShopifyRefundMethods((q, v) -> graphql(c, q, v)).credit(p);
       default -> throw GatewayException.config("未知 Shopify 操作: " + key);
     };
+  }
+
+  private Object changeOrderTags(Client c, Map<String, Object> p) {
+    var add = JsonUtils.list(p.get("tags_add"));
+    var remove = JsonUtils.list(p.get("tags_remove"));
+    var data = query(c, ORDER_TAGS_DELTA, JsonUtils.obj("id", p.get("order_id"),
+        "add", add, "remove", remove, "adding", !add.isEmpty(), "removing", !remove.isEmpty()));
+    // Shopify executes top-level mutation fields serially. Check every requested field before
+    // taking the last node as the authoritative snapshot, including tags set by other apps.
+    Map<String, Object> node = Map.of();
+    for (String field : List.of("tagsRemove", "tagsAdd")) {
+      if ((field.equals("tagsRemove") ? remove : add).isEmpty()) continue;
+      node = JsonUtils.map(block(data, field).get("node"));
+      if (!Objects.equals(p.get("order_id"), node.get("id")) || !(node.get("tags") instanceof List<?>)
+          || JsonUtils.str(node, "updatedAt").isBlank())
+        throw new GatewayException(502, "upstream_error", "Shopify 未确认订单标签，需重新读取", false);
+    }
+    return JsonUtils.obj("store", c.store(), "order", node, "mock", false);
   }
 
   private Object cancelOrder(Client c, Map<String, Object> p) {
