@@ -40,7 +40,7 @@ final class ShopifyDraftCatalog {
         object("store", EXAMPLE_STORE, "order_id", "gid://shopify/Order/1000000001")));
     catalog.operation(read("inspect", "按 CS 请求编号核对 Shopify 草稿", "草稿状态查询",
         schema(array("store","reference"), "store", store, "reference", reference,
-            "include_lines", object("type","boolean")),
+            "include_lines", object("type","boolean"), "draft_id", gid("DraftOrder")),
         object("store", EXAMPLE_STORE, "reference", EXAMPLE_REFERENCE)));
     catalog.operation(write("create", "创建 Shopify 草稿订单", "draftOrderCreate",
         schema(array("store","reference","confirm","email","currency","items"),
@@ -88,6 +88,13 @@ final class ShopifyDraftCatalog {
           object("type", "object", "additionalProperties", false, "required", required, "properties", props),
           requestExample));
     }
+    catalog.operation(write("delete", "删除 Shopify 草稿订单", "draftOrderDelete",
+        schema(array("store", "reference", "draft_id", "confirm", "expected_updated_at"),
+            "store", store, "reference", reference, "draft_id", gid("DraftOrder"),
+            "confirm", object("const", true), "expected_updated_at", string(48)),
+        object("store", EXAMPLE_STORE, "reference", EXAMPLE_REFERENCE,
+            "draft_id", "gid://shopify/DraftOrder/1000000002", "confirm", true,
+            "expected_updated_at", "2026-11-01T08:30:00Z")));
   }
 
   private static BuiltinOperation read(

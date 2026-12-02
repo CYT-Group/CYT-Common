@@ -202,4 +202,50 @@ class ShopifyDraftOrdersTest {
     args.put("expected_updated_at","stale");
     assertThrows(GatewayException.class,()->service.finalize("complete",args));
   }
+
+  @Test
+  void deleteChecksExactDraftAndReturnsShopifyDeletedId() {
+    var saved = receipt();
+    var mutations = new ArrayList<Map<String, Object>>();
+    var service = new ShopifyDraftOrders(STORE, (document, variables) -> {
+      if (document.contains("query DraftBeforeAction")) {
+        assertEquals(DRAFT, variables.get("id"));
+        return Map.of("draftOrder", saved);
+      }
+      assertTrue(document.contains("draftOrderDelete(input: $input)"));
+      mutations.add(JsonUtils.map(variables.get("input")));
+      return Map.of("draftOrderDelete", Map.of("deletedId", DRAFT, "userErrors", List.of()));
+    });
+    var args = JsonUtils.obj("draft_id", DRAFT, "reference", REFERENCE, "expected_updated_at", VERSION, "confirm", false);
+    assertThrows(GatewayException.class, () -> service.delete(args));
+    args.put("confirm", true);
+    args.put("expected_updated_at", "stale");
+    assertThrows(GatewayException.class, () -> service.delete(args));
+    args.put("expected_updated_at", VERSION);
+    saved.put("status", "COMPLETED");
+    assertThrows(GatewayException.class, () -> service.delete(args));
+    saved.put("status", "INVOICE_SENT");
+    saved.put("tags", List.of());
+    assertThrows(GatewayException.class, () -> service.delete(args));
+    assertTrue(mutations.isEmpty());
+    saved.put("tags", List.of("cs-draft-" + REFERENCE));
+    assertEquals(DRAFT, JsonUtils.at(service.delete(args), "deleted_id"));
+    assertEquals(List.of(Map.of("id", DRAFT)), mutations);
+  }
+
+  @Test
+  void exactInspectionReportsAbsenceOnlyWhenShopifyReturnsNullForTheId() {
+    var params = Map.<String, Object>of("draft_id", DRAFT, "reference", REFERENCE);
+    var missing = new ShopifyDraftOrders(STORE, (document, variables) -> {
+      assertTrue(document.contains("draftOrder(id: $id)"));
+      assertEquals(DRAFT, variables.get("id"));
+      return JsonUtils.obj("draftOrder", null);
+    });
+    assertEquals(DRAFT, JsonUtils.at(missing.inspect(params), "missing_draft_id"));
+    var incompleteResponse = new ShopifyDraftOrders(STORE, (document, variables) -> Map.of());
+    assertThrows(GatewayException.class, () -> incompleteResponse.inspect(params));
+    var search = new ShopifyDraftOrders(STORE, (document, variables) ->
+        Map.of("draftOrders", Map.of("nodes", List.of())));
+    assertNull(JsonUtils.at(search.inspect(Map.of("reference", REFERENCE)), "missing_draft_id"));
+  }
 }

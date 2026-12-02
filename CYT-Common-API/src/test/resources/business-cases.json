@@ -894,6 +894,23 @@
     }
   },
   {
+    "operation": "shopify.draft_orders.delete",
+    "params": {
+      "store": "fixture.myshopify.com",
+      "reference": "550e8400-e29b-41d4-a716-446655440000",
+      "draft_id": "gid://shopify/DraftOrder/42",
+      "confirm": true,
+      "expected_updated_at": "2026-11-18T01:00:00Z"
+    },
+    "normalized": {
+      "store": "fixture.myshopify.com",
+      "reference": "550e8400-e29b-41d4-a716-446655440000",
+      "draft_id": "gid://shopify/DraftOrder/42",
+      "confirm": true,
+      "expected_updated_at": "2026-11-18T01:00:00Z"
+    }
+  },
+  {
     "operation": "stripe.disputes.closures",
     "params": {
       "account": "fixture"

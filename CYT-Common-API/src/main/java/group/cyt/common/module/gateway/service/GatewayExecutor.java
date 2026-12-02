@@ -133,7 +133,7 @@ public class GatewayExecutor {
                   system, JsonUtils.str(validated, "store").trim(),
                   AuthenticationService.authenticatedApiKeyId());
         case "shopify.draft_orders.create", "shopify.draft_orders.update_items",
-             "shopify.draft_orders.invoice", "shopify.draft_orders.complete" ->
+             "shopify.draft_orders.invoice", "shopify.draft_orders.complete", "shopify.draft_orders.delete" ->
             writePolicy.authorizeCsDraftOrder(system, JsonUtils.str(validated, "store"),
                   AuthenticationService.authenticatedApiKeyId());
         default -> false;

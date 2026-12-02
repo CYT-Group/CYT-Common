@@ -94,7 +94,8 @@ class ShopifyOrderWritebackPolicyTest {
   @ParameterizedTest
   @CsvSource({"create, false, write_draft_orders", "update_items, false, write_draft_orders",
       "invoice, false, write_draft_orders",
-      "complete, false, write_draft_orders", "inspect, true, read_draft_orders"})
+      "complete, false, write_draft_orders", "delete, false, write_draft_orders",
+      "inspect, true, read_draft_orders"})
   void distinguishesDraftPermissionsFromAnExistingOrderWriteScope(
       String action, boolean readOnly, String requiredScope) {
     var credentials = mock(CredentialService.class);

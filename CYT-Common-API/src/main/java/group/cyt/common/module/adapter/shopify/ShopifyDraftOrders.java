@@ -135,16 +135,23 @@ final class ShopifyDraftOrders {
 
   Object inspect(Map<String, Object> p) {
     String reference = JsonUtils.str(p, "reference");
-    var data = query.apply("""
+    String id = JsonUtils.str(p, "draft_id");
+    Map<String, Object> draft;
+    if (!id.isBlank()) {
+      draft = exactDraft(reference, id);
+      if (draft.isEmpty()) return result("draft", null, "missing_draft_id", id);
+    } else {
+      var data = query.apply("""
         query DraftByReference($search: String!) {
           draftOrders(first: 3, query: $search) { nodes { %s } }
         }
         """.formatted(RECEIPT), Map.of("search", search("tag", tag(reference))));
-    var drafts = nodes(data, "draftOrders").stream()
-        .filter(row -> JsonUtils.list(row.get("tags")).contains(tag(reference))).toList();
-    if (drafts.size() > 1) throw GatewayException.invalid("检测到重复草稿，请在 Shopify 核对");
-    if (drafts.isEmpty()) return result("draft", null);
-    var draft = drafts.getFirst();
+      var drafts = nodes(data, "draftOrders").stream()
+          .filter(row -> JsonUtils.list(row.get("tags")).contains(tag(reference))).toList();
+      if (drafts.size() > 1) throw GatewayException.invalid("检测到重复草稿，请在 Shopify 核对");
+      if (drafts.isEmpty()) return result("draft", null);
+      draft = drafts.getFirst();
+    }
     if (!Boolean.TRUE.equals(p.get("include_lines"))) return result("draft", draft);
     var details = readDetails(reference, JsonUtils.str(draft, "id"));
     String block = editBlock(details);
@@ -342,12 +349,8 @@ final class ShopifyDraftOrders {
 
   Object finalize(String action, Map<String, Object> p) {
     String id = JsonUtils.str(p, "draft_id");
-    var data = query.apply("""
-        query DraftBeforeAction($id: ID!) { draftOrder(id: $id) { %s } }
-        """.formatted(RECEIPT), Map.of("id", id));
-    var draft = JsonUtils.map(data.get("draftOrder"));
-    if (!id.equals(draft.get("id")) || !JsonUtils.list(draft.get("tags")).contains(tag(JsonUtils.str(p, "reference"))))
-      throw GatewayException.invalid("无法确认目标草稿属于当前 CS 请求");
+    var draft = exactDraft(JsonUtils.str(p, "reference"), id);
+    if (draft.isEmpty()) throw GatewayException.invalid("无法确认目标草稿属于当前 CS 请求");
     if ("COMPLETED".equals(draft.get("status"))) return result("draft", draft);
     if (!Objects.equals(p.get("expected_updated_at"), draft.get("updatedAt")))
       throw GatewayException.invalid("草稿已变化，请刷新并核对后再执行");
@@ -368,6 +371,41 @@ final class ShopifyDraftOrders {
           }
         }
         """.formatted(RECEIPT), Map.of("id", id));
+  }
+
+  Object delete(Map<String, Object> p) {
+    if (!Boolean.TRUE.equals(p.get("confirm"))) throw GatewayException.invalid("请先确认删除草稿");
+    String id = JsonUtils.str(p, "draft_id");
+    var draft = exactDraft(JsonUtils.str(p, "reference"), id);
+    if (draft.isEmpty()) throw GatewayException.invalid("Shopify 中找不到这份草稿，请刷新状态");
+    String status = JsonUtils.str(draft, "status");
+    if (!List.of("OPEN", "INVOICE_SENT").contains(status) || draft.get("order") != null)
+      throw GatewayException.invalid("只能删除尚未转成正式订单的草稿");
+    if (!Objects.equals(p.get("expected_updated_at"), draft.get("updatedAt")))
+      throw GatewayException.invalid("草稿已变化，请刷新并核对后再删除");
+    var payload = JsonUtils.map(query.apply("""
+        mutation CsDraftDelete($input: DraftOrderDeleteInput!) {
+          draftOrderDelete(input: $input) { deletedId userErrors { message field } }
+        }
+        """, Map.of("input", Map.of("id", id))).get("draftOrderDelete"));
+    var errors = JsonUtils.list(payload.get("userErrors"));
+    if (!errors.isEmpty()) throw GatewayException.invalid(JsonUtils.str(JsonUtils.map(errors.getFirst()), "message"));
+    if (!id.equals(payload.get("deletedId")))
+      throw new GatewayException(502, "upstream_error", "Shopify 未确认删除目标草稿", false);
+    return result("deleted_id", id);
+  }
+
+  private Map<String, Object> exactDraft(String reference, String id) {
+    var data = query.apply("""
+        query DraftBeforeAction($id: ID!) { draftOrder(id: $id) { %s } }
+        """.formatted(RECEIPT), Map.of("id", id));
+    if (!data.containsKey("draftOrder"))
+      throw new GatewayException(502, "upstream_error", "Shopify 未返回草稿状态", false);
+    if (data.get("draftOrder") == null) return Map.of();
+    var draft = JsonUtils.map(data.get("draftOrder"));
+    if (!id.equals(draft.get("id")) || !JsonUtils.list(draft.get("tags")).contains(tag(reference)))
+      throw GatewayException.invalid("无法确认目标草稿属于当前 CS 请求");
+    return draft;
   }
 
   private Map<String, Object> mutation(String field, String document, Map<String, Object> variables) {
