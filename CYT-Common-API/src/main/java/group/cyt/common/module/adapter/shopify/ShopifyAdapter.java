@@ -263,7 +263,9 @@ public class ShopifyAdapter implements PlatformAdapter {
   }
 
   private Object getOrder(Client c, Map<String, Object> p) {
-    var value = query(c, ORDER, JsonUtils.obj("id", p.get("order_id"))).get("order");
+    var variables = JsonUtils.obj("id", p.get("order_id"));
+    if (Boolean.TRUE.equals(p.get("include_fulfillment_origin"))) variables.put("withOrigin", true);
+    var value = query(c, ORDER, variables).get("order");
     return decorateOrderRead(JsonUtils.obj("order", value, "mock", false), c, "orders.get", p);
   }
 

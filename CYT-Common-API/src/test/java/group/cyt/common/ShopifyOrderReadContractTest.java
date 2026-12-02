@@ -71,6 +71,28 @@ class ShopifyOrderReadContractTest {
   }
 
   @Test
+  void fulfillmentLocationAndShippedSkusAreOptionalOnSingleOrderReads() {
+    var http = mock(UpstreamHttp.class);
+    var data = order(List.of(line(1)), false, null);
+    data.put("fulfillments", List.of(JsonUtils.obj("status", "SUCCESS", "location",
+        JsonUtils.obj("name", "Fixture", "address", JsonUtils.obj("countryCode", "CN")))));
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(response(data));
+    var adapter = adapter(http);
+    get(adapter);
+    var request = params();
+    request.put("include_fulfillment_origin", true);
+    var answer = JsonUtils.map(adapter.invoke(operation("orders.get"), request, "fixture"));
+    var captor = ArgumentCaptor.forClass(Map.class);
+    verify(http, times(2)).object(anyString(), anyString(), anyMap(), captor.capture());
+    assertFalse(JsonUtils.map(captor.getAllValues().getFirst().get("variables")).containsKey("withOrigin"));
+    assertEquals(true, JsonUtils.map(captor.getAllValues().getLast().get("variables")).get("withOrigin"));
+    String query = captor.getValue().get("query").toString();
+    assertTrue(query.contains("location @include(if: $withOrigin)"));
+    assertTrue(query.contains("fulfillmentLineItems(first: 30) @include(if: $withOrigin)"));
+    assertEquals(data.get("fulfillments"), JsonUtils.map(answer.get("order")).get("fulfillments"));
+  }
+
+  @Test
   void tagDeltaUsesNativeMutationsAndPreservesConcurrentTags() {
     var http = mock(UpstreamHttp.class);
     var retained = JsonUtils.obj("id", ID, "tags", List.of("from-another-app"), "updatedAt", VERSION);

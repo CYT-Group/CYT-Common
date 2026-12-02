@@ -5,7 +5,7 @@ enum ShopifyQuery {
   ORDER(
 """
 
-query Order($id: ID!) {
+query Order($id: ID!, $withOrigin: Boolean! = false) {
   order(id: $id) {
     id name createdAt updatedAt note tags email
     displayFinancialStatus displayFulfillmentStatus cancelReason cancelledAt
@@ -14,7 +14,13 @@ query Order($id: ID!) {
     totalReceivedSet { presentmentMoney { amount currencyCode } }
     totalRefundedSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
     customer { id displayName email }
-    fulfillments(first: 10) { id status trackingInfo { number company url } }
+    fulfillments(first: 10) {
+      id status trackingInfo { number company url }
+      location @include(if: $withOrigin) { id name address { countryCode } }
+      fulfillmentLineItems(first: 30) @include(if: $withOrigin) {
+        nodes { quantity lineItem { id sku } } pageInfo { hasNextPage }
+      }
+    }
     shippingAddress { name address1 address2 city province zip countryCodeV2 phone }
     lineItems(first: 50) { edges { node {
       id title quantity sku

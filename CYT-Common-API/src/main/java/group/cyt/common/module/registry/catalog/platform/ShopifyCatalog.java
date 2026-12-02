@@ -455,6 +455,9 @@ public final class ShopifyCatalog implements PlatformCatalog {
                 false,
                 "properties",
                 object(
+                    "include_fulfillment_origin",
+                    object("type", "boolean", "default", false,
+                        "description", "读取单笔订单实际履约地点和已发商品明细"),
                     "store",
                     object(
                         "anyOf",
