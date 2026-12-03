@@ -220,6 +220,23 @@ class ShopifyRefundDispatchTest {
   }
 
   @Test
+  void ordinaryRefundRejectsStoreCreditAndExplicitOriginalKeepsTheOldIdempotencyHash() {
+    String operation = TestWritePolicy.SHOPIFY_REFUND_CREATE;
+    var params = JsonUtils.obj("store", "fixture.myshopify.com", "order_id", "gid://shopify/Order/1",
+        "amount", "54.48", "confirm", true, "refund_target", "store_credit");
+    assertEquals(403, assertThrows(GatewayException.class,
+        () -> gateway.execute("cs", operation, params, "fixture-direct", null)).status);
+    assertEquals(0, store.count("SELECT COUNT(*) FROM gateway_idempotency"));
+    verify(adapters, never()).invoke(any(), anyMap(), anyString());
+    params.remove("refund_target");
+    gateway.execute("cs", operation, params, "fixture-direct", null);
+    params.put("refund_target", "original");
+    var replay = gateway.execute("cs", operation, params, "fixture-direct", null);
+    assertEquals(true, JsonUtils.at(replay, "meta.idempotent_replay"));
+    verify(adapters, times(1)).invoke(any(), anyMap(), eq("cs"));
+  }
+
+  @Test
   void liveRefundRejectsOtherKeysStoresAndOperationsBeforeAnyDispatch() {
     var system = TestWritePolicy.CS_LIVE_REFUND_SYSTEM;
     var operation = TestWritePolicy.SHOPIFY_REFUND_CREATE;

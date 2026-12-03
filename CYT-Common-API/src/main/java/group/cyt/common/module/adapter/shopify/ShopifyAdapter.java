@@ -533,14 +533,61 @@ public class ShopifyAdapter implements PlatformAdapter {
   private Object liveRefund(Client c, Map<String, Object> p) {
     var payment = new ShopifyRefundMethods((query, variables) -> graphql(c, query, variables));
     var plan = new LinkedHashMap<>(p);
+    String target = JsonUtils.str(p, "refund_target", "original");
+    plan.put("target", target);
     var quote = payment.quote(plan);
     if (!Objects.equals(quote.get("order_id"), p.get("order_id")))
       throw GatewayException.invalid("Shopify 返回的订单与申请退款订单不一致");
     if (!Objects.equals(quote.get("currency"), quote.get("shop_currency")))
       throw GatewayException.invalid("订单页退款仅支持支付币种与店铺币种一致的订单");
+    boolean credit = "store_credit".equals(target);
+    if (credit && new BigDecimal(JsonUtils.str(quote, "bonus_credit_amount")).signum() > 0)
+      throw GatewayException.invalid("店铺余额退款不能超过订单当前可退余额");
     plan.put("currency", quote.get("currency"));
     plan.put("quote_hash", quote.get("quote_hash"));
-    return payment.execute(plan);
+    var result = payment.execute(plan);
+    if (credit && !confirmedStoreCredit(result, quote))
+      throw new GatewayException(502, "upstream_error", "Shopify 店铺余额退款结果待核对", false);
+    result.put("refund_target", target);
+    return result;
+  }
+
+  private static boolean confirmedStoreCredit(
+      Map<String, Object> result, Map<String, Object> quote) {
+    var refund = JsonUtils.map(result.get("refund"));
+    String currency = JsonUtils.str(quote, "currency");
+    if (!Objects.equals(JsonUtils.at(result, "order.id"), quote.get("order_id"))
+        || !JsonUtils.str(refund, "id").matches("gid://shopify/Refund/[0-9]+"))
+      return false;
+    try {
+      var expected = new BigDecimal(JsonUtils.str(quote, "amount"));
+      var total = creditMoney(refund.get("totalRefundedSet"), currency);
+      if (total == null || total.compareTo(expected) != 0) return false;
+      BigDecimal credited = BigDecimal.ZERO;
+      for (Object item : JsonUtils.list(JsonUtils.at(refund, "transactions.nodes"))) {
+        var transaction = JsonUtils.map(item);
+        if (!"shopify_store_credit".equals(transaction.get("gateway"))
+            || !"REFUND".equals(transaction.get("kind"))
+            || !"SUCCESS".equals(transaction.get("status")))
+          return false;
+        var amount = creditMoney(transaction.get("amountSet"), currency);
+        if (amount == null || amount.signum() <= 0) return false;
+        credited = credited.add(amount);
+      }
+      return credited.compareTo(expected) == 0;
+    } catch (NumberFormatException e) {
+      return false;
+    }
+  }
+
+  private static BigDecimal creditMoney(Object moneyBag, String currency) {
+    var money = JsonUtils.map(moneyBag);
+    var presentment = JsonUtils.map(money.get("presentmentMoney"));
+    var shop = JsonUtils.map(money.get("shopMoney"));
+    if (!currency.equals(presentment.get("currencyCode")) || !currency.equals(shop.get("currencyCode")))
+      return null;
+    var amount = new BigDecimal(JsonUtils.str(presentment, "amount"));
+    return amount.compareTo(new BigDecimal(JsonUtils.str(shop, "amount"))) == 0 ? amount : null;
   }
 
   private Object refund(Client c, Map<String, Object> p) {

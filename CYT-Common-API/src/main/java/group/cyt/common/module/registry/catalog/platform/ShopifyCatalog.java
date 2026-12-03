@@ -1196,6 +1196,16 @@ public final class ShopifyCatalog implements PlatformCatalog {
                         "调用方订单金额币种，提供时必须与 Shopify 订单币种一致",
                         "title",
                         "Currency"),
+                    "refund_target",
+                    object(
+                        "type",
+                        "string",
+                        "enum",
+                        array("original", "store_credit"),
+                        "description",
+                        "默认原路退款；正式客服订单退款可选退至订单客户的 Shopify 店铺余额",
+                        "title",
+                        "Refund Target"),
                     "note",
                     object(
                         "anyOf",

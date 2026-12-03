@@ -19,7 +19,9 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ShopifyRefundMethodsTest {
   @Test
@@ -272,6 +274,93 @@ class ShopifyRefundMethodsTest {
     assertEquals("not_configured", failure.type);
     verify(credentials, never()).required(eq("SHOPIFY_ACCESS_TOKEN"), anyString());
     verifyNoInteractions(http);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      "54.48, shopify_store_credit, SUCCESS, 54.48, true",
+      "93.97, shopify_store_credit, SUCCESS, 93.97, true",
+      "54.48, shopify_store_credit, PENDING, 54.48, false",
+      "54.48, shopify_payments, SUCCESS, 54.48, false",
+      "54.48, shopify_store_credit, SUCCESS, 54.47, false"
+  })
+  void dedicatedOrderCreditSendsOnlyTheCreditMethodAndConfirmsTheActualOutcome(
+      String amount, String gateway, String status, String observed, boolean confirmed) throws Exception {
+    var order = directRefundOrder();
+    var receipt = JsonUtils.obj(
+        "order", Map.of("id", order.get("id")),
+        "refund", JsonUtils.obj("id", "gid://shopify/Refund/8", "totalRefundedSet", usd(observed),
+            "transactions", Map.of("nodes", List.of(JsonUtils.obj(
+                "id", "gid://shopify/OrderTransaction/10", "gateway", gateway,
+                "kind", "REFUND", "status", status, "amountSet", usd(observed))))),
+        "userErrors", List.of());
+    var input = new AtomicReference<Map<String, Object>>();
+    var http = liveCreditHttp(order, receipt, input);
+    var shopify = adapter(http, mock(TestWritePolicy.class));
+    var registry = new OperationRegistry(mock(GatewayStore.class));
+    var op = registry.get("shopify.refunds.create");
+    var params = registry.validate(op, creditParams(order, amount));
+    if (confirmed) {
+      var result = JsonUtils.map(shopify.invokeCsOrderWriteback(
+          op, params, TestWritePolicy.CS_LIVE_REFUND_SYSTEM));
+      assertEquals("store_credit", result.get("refund_target"));
+      assertEquals("gid://shopify/Refund/8", JsonUtils.at(result, "refund.id"));
+    } else {
+      assertEquals(502, assertThrows(GatewayException.class, () -> shopify.invokeCsOrderWriteback(
+          op, params, TestWritePolicy.CS_LIVE_REFUND_SYSTEM)).status);
+    }
+    var payload = input.get();
+    assertEquals(order.get("id"), payload.get("orderId"));
+    assertEquals("USD", JsonUtils.at(payload, "refundMethods.0.storeCreditRefund.amount.currencyCode"));
+    assertEquals(amount, JsonUtils.at(payload, "refundMethods.0.storeCreditRefund.amount.amount"));
+    assertFalse(payload.containsKey("transactions"));
+    assertFalse(payload.containsKey("allowOverRefunding"));
+    assertFalse(payload.containsKey("refundLineItems"));
+    verify(http, times(4)).object(eq("POST"), anyString(), anyMap(), anyMap());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void dedicatedOrderCreditRejectsMissingCustomerOrAmountAboveRemaining(
+      boolean missingCustomer) throws Exception {
+    var order = directRefundOrder();
+    if (missingCustomer) order.remove("customer");
+    order.put("totalRefundedSet", usd("10.00"));
+    var input = new AtomicReference<Map<String, Object>>();
+    var http = liveCreditHttp(order, Map.of(), input);
+    var shopify = adapter(http, mock(TestWritePolicy.class));
+    var registry = new OperationRegistry(mock(GatewayStore.class));
+    var op = registry.get("shopify.refunds.create");
+    var params = registry.validate(op, creditParams(order, missingCustomer ? "54.48" : "90.00"));
+    assertEquals(422, assertThrows(GatewayException.class, () -> shopify.invokeCsOrderWriteback(
+        op, params, TestWritePolicy.CS_LIVE_REFUND_SYSTEM)).status);
+    assertNull(input.get());
+    verify(http, times(2)).object(eq("POST"), anyString(), anyMap(), anyMap());
+  }
+
+  private static Map<String, Object> creditParams(Map<String, Object> order, String amount) {
+    return JsonUtils.obj("store", "fixture.myshopify.com", "order_id", order.get("id"),
+        "amount", amount, "currency", "USD", "confirm", true, "refund_target", "store_credit",
+        "idempotency_key", "fixture-credit-refund");
+  }
+
+  private static UpstreamHttp liveCreditHttp(Map<String, Object> order, Map<String, Object> receipt,
+      AtomicReference<Map<String, Object>> input) {
+    var http = mock(UpstreamHttp.class);
+    when(http.object(eq("POST"), anyString(), anyMap(), anyMap()))
+        .thenAnswer(call -> {
+          var body = JsonUtils.map(call.getArgument(3));
+          var query = JsonUtils.str(body, "query");
+          if (query.contains("currentAppInstallation"))
+            return JsonUtils.obj("data", JsonUtils.obj(
+                "shop", Map.of("myshopifyDomain", "fixture.myshopify.com"),
+                "currentAppInstallation", Map.of("accessScopes", List.of(Map.of("handle", "write_orders")))));
+          if (query.contains("query RefundPaymentContext")) return Map.of("data", Map.of("order", order));
+          assertTrue(query.contains("@idempotent(key: \"fixture-credit-refund\")"));
+          input.set(JsonUtils.map(JsonUtils.at(body, "variables.input")));
+          return Map.of("data", Map.of("refundCreate", receipt));
+        });
+    return http;
   }
 
   @Test

@@ -141,6 +141,11 @@ public class GatewayExecutor {
                   AuthenticationService.authenticatedApiKeyId());
         default -> false;
       };
+      if (TestWritePolicy.SHOPIFY_REFUND_CREATE.equals(key)) {
+        if ("original".equals(validated.get("refund_target"))) validated.remove("refund_target");
+        if ("store_credit".equals(validated.get("refund_target")) && !csOrderWriteback)
+          throw GatewayException.forbidden("订单店铺余额退款需要 CS 正式退款专用调用密钥");
+      }
       if (op.rawBinary() && source == null)
         throw GatewayException.invalid("此操作只支持 PUT 原始文件流，不能通过 JSON、批量或管理 JSON 调试调用");
       if (source != null) source.prepare();
