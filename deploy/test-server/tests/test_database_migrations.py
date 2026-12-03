@@ -108,6 +108,23 @@ class MigrationPolicyTests(unittest.TestCase):
         self.assertEqual('fixture=password', environment['FLYWAY_PASSWORD'])
         self.assertEqual(['docker', 'inspect', 'test-db'], run.call_args.args[0])
 
+    def test_external_migration_uses_the_resolved_test_app_connection(self):
+        config = {'services': {'app': {'environment': {
+            'ENV': 'test', 'POSTGRES_URL': 'jdbc:postgresql://cloud.internal:5432/cyt_common',
+            'POSTGRES_USERNAME': 'common_test', 'POSTGRES_PASSWORD': 'fixture=external',
+        }}}}
+        self.write('V20261112_001__change.sql')
+        with patch('sys.stdin', io.StringIO(json.dumps(config))), patch('subprocess.run') as run:
+            MODULE['main'](['--root', str(self.directory), '--migrations-dir', str(self.directory),
+                            '--external-compose-stdin', 'info'])
+        run.assert_called_once()
+        command = run.call_args.args[0]
+        self.assertEqual('host', command[command.index('--network') + 1])
+        self.assertEqual('info', command[-1])
+        self.assertEqual(config['services']['app']['environment']['POSTGRES_URL'],
+                         run.call_args.kwargs['env']['FLYWAY_URL'])
+        self.assertNotIn('fixture=external', command)
+
     def test_stopped_database_and_unsafe_database_name_are_rejected(self):
         for result in [self.inspect_result(running=False), self.inspect_result(database='other?schema=public')]:
             with self.subTest(result=result.stdout), patch('subprocess.run', return_value=result):

@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+from urllib.parse import urlsplit
 
 
 FLYWAY_IMAGE = 'flyway/flyway:11.20.2-alpine'
@@ -95,10 +97,30 @@ def database_environment(container):
     }
 
 
+def external_database_environment(stream):
+    """Read the resolved app configuration without logging it."""
+    try:
+        config = json.load(stream)['services']['app']['environment']
+        url = config['POSTGRES_URL']
+        user = config['POSTGRES_USERNAME']
+        password = config['POSTGRES_PASSWORD']
+        if config['ENV'] != 'test' or not url.startswith('jdbc:postgresql://'):
+            raise ValueError
+        endpoint = urlsplit(url.removeprefix('jdbc:'))
+        if (not endpoint.hostname or endpoint.hostname == 'db' or endpoint.username
+                or not re.fullmatch(r'/[A-Za-z0-9_]+', endpoint.path)
+                or endpoint.port == 0 or not user or not password):
+            raise ValueError
+    except (KeyError, TypeError, AttributeError, ValueError):
+        raise ValueError('Common 外部 PostgreSQL 测试配置无效') from None
+    return {'FLYWAY_URL': url, 'FLYWAY_USER': user, 'FLYWAY_PASSWORD': password}
+
+
 def flyway_command(container, directory, image, command):
     if command not in ('migrate', 'info', 'validate'):
         raise ValueError('只允许 migrate、info、validate；不提供 clean、repair 或 baseline')
-    args = ['docker', 'run', '--rm', '--network', 'container:' + container,
+    network = 'container:' + container if container else 'host'
+    args = ['docker', 'run', '--rm', '--network', network,
             '--volume', str(Path(directory).resolve()) + ':/flyway/sql:ro']
     for key in ('FLYWAY_URL', 'FLYWAY_USER', 'FLYWAY_PASSWORD'):
         # Only variable names enter argv; credentials stay in the child environment.
@@ -110,8 +132,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--migrations-dir', type=Path)
-    parser.add_argument('--database-container', default=os.environ.get(
+    database = parser.add_mutually_exclusive_group()
+    database.add_argument('--database-container', default=os.environ.get(
         'COMMON_DATABASE_CONTAINER', 'cyt-common-java-db'))
+    database.add_argument('--external-compose-stdin', action='store_true')
     parser.add_argument('command', nargs='?', default='migrate', choices=COMMANDS)
     args = parser.parse_args(argv)
     directory = args.migrations_dir or args.root / MIGRATION_PATH
@@ -122,9 +146,14 @@ def main(argv=None):
     # A CI worker's unrelated FLYWAY_TARGET/SCHEMAS/etc must not alter the release.
     environment = {key: value for key, value in os.environ.items()
                    if not key.upper().startswith('FLYWAY_')}
-    environment.update(database_environment(args.database_container))
+    container = args.database_container
+    if args.external_compose_stdin:
+        environment.update(external_database_environment(sys.stdin))
+        container = None
+    else:
+        environment.update(database_environment(container))
     image = os.environ.get('COMMON_FLYWAY_IMAGE', FLYWAY_IMAGE)
-    subprocess.run(flyway_command(args.database_container, directory, image, args.command),
+    subprocess.run(flyway_command(container, directory, image, args.command),
                    env=environment, check=True)
 
 

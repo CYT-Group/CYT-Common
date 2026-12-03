@@ -119,6 +119,7 @@ case "${1:-}" in
   push) event='image.push'; image="${2:-}" ;;
   compose)
     if [[ "$*" == *' config -q' ]]; then event='compose.validate';
+    elif [[ "$*" == *' config --format json' ]]; then event='compose.json';
     elif [[ "$*" == *' config --environment' ]]; then event='compose.environment';
     elif [[ "$*" == *' up '* && "${@: -1}" == 'db' ]]; then event='database.wait';
     elif [[ "$*" == *' pull app' ]]; then event='application.pull';
@@ -132,6 +133,9 @@ esac
 printf '%s\\t%s\\t%s; APP_PORT=%s; COMPOSE_PROFILES=%s; CORS_ALLOW_ORIGINS=%s\\n' "$event" "$image" "$*" "${APP_PORT:-}" "${COMPOSE_PROFILES:-}" "${CORS_ALLOW_ORIGINS:-}" >> "$RELEASE_TEST_EVENTS"
 if [[ "$event" == 'compose.unexpected' || "$event" == 'docker.other' ]]; then exit 94; fi
 if [[ "$event" == 'database.select' ]]; then printf '%s\\n' "$RELEASE_TEST_DATABASE_ID"; fi
+if [[ "$event" == 'compose.json' ]]; then
+  printf '%s\\n' '{"services":{"app":{"environment":{"ENV":"test","POSTGRES_URL":"jdbc:postgresql://cloud.invalid:5432/cyt_common","POSTGRES_USERNAME":"cloud_test","POSTGRES_PASSWORD":"fixture-cloud-password"}}}}'
+fi
 if [[ "$event" == 'application.port' ]]; then printf '%s\\n' "${RELEASE_TEST_PUBLISHED_BINDING:-0.0.0.0:${APP_PORT:-8088}}"; fi
 if [[ "$event" == 'compose.environment' ]]; then
   printf 'POSTGRES_PASSWORD=fixture-hidden-from-public-check-log\\nPUBLIC_BASE_URL=%s\\n' "${RELEASE_TEST_PUBLIC_BASE_URL:-}"
@@ -147,8 +151,9 @@ case "${1:-}" in
   *migrate-database.py)
     operation="${@: -1}"
     printf 'migration.%s\\t%s\\t%s; DATABASE_CONTAINER=%s\\n' "$operation" "${COMMON_JAVA_IMAGE:-}" "$*" "${COMMON_DATABASE_CONTAINER:-}" >> "$RELEASE_TEST_EVENTS"
+    if [[ " $* " == *' --external-compose-stdin '* ]]; then cat >/dev/null; fi
     if [[ "$operation" == 'migrate' ]]; then exit "${RELEASE_TEST_MIGRATION_EXIT:-0}"; fi
-    if [[ "$operation" != 'lint' ]]; then exit 95; fi
+    if [[ "$operation" != 'lint' && "$operation" != 'info' ]]; then exit 95; fi
     ;;
   *verify-frontend.py)
     printf 'frontend.verify\\t%s\\t%s\\n' "${COMMON_JAVA_IMAGE:-}" "$*" >> "$RELEASE_TEST_EVENTS"
@@ -265,6 +270,50 @@ esac
         self.success(self.run_release('redeploy.sh', 'prepare'))
         self.assertEqual(['compose.validate', 'database.wait'], self.names())
         self.assertEqual(self.original_environment, self.environment_file.read_text(encoding='utf-8'))
+
+    def external_environment(self):
+        config = self.original_environment.replace('POSTGRES_PASSWORD=fixture-db-password\n', '')
+        return config + (
+            'COMMON_TEST_POSTGRES_URL=jdbc:postgresql://cloud.invalid:5432/cyt_common\n'
+            'COMMON_TEST_POSTGRES_USERNAME=cloud_test\n'
+            'COMMON_TEST_POSTGRES_PASSWORD=fixture-cloud-password\n'
+        )
+
+    def test_external_release_uses_cloud_flyway_without_starting_local_database(self):
+        self.environment_file.write_text(self.external_environment(), encoding='utf-8')
+        result = self.run_release(PUBLIC_BASE_URL='')
+        self.success(result)
+        names = self.names()
+        self.assertNotIn('database.wait', names)
+        self.assertNotIn('database.select', names)
+        self.assertLess(names.index('compose.json'), names.index('migration.migrate'))
+        self.assertLess(names.index('migration.migrate'), names.index('application.replace'))
+        migrate = next(e[2] for e in self.events() if e[0] == 'migration.migrate')
+        self.assertIn('--external-compose-stdin', migrate)
+        self.assertNotIn('fixture-cloud-password', result.stdout + result.stderr)
+
+    def test_cloud_prepare_only_checks_the_external_database(self):
+        config = self.external_environment()
+        self.environment_file.write_text(config, encoding='utf-8')
+        self.success(self.run_release('redeploy.sh', 'prepare'))
+        self.assertEqual(['compose.validate', 'compose.json', 'migration.info'], self.names())
+        self.assertEqual(config, self.environment_file.read_text(encoding='utf-8'))
+
+    def test_external_failure_preserves_active_compose_and_does_not_fall_back(self):
+        self.environment_file.write_text(self.external_environment(), encoding='utf-8')
+        result = self.run_release('redeploy.sh', RELEASE_TEST_MIGRATION_EXIT='17')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(['compose.validate', 'compose.json', 'migration.migrate'], self.names())
+        self.assertEqual(self.old_compose, (self.compose / 'docker-compose.yml').read_bytes())
+
+    def test_empty_external_url_cannot_fall_back_even_with_local_credentials(self):
+        self.environment_file.write_text(
+            self.original_environment + 'COMMON_TEST_POSTGRES_URL=\n', encoding='utf-8')
+        result = self.run_release('redeploy.sh')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('COMMON_TEST_POSTGRES_URL', result.stderr)
+        self.assertEqual([], self.names())
+        self.assertEqual(self.old_compose, (self.compose / 'docker-compose.yml').read_bytes())
 
     def test_existing_environment_is_preserved_and_never_executed_as_shell(self):
         marker = self.root / 'dotenv-was-executed'

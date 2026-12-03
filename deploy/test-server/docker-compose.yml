@@ -3,7 +3,7 @@
 # 🔴 与旧的 cyt-common-api 完全隔离：镜像名、容器名、编排目录、端口、数据库卷全是新的。
 #    旧服务在 /opt/1panel/docker/compose/common-api，8085 端口，跑的是 Python 网关，不要动。
 #
-# 两个容器：db（专用 PostgreSQL 17）+ app（Spring Boot 单 JAR，前端静态资源已打进 JAR）。
+# app 使用配置的外部 PostgreSQL，本地安装可使用 db 服务。
 # 浏览器只访问 app 的 8088，同源提供 /admin/api、/integrations 与页面。
 #
 # 发布脚本等待 PostgreSQL 并执行 Flyway，随后启动应用。
@@ -17,7 +17,7 @@ services:
       TZ: Asia/Shanghai
       POSTGRES_DB: ${POSTGRES_DATABASE:-cyt_common}
       POSTGRES_USER: ${POSTGRES_USERNAME:-cyt_gateway}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 里配置新的 POSTGRES_PASSWORD；原 MySQL 数据需单独迁移}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
     command: ["postgres", "-c", "timezone=UTC"]
     volumes:
@@ -44,10 +44,10 @@ services:
       ENV: ${APP_ENV:-test}
       SPRING_PROFILES_ACTIVE: prod
       SPRING_FLYWAY_ENABLED: "false"
-      # ── 数据库（走 compose 内网服务名 db，不经过宿主机）──
-      POSTGRES_URL: "jdbc:postgresql://db:5432/${POSTGRES_DATABASE:-cyt_common}"
-      POSTGRES_USERNAME: ${POSTGRES_USERNAME:-cyt_gateway}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 里配置 POSTGRES_PASSWORD}
+      # 本地开发沿用 Compose DB，测试服可通过 .env 指定外部 PostgreSQL。
+      POSTGRES_URL: "${COMMON_TEST_POSTGRES_URL:-jdbc:postgresql://db:5432/${POSTGRES_DATABASE:-cyt_common}}"
+      POSTGRES_USERNAME: ${COMMON_TEST_POSTGRES_USERNAME:-${POSTGRES_USERNAME:-cyt_gateway}}
+      POSTGRES_PASSWORD: ${COMMON_TEST_POSTGRES_PASSWORD:-${POSTGRES_PASSWORD:-}}
       CORS_ALLOW_ORIGINS: "${CORS_ALLOW_ORIGINS:-http://localhost:8190,http://127.0.0.1:8190}"
       # ── 测试服行为：模拟上游，空库可初始化演示数据 ──
       # 两个开关都由 .env 决定：切到真上游时 MOCK_ALL=false，调用方沿用 X-System-Id 免密钥时 GATEWAY_DEV_MODE=true

@@ -77,26 +77,52 @@ PY_INIT_ENV
   echo "==> 已生成测试服 .env，后台密码保存在文件中"
 fi
 
-if ! "${SUDO[@]}" grep -Eq '^[[:blank:]]*(export[[:blank:]]+)?POSTGRES_PASSWORD[[:blank:]]*[:=][[:blank:]]*[^[:space:]#]' "$ENV_FILE"; then
+env_assignment() {
+  local name="$1"
+  local suffix="${2:-}"
+  "${SUDO[@]}" grep -Eq "^[[:blank:]]*(export[[:blank:]]+)?$name[[:blank:]]*[:=]$suffix" "$ENV_FILE"
+}
+
+required_value='[[:blank:]]*[^[:space:]#]'
+external_database=false
+if env_assignment COMMON_TEST_POSTGRES_URL; then
+  external_database=true
+  for key in COMMON_TEST_POSTGRES_URL COMMON_TEST_POSTGRES_USERNAME COMMON_TEST_POSTGRES_PASSWORD; do
+    if ! env_assignment "$key" "$required_value"; then
+      echo "ERROR: 外部 PostgreSQL 配置缺少 $key" >&2; exit 2
+    fi
+  done
+elif ! env_assignment POSTGRES_PASSWORD "$required_value"; then
   echo "ERROR: 缺少 POSTGRES_PASSWORD，请先配置 PostgreSQL 并核对数据迁移" >&2
   exit 2
 fi
 compose "$SOURCE_COMPOSE" config -q
-"${SUDO[@]}" cp -- "$SOURCE_COMPOSE" "$COMPOSE_FILE"
 
-echo "==> 启动 PostgreSQL 并等待就绪"
-compose "$COMPOSE_FILE" up -d --wait --wait-timeout "$WAIT_SECONDS" db
-[[ "$MODE" != prepare ]] || exit 0
-
-database_id="$(compose "$COMPOSE_FILE" ps -q db)"
-[[ "$database_id" =~ ^[0-9a-f]{12,64}$ ]] || {
-  echo "ERROR: 无法确定本次 Compose 的唯一 PostgreSQL 容器" >&2; exit 2;
+flyway() {
+  "${SUDO[@]}" env "${COMPOSE_OVERRIDES[@]}" \
+    COMMON_FLYWAY_IMAGE="${COMMON_FLYWAY_IMAGE:-flyway/flyway:11.20.2-alpine}" \
+    COMMON_DATABASE_CONTAINER="${database_id:-}" \
+    bash "$SRC_DIR/deploy/test-server/db-upgrade.sh" "$SRC_DIR" "$@"
 }
-"${SUDO[@]}" env "${COMPOSE_OVERRIDES[@]}" \
-  COMMON_FLYWAY_IMAGE="${COMMON_FLYWAY_IMAGE:-flyway/flyway:11.20.2-alpine}" \
-  COMMON_DATABASE_CONTAINER="$database_id" \
-  bash "$SRC_DIR/deploy/test-server/db-upgrade.sh" "$SRC_DIR" --database-container "$database_id" migrate
-[[ "$MODE" != migrate ]] || exit 0
+if [[ "$external_database" == true ]]; then
+  echo "==> 使用测试服配置的外部 PostgreSQL"
+  flyway_action=migrate
+  if [[ "$MODE" == prepare ]]; then flyway_action=info; fi
+  compose "$SOURCE_COMPOSE" config --format json | flyway --external-compose-stdin "$flyway_action"
+  "${SUDO[@]}" cp -- "$SOURCE_COMPOSE" "$COMPOSE_FILE"
+else
+  "${SUDO[@]}" cp -- "$SOURCE_COMPOSE" "$COMPOSE_FILE"
+  echo "==> 启动 PostgreSQL 并等待就绪"
+  compose "$COMPOSE_FILE" up -d --wait --wait-timeout "$WAIT_SECONDS" db
+  [[ "$MODE" != prepare ]] || exit 0
+
+  database_id="$(compose "$COMPOSE_FILE" ps -q db)"
+  [[ "$database_id" =~ ^[0-9a-f]{12,64}$ ]] || {
+    echo "ERROR: 无法确定本次 Compose 的唯一 PostgreSQL 容器" >&2; exit 2;
+  }
+  flyway --database-container "$database_id" migrate
+fi
+[[ "$MODE" == deploy ]] || exit 0
 
 echo "==> 拉取并更新应用"
 compose "$COMPOSE_FILE" pull app

@@ -1,8 +1,10 @@
 # Java 网关 PostgreSQL 测试服
 
-测试编排使用专用 PostgreSQL 17、新卷 `common_java_postgres` 和 Java 网关。原 Python 服务与原 MySQL 卷保持独立；不会自动复制旧业务数据。
+测试编排支持外部 PostgreSQL 和使用 `common_java_postgres` 卷的本地 PostgreSQL 17。
 
-1. 首先备份原库。已有 MySQL 部署需要先准备独立 PG 库并完成数据核对，再安排切换。
+已迁到腾讯云的测试服在编排目录的 `.env` 中配置 `COMMON_TEST_POSTGRES_URL`、`COMMON_TEST_POSTGRES_USERNAME` 和 `COMMON_TEST_POSTGRES_PASSWORD`。Flyway 和应用使用同一份解析后的数据库配置。云库连接或迁移失败会中止发布。只使用云库的测试服将旧库凭据保存在独立的回退备份中，发版 `.env` 仅保留云库凭据。
+
+1. 本地安装先备份原库。已有 MySQL 部署需要先准备独立 PG 库并完成数据核对，再安排切换。
 2. 参考 `.env.example` 配置 `POSTGRES_DATABASE`、`POSTGRES_USERNAME`、`POSTGRES_PASSWORD` 及现有管理密码、JWT 和凭据主密钥。保留原环境标识与主密钥。
 3. 首次初始化可用 `db-init.sh` 启动 PostgreSQL 并执行 Flyway。只需准备编排并等待数据库时，使用 `redeploy.sh <源码根目录> prepare`。
 4. 正常发布时，`ci-build.sh` 按协议 1 校验 SQL、构建推送候选镜像，再由 `redeploy.sh` 等待 PostgreSQL、执行 Flyway 并更新应用。测试编排关闭应用启动期 Flyway。
