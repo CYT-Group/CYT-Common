@@ -8,6 +8,9 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class TestWritePolicy {
+  public static final String CS_LIVE_REFUND_SYSTEM = "cs_kiiboom_refund";
+  public static final String SHOPIFY_REFUND_CREATE = "shopify.refunds.create";
+
   /**
    * A platform not listed here derives {@code GATEWAY_TEST_<PLATFORM>_ACCOUNTS}. The explicit
    * entries exist because one shared fallback variable is a trap: the Python gateway chose the list
@@ -50,6 +53,23 @@ public class TestWritePolicy {
         || apiKeyId.isBlank()
         || !apiKeyId.equals(settings.get("GATEWAY_CS_SHOPIFY_ORDER_CANCEL_KEY_ID")))
       throw GatewayException.forbidden("正式 Shopify 取消订单需要 CS 指定调用密钥");
+    return true;
+  }
+
+  public boolean authorizeCsLiveRefund(
+      String system, String operation, String store, String apiKeyId) {
+    boolean refund = SHOPIFY_REFUND_CREATE.equals(operation);
+    boolean enabledStore = refund && !store.isBlank() && settings.production()
+        && settings.csv("GATEWAY_CS_SHOPIFY_LIVE_REFUND_STORES", "").stream()
+            .anyMatch(store::equalsIgnoreCase);
+    boolean dedicatedCaller = CS_LIVE_REFUND_SYSTEM.equals(system);
+    if (!dedicatedCaller && !enabledStore) return false;
+    if (!dedicatedCaller
+        || apiKeyId.isBlank()
+        || !apiKeyId.equals(settings.get("GATEWAY_CS_SHOPIFY_LIVE_REFUND_KEY_ID")))
+      throw GatewayException.forbidden("正式 Shopify 退款需要 CS 专用调用密钥");
+    if (!enabledStore)
+      throw GatewayException.forbidden("此凭据仅允许对已授权正式店铺发起 Shopify 退款");
     return true;
   }
 

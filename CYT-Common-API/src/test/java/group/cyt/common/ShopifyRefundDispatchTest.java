@@ -3,10 +3,13 @@ package group.cyt.common;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import group.cyt.common.core.config.GatewaySettings;
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.AdapterDispatcher;
+import group.cyt.common.module.adapter.support.TestWritePolicy;
+import group.cyt.common.module.auth.service.AuthenticationService;
 import group.cyt.common.module.gateway.service.CallLogService;
 import group.cyt.common.module.gateway.service.GatewayExecutor;
 import group.cyt.common.module.grant.service.AuthorizationService;
@@ -19,6 +22,10 @@ import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 /** A real isolated JDBC journal, with mocked upstreams: never issues financial writes. */
 class ShopifyRefundDispatchTest {
@@ -86,6 +93,10 @@ class ShopifyRefundDispatchTest {
   }
 
   GatewayExecutor newGateway() {
+    return newGateway(mock(TestWritePolicy.class));
+  }
+
+  GatewayExecutor newGateway(TestWritePolicy policy) {
     return new GatewayExecutor(
         registry,
         authorization,
@@ -93,7 +104,7 @@ class ShopifyRefundDispatchTest {
         adapters,
         store,
         mock(CallLogService.class),
-        mock(group.cyt.common.module.adapter.support.TestWritePolicy.class));
+        policy);
   }
 
   @AfterEach
@@ -206,5 +217,57 @@ class ShopifyRefundDispatchTest {
         403, assertThrows(GatewayException.class, () -> call("fixture-denied", params())).status);
     assertEquals(0, store.count("SELECT COUNT(*) FROM gateway_idempotency"));
     verify(adapters, never()).invoke(any(), anyMap(), eq("cs"));
+  }
+
+  @Test
+  void liveRefundRejectsOtherKeysStoresAndOperationsBeforeAnyDispatch() {
+    var system = TestWritePolicy.CS_LIVE_REFUND_SYSTEM;
+    var operation = TestWritePolicy.SHOPIFY_REFUND_CREATE;
+    var storeDomain = "kiiboom.myshopify.com";
+    var environment = new MockEnvironment()
+        .withProperty("ENV", "production")
+        .withProperty("GATEWAY_CS_SHOPIFY_LIVE_REFUND_STORES", storeDomain)
+        .withProperty("GATEWAY_CS_SHOPIFY_LIVE_REFUND_KEY_ID", "17");
+    gateway.close();
+    gateway = newGateway(new TestWritePolicy(new GatewaySettings(environment)));
+    jdbc.update("INSERT INTO gateway_system VALUES(?,true)", system);
+    when(authorization.check(eq(system), any())).thenReturn("30/min");
+    var params = Map.<String, Object>of("store", storeDomain, "order_id", "gid://shopify/Order/1",
+        "amount", "93.97", "confirm", true, "idempotency_key", "refund-1");
+    var request = new MockHttpServletRequest();
+    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    try {
+      var attribute = AuthenticationService.class.getName() + ".apiKeyId";
+      request.setAttribute(attribute, 18L);
+      assertEquals(403, assertThrows(GatewayException.class,
+          () -> gateway.execute(system, operation, params, "refund-1", null)).status);
+      request.setAttribute(attribute, 17L);
+      assertEquals(403, assertThrows(GatewayException.class,
+          () -> gateway.execute("cs", operation, params, "refund-1", null)).status);
+      var otherStore = new LinkedHashMap<>(params);
+      otherStore.put("store", "other.myshopify.com");
+      assertEquals(403, assertThrows(GatewayException.class,
+          () -> gateway.execute(system, operation, otherStore, "refund-1", null)).status);
+      assertEquals(403, assertThrows(GatewayException.class,
+          () -> gateway.execute(system, "shopify.orders.list",
+              Map.of("store", storeDomain, "limit", 1), null, null)).status);
+      environment.setProperty("ENV", "test");
+      assertEquals(403, assertThrows(GatewayException.class,
+          () -> gateway.execute(system, operation, params, "refund-1", null)).status);
+      environment.setProperty("ENV", "production");
+      assertEquals(422, assertThrows(GatewayException.class,
+          () -> gateway.execute(system, operation, Map.of("store", storeDomain,
+              "order_id", "gid://shopify/Order/1", "amount", "93.97", "confirm", false),
+              "refund-1", null)).status);
+      assertEquals(0, store.count("SELECT COUNT(*) FROM gateway_idempotency"));
+      verify(adapters, never()).invoke(any(), anyMap(), anyString());
+      verify(adapters, never()).invokeCsOrderWriteback(any(), anyMap(), anyString());
+      when(adapters.invokeCsOrderWriteback(any(), anyMap(), eq(system)))
+          .thenReturn(Map.of("refund", Map.of("id", "gid://shopify/Refund/1")));
+      assertEquals(true, gateway.execute(system, operation, params, "refund-1", null).get("ok"));
+      verify(adapters).invokeCsOrderWriteback(any(), anyMap(), eq(system));
+    } finally {
+      RequestContextHolder.resetRequestAttributes();
+    }
   }
 }

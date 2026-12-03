@@ -150,6 +150,100 @@ class ShopifyRefundMethodsTest {
     return new ShopifyAdapter(credentials, http, policy);
   }
 
+  private static Map<String, Object> usd(String amount) {
+    var money = Map.of("amount", amount, "currencyCode", "USD");
+    return JsonUtils.obj("presentmentMoney", money, "shopMoney", money);
+  }
+
+  private Map<String, Object> directRefundOrder() throws Exception {
+    var order = order();
+    order.put("presentmentCurrencyCode", "USD");
+    order.put("totalPriceSet", usd("93.97"));
+    order.put("totalReceivedSet", usd("93.97"));
+    order.put("totalRefundedSet", usd("0.00"));
+    var sale = JsonUtils.map(JsonUtils.at(order, "transactions.0"));
+    sale.put("kind", "SALE");
+    sale.put("amountSet", usd("82.11"));
+    var capture = JsonUtils.map(JsonUtils.at(order, "transactions.1"));
+    capture.put("kind", "CAPTURE");
+    capture.put("gateway", "shop_cash");
+    capture.put("amountSet", usd("11.86"));
+    var full = JsonUtils.map(order.get("full"));
+    full.replaceAll((field, value) -> field.endsWith("Set") ? usd("0.00") : value);
+    full.put("amountSet", usd("93.97"));
+    full.put("maximumRefundableSet", usd("93.97"));
+    JsonUtils.map(full.get("shipping")).replaceAll((field, value) -> usd("0.00"));
+    for (int index = 0; index < 2; index++) {
+      var payment = JsonUtils.map(JsonUtils.at(order, "transactions." + index));
+      var suggested = JsonUtils.map(JsonUtils.at(full, "suggestedTransactions." + index));
+      suggested.put("gateway", payment.get("gateway"));
+      suggested.put("parentTransaction", payment);
+      suggested.put("amountSet", payment.get("amountSet"));
+      suggested.put("maximumRefundableSet", payment.get("amountSet"));
+    }
+    return order;
+  }
+
+  @Test
+  void dedicatedOrderRefundUsesBothOriginalSameCurrencyPaymentParents() throws Exception {
+    var registry = new OperationRegistry(mock(GatewayStore.class));
+    var op = registry.get("shopify.refunds.create");
+    var http = mock(UpstreamHttp.class);
+    var order = directRefundOrder();
+    var input = new AtomicReference<Map<String, Object>>();
+    when(http.object(eq("POST"), anyString(), anyMap(), anyMap()))
+        .thenAnswer(call -> {
+          var body = JsonUtils.map(call.getArgument(3));
+          var query = JsonUtils.str(body, "query");
+          if (query.contains("currentAppInstallation"))
+            return JsonUtils.obj("data", JsonUtils.obj(
+                "shop", Map.of("myshopifyDomain", "fixture.myshopify.com"),
+                "currentAppInstallation", Map.of("accessScopes", List.of(Map.of("handle", "write_orders")))));
+          if (query.contains("query RefundPaymentContext")) return Map.of("data", Map.of("order", order));
+          assertTrue(query.contains("@idempotent(key: \"fixture-live\")"));
+          input.set(JsonUtils.map(JsonUtils.at(body, "variables.input")));
+          return JsonUtils.obj("data", JsonUtils.obj("refundCreate", JsonUtils.obj(
+              "refund", Map.of("id", "gid://shopify/Refund/8"), "userErrors", List.of())));
+        });
+    var params = JsonUtils.obj("store", "fixture.myshopify.com", "order_id", order.get("id"),
+        "amount", "93.97", "currency", "USD", "confirm", true, "idempotency_key", "fixture-live");
+    var shopify = adapter(http, mock(TestWritePolicy.class));
+    shopify.invokeCsOrderWriteback(op, registry.validate(op, params), TestWritePolicy.CS_LIVE_REFUND_SYSTEM);
+    assertEquals("USD", input.get().get("currency"));
+    assertEquals("82.11", JsonUtils.at(input.get(), "transactions.0.amount"));
+    assertEquals("11.86", JsonUtils.at(input.get(), "transactions.1.amount"));
+    assertEquals("shop_cash", JsonUtils.at(input.get(), "transactions.1.gateway"));
+
+    input.set(null);
+    params.put("currency", "EUR");
+    assertThrows(GatewayException.class,
+        () -> shopify.invokeCsOrderWriteback(op, registry.validate(op, params), TestWritePolicy.CS_LIVE_REFUND_SYSTEM));
+    assertNull(input.get());
+    params.put("currency", "USD");
+    params.put("amount", "50.00");
+    assertThrows(GatewayException.class,
+        () -> shopify.invokeCsOrderWriteback(op, registry.validate(op, params), TestWritePolicy.CS_LIVE_REFUND_SYSTEM));
+    assertNull(input.get());
+  }
+
+  @Test
+  void dedicatedRefundChecksTheUpstreamStoreBeforeReadingPayments() throws Exception {
+    var http = mock(UpstreamHttp.class);
+    when(http.object(eq("POST"), anyString(), anyMap(), anyMap())).thenReturn(
+        Map.of("data", Map.of("shop", Map.of("myshopifyDomain", "other.myshopify.com"),
+            "currentAppInstallation", Map.of("accessScopes", List.of(Map.of("handle", "write_orders"))))));
+    var registry = new OperationRegistry(mock(GatewayStore.class));
+    var op = registry.get("shopify.refunds.create");
+    var params = JsonUtils.obj("store", "fixture.myshopify.com", "order_id", "gid://shopify/Order/1",
+        "amount", "93.97", "currency", "USD", "confirm", true, "idempotency_key", "fixture-live");
+    var shopify = adapter(http, mock(TestWritePolicy.class));
+    assertEquals(403, assertThrows(GatewayException.class,
+        () -> shopify.invokeCsOrderWriteback(op, registry.validate(op, params), TestWritePolicy.CS_LIVE_REFUND_SYSTEM)).status);
+    verify(http).object(eq("POST"), anyString(), anyMap(),
+        argThat(body -> body.toString().contains("currentAppInstallation")));
+    verifyNoMoreInteractions(http);
+  }
+
   @Test
   void adapterExecutesBothOriginalPaymentParentsInEURWithoutOverRefunding() throws Exception {
     var registry = new OperationRegistry(mock(GatewayStore.class));

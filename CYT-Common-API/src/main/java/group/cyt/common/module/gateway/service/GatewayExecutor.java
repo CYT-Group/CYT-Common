@@ -125,7 +125,10 @@ public class GatewayExecutor {
         if (p.path("platform").asText().equals(platform) && !p.path("platform_quota").isNull())
           quota.consume("platform:" + platform, p.path("platform_quota").asText());
       if (!directory) validated = registry.validate(op, params);
-      boolean csOrderWriteback = switch (key) {
+      boolean csOrderWriteback = writePolicy.authorizeCsLiveRefund(
+              system, key, JsonUtils.str(validated, "store").trim(),
+              AuthenticationService.authenticatedApiKeyId())
+          || switch (key) {
         case "shopify.orders.update" -> writePolicy.authorizeCsOrderUpdate(
                   system, JsonUtils.str(validated, "store").trim(),
                   AuthenticationService.authenticatedApiKeyId());

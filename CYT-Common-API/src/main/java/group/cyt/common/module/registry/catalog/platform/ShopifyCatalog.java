@@ -1186,6 +1186,16 @@ public final class ShopifyCatalog implements PlatformCatalog {
                         "Amount",
                         "type",
                         "string"),
+                    "currency",
+                    object(
+                        "type",
+                        "string",
+                        "pattern",
+                        "^[A-Z]{3}$",
+                        "description",
+                        "调用方订单金额币种，提供时必须与 Shopify 订单币种一致",
+                        "title",
+                        "Currency"),
                     "note",
                     object(
                         "anyOf",

@@ -43,6 +43,14 @@ public class ShopifyAdapter implements PlatformAdapter {
   }
 
   public Object invokeCsOrderWriteback(OperationDefinition op, Map<String, Object> p, String system) {
+    if (TestWritePolicy.CS_LIVE_REFUND_SYSTEM.equals(system)
+        && TestWritePolicy.SHOPIFY_REFUND_CREATE.equals(op.key())) {
+      if (JsonUtils.bool(p.get("restock")))
+        throw GatewayException.invalid("订单页退款暂不支持同时退回库存");
+      if (JsonUtils.str(p, "currency").isBlank())
+        throw GatewayException.invalid("正式 Shopify 退款需要 CS 提供订单金额币种");
+      return invoke(op, p, "cs", true);
+    }
     if (!system.equals("cs")
         || !(op.key().equals("shopify.orders.update") || op.key().equals("shopify.orders.cancel")
             || (op.key().startsWith("shopify.draft_orders.") && !op.readOnly())))
@@ -82,6 +90,7 @@ public class ShopifyAdapter implements PlatformAdapter {
                 "X-Shopify-Access-Token",
                 ShopifyStoreAccess.token(credentials, http, credentialSystem, actual, false)));
     String key = op.key().substring(8);
+    boolean liveRefund = csOrderWriteback && key.equals("refunds.create");
     boolean draftsOperation = key.startsWith("draft_orders.");
     boolean draftInspection = key.equals("draft_orders.inspect");
     if (!csOrderWriteback && !op.readOnly()) {
@@ -90,7 +99,12 @@ public class ShopifyAdapter implements PlatformAdapter {
         writePolicy.requireTestDraftRecipient(JsonUtils.str(p, "email"));
     }
     if (csOrderWriteback || draftInspection || (draftsOperation && !op.readOnly())) {
-      var access = graphql(c, "{ currentAppInstallation { accessScopes { handle } } }", Map.of());
+      var access = graphql(c, liveRefund
+          ? "{ shop { myshopifyDomain } currentAppInstallation { accessScopes { handle } } }"
+          : "{ currentAppInstallation { accessScopes { handle } } }", Map.of());
+      if (liveRefund
+          && !c.store().equalsIgnoreCase(JsonUtils.str(JsonUtils.map(access.get("shop")), "myshopifyDomain")))
+        throw GatewayException.forbidden("Shopify 实际授权店铺与申请退款店铺不一致");
       var installation = JsonUtils.map(access.get("currentAppInstallation"));
       String scope = draftInspection ? "read_draft_orders"
           : (draftsOperation ? "write_draft_orders" : "write_orders");
@@ -157,7 +171,7 @@ public class ShopifyAdapter implements PlatformAdapter {
       }
       case "orders.create" -> create(c, p);
       case "orders.cancel" -> cancelOrder(c, p);
-      case "refunds.create" -> refund(c, p);
+      case "refunds.create" -> liveRefund ? liveRefund(c, p) : refund(c, p);
       case "refunds.quote" -> new ShopifyRefundMethods((q, v) -> graphql(c, q, v)).quote(p);
       case "refunds.execute_plan" ->
           new ShopifyRefundMethods((q, v) -> graphql(c, q, v)).execute(p);
@@ -514,10 +528,26 @@ public class ShopifyAdapter implements PlatformAdapter {
     return JsonUtils.obj("id", created.get("id"), "order", created, "mock", false);
   }
 
+  private Object liveRefund(Client c, Map<String, Object> p) {
+    var payment = new ShopifyRefundMethods((query, variables) -> graphql(c, query, variables));
+    var plan = new LinkedHashMap<>(p);
+    var quote = payment.quote(plan);
+    if (!Objects.equals(quote.get("order_id"), p.get("order_id")))
+      throw GatewayException.invalid("Shopify 返回的订单与申请退款订单不一致");
+    if (!Objects.equals(quote.get("currency"), quote.get("shop_currency")))
+      throw GatewayException.invalid("订单页退款仅支持支付币种与店铺币种一致的订单");
+    plan.put("currency", quote.get("currency"));
+    plan.put("quote_hash", quote.get("quote_hash"));
+    return payment.execute(plan);
+  }
+
   private Object refund(Client c, Map<String, Object> p) {
     var pre = query(c, REFUND_PREFLIGHT, JsonUtils.obj("id", p.get("order_id")));
     var order = JsonUtils.map(pre.get("order"));
     if (order.isEmpty()) throw GatewayException.missing("订单不存在");
+    if (p.containsKey("currency") && !Objects.equals(
+        p.get("currency"), JsonUtils.at(order, "totalPriceSet.shopMoney.currencyCode")))
+      throw GatewayException.invalid("退款币种与 Shopify 订单币种不一致");
     BigDecimal total = money(order, "totalPriceSet"),
         refunded = money(order, "totalRefundedSet"),
         amount = new BigDecimal(JsonUtils.str(p, "amount"));
