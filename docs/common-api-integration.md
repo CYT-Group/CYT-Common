@@ -120,6 +120,8 @@ const data = await gateway.call("docusign.templates.list", { page_size: 1 });
 
 批量拉名单沿用 `POST /integrations/wecom/directory/list` 和既有的 `wecom.directory.list` 授权。首屏传 `{"snapshot":{"page":1,"page_size":50}}`，每页最多 200 条，可在 `snapshot` 内传 `department_id` 精确筛选部门。响应的 `departments` 可用作当前系统的部门下拉选项，`total` 是筛选后的可见人数。根据 `has_more` 请求下一页，后续页可带首屏的 `version`，例如 `{"snapshot":{"page":2,"page_size":50,"version":8}}`。收到 `409 directory_snapshot_changed` 后从第一页重拉。快照成员返回姓名、原始 `userid` 和可见部门。同名成员各自返回。省略 `snapshot` 的请求沿用原实时契约，可读取部门树和已授权的详细资料。
 
+部门负责人使用独立只读授权 `portal.directory.department_leaders`，向 `POST /integrations/portal/directory/department-leaders` 发送 `{"department_ids":[12,23]}`，每次最多 100 个企微部门 ID。每个部门返回 `id`、`name`、`synced` 和 `leaders`，负责人条目含原始 `userid` 和 `name`。企微尚未提供数据时 `synced=false`，确认无人负责时 `synced=true` 且 `leaders=[]`。部门不存在或已停用时 ID 会出现在 `missing_department_ids`。批次包含超出授权范围的部门时整体返回 403。
+
 Common 使用 `PORTAL_DIRECTORY_BASE_URL` 和 `PORTAL_DIRECTORY_QUERY_TOKEN` 查询门户。门户须配置查询令牌和调用系统的部门范围。门户同步走内部实时入口，配置 `CYT_PORTAL_DIRECTORY_REFRESH_TOKEN`，其值与 Common 为同步调用系统设置的 `PORTAL_DIRECTORY_REFRESH_TOKEN_<SYSTEM>` 一致。同步沿用网关身份、操作授权和已绑定的企微应用。
 
 ## 专用业务路由

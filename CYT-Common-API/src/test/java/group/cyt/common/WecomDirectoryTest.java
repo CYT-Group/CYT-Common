@@ -94,6 +94,34 @@ class WecomDirectoryTest {
     } finally { adapter.close(); }
   }
 
+  @Test void refreshReadsDepartmentLeadersAndPreservesUnknownWhenWecomDeniesDetails() {
+    WecomAdapter adapter = adapter(true);
+    when(http.json(eq("GET"), anyString(), anyMap(), isNull(), anyDouble())).thenAnswer(call -> {
+      String url = call.getArgument(1);
+      if (url.contains("/department/list")) return JsonUtils.obj("errcode", 0, "department", List.of(
+          JsonUtils.obj("id", 1, "parentid", 0, "name", "Company", "department_leader", List.of("First_ID")),
+          JsonUtils.obj("id", 2, "parentid", 1, "name", "Finance"),
+          JsonUtils.obj("id", 3, "parentid", 1, "name", "Other"),
+          JsonUtils.obj("id", 4, "parentid", 1, "name", "Empty")));
+      if (url.contains("/department/get?id=2&")) return JsonUtils.obj("errcode", 0, "department",
+          JsonUtils.obj("id", 2, "department_leader", List.of("Zhang_A", "WANG_B", "Zhang_A")));
+      if (url.contains("/department/get?id=3&")) return JsonUtils.obj("errcode", 60011);
+      if (url.contains("/department/get?id=4&")) return JsonUtils.obj("errcode", 0, "department",
+          JsonUtils.obj("id", 4, "department_leader", List.of()));
+      if (url.contains("/user/list")) return members(1);
+      throw new AssertionError("Unexpected path");
+    });
+    try {
+      var result = JsonUtils.map(adapter.invoke(registry.get("wecom.directory.list"),
+          Map.of("include_department_leaders", true), "oa"));
+      var departments = JsonUtils.list(result.get("departments"));
+      assertEquals(List.of("First_ID"), JsonUtils.map(departments.get(0)).get("leader_userids"));
+      assertEquals(List.of("Zhang_A", "WANG_B"), JsonUtils.map(departments.get(1)).get("leader_userids"));
+      assertFalse(JsonUtils.map(departments.get(2)).containsKey("leader_userids"));
+      assertEquals(List.of(), JsonUtils.map(departments.get(3)).get("leader_userids"));
+    } finally { adapter.close(); }
+  }
+
   @Test void anyDetailFailureRejectsTheSnapshotAndPreservesRateLimitError() {
     WecomAdapter adapter = adapter(false);
     when(http.json(eq("GET"), anyString(), anyMap(), isNull(), anyDouble())).thenAnswer(call -> {

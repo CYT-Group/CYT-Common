@@ -10,6 +10,7 @@ import group.cyt.common.module.registry.model.OperationDefinition;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Component;
@@ -17,6 +18,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class PortalDirectoryAdapter implements PlatformAdapter {
   public static final String OPERATION = "portal.directory.search_users";
+  public static final String DEPARTMENT_LEADERS = "portal.directory.department_leaders";
   private static final String LIST = "wecom.directory.list";
   private static final String PATH = "/api/portal/internal/wecom-directory/";
   private final GatewaySettings settings;
@@ -35,17 +37,19 @@ public class PortalDirectoryAdapter implements PlatformAdapter {
 
   @Override public Object invoke(OperationDefinition op, Map<String, Object> params, String system) {
     boolean list = usesSnapshot(op, params);
+    boolean leaders = op.key().equals(DEPARTMENT_LEADERS);
     var snapshot = JsonUtils.map(params.get("snapshot"));
     Map<String, Object> request = list
         ? JsonUtils.obj("caller", system, "page", JsonUtils.integer(snapshot.get("page"), 1),
             "page_size", JsonUtils.integer(snapshot.get("page_size"), 50),
             "department_id", snapshot.get("department_id"), "version", snapshot.get("version"))
-        : searchRequest(params, system);
-    var response = http.quietExchange("POST", endpoint(system, list ? "list" : "search"),
+        : leaders ? JsonUtils.obj("caller", system, "department_ids", params.get("department_ids"))
+            : searchRequest(params, system);
+    var response = http.quietExchange("POST", endpoint(system, leaders ? "department-leaders" : list ? "list" : "search"),
         Map.of("Content-Type", "application/json",
             "X-Cyt-Directory-Token", credentials.required("PORTAL_DIRECTORY_QUERY_TOKEN", system)),
         JsonUtils.write(request).getBytes(StandardCharsets.UTF_8), 5);
-    if (response.status() == 403) throw forbidden(list);
+    if (response.status() == 403) throw forbidden(list || leaders);
     if (list && response.status() == 409) throw snapshotChanged();
     if (response.status() == 503) throw unavailable();
     if (response.status() / 100 != 2) throw upstream();
@@ -56,13 +60,18 @@ public class PortalDirectoryAdapter implements PlatformAdapter {
       throw upstream();
     }
     int code = JsonUtils.integer(envelope.get("code"), -1);
-    if (code == 403) throw forbidden(list);
+    if (code == 403) throw forbidden(list || leaders);
     if (list && code == 409) throw snapshotChanged();
     if (code == 503) throw unavailable();
     if (code == 422) throw GatewayException.invalid(
-        list ? "通讯录分页参数无效" : "姓名关键词须为 1–64 个字符");
+        leaders ? "请提供 1–100 个企微部门 ID" : list ? "通讯录分页参数无效" : "姓名关键词须为 1–64 个字符");
     if (code != 0) throw upstream();
     var data = JsonUtils.map(envelope.get("data"));
+    if (leaders) {
+      if (!(data.get("departments") instanceof List<?>) || !(data.get("missing_department_ids") instanceof List<?>))
+        throw upstream();
+      return data;
+    }
     if (!(data.get("users") instanceof java.util.List<?> users)
         || JsonUtils.str(data, "synced_at").isBlank())
       throw upstream();

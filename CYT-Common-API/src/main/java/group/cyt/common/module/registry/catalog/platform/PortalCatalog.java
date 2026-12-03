@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import group.cyt.common.module.registry.catalog.CapabilityReview;
 import group.cyt.common.module.registry.catalog.CatalogBuilder;
 import group.cyt.common.module.registry.catalog.PlatformCatalog;
+import group.cyt.common.module.adapter.portal.PortalDirectoryAdapter;
 import java.util.List;
 
 public final class PortalCatalog implements PlatformCatalog {
@@ -47,6 +48,42 @@ public final class PortalCatalog implements PlatformCatalog {
                 "src/main/java/group/cyt/common/module/adapter/portal/PortalDirectoryAdapter.java", 35,
                 "public Object invoke("))))
         .build());
+    catalog.operation(operation(PortalDirectoryAdapter.DEPARTMENT_LEADERS)
+        .summary("批量查询企微部门负责人")
+        .description("按部门 ID 查询 OA 已同步的企微负责人，保留原始 userid。部门未同步时 synced 为 false，已确认没有负责人时 leaders 为空。")
+        .category("通讯录")
+        .quota("120/min")
+        .timeout(8)
+        .retries(0)
+        .tags("read")
+        .params(object("type", "object", "additionalProperties", false, "required", array("department_ids"),
+            "properties", object("department_ids", object("type", "array", "minItems", 1, "maxItems", 100,
+                "items", object("type", "integer", "minimum", 1, "maximum", Integer.MAX_VALUE)))))
+        .requestExample(object("department_ids", array(12, 23)))
+        .response(object("type", "object", "required", array("departments", "missing_department_ids"),
+            "properties", object("departments", departmentLeaders(),
+                "missing_department_ids", object("type", "array", "items", object("type", "integer")))))
+        .review(new CapabilityReview(
+            "src/main/java/group/cyt/common/module/adapter/portal/PortalDirectoryAdapter.java",
+            "使用 Common 的调用方身份和门户通讯录凭据读取部门负责人。",
+            "财务等系统按企微部门 ID 查询负责人。",
+            "OA 需完成负责人同步并为调用方配置部门可见范围。",
+            "ready", List.of(), CapabilityReview.Depth.ENHANCED,
+            "返回已同步的企微负责人、未同步状态和缺失部门 ID。",
+            "查询为只读，部门负责人由企微通讯录同步更新。",
+            List.of(new CapabilityReview.Evidence(
+                "src/main/java/group/cyt/common/module/adapter/portal/PortalDirectoryAdapter.java", 36,
+                "public Object invoke("))))
+        .build());
+  }
+
+  private static ObjectNode departmentLeaders() {
+    var leader = object("type", "object", "properties",
+        object("userid", object("type", "string"), "name", object("type", array("string", "null"))));
+    var department = object("type", "object", "properties", object(
+        "id", object("type", "integer"), "name", object("type", "string"),
+        "synced", object("type", "boolean"), "leaders", object("type", "array", "items", leader)));
+    return object("type", "array", "items", department);
   }
 
   private static ObjectNode users() {

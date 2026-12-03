@@ -1143,6 +1143,8 @@ public final class WecomCatalog implements PlatformCatalog {
                                 "description", "精确匹配部门 ID；省略时查询全部可见成员"),
                             "version", object("type", "integer", "minimum", 1, "maximum", Long.MAX_VALUE,
                                 "description", "首屏返回的快照版本，续页时可带回"))),
+                    "include_department_leaders",
+                    object("type", "boolean", "description", "实时模式下补查企微部门负责人，成功时返回 leader_userids"),
                     "department_id",
                     object(
                         "default",

@@ -55,6 +55,27 @@ class PortalDirectoryAdapterTest {
         () -> adapter.invoke(op, Map.of("keyword", "张三"), "oa")).status);
   }
 
+  @Test void queriesDepartmentLeadersUsingOnlyTheAuthenticatedCallerAndDepartmentIds() {
+    when(credentials.required("PORTAL_DIRECTORY_BASE_URL", "finance")).thenReturn("http://portal.test");
+    when(credentials.required("PORTAL_DIRECTORY_QUERY_TOKEN", "finance")).thenReturn("test-token");
+    var op = registry.get(PortalDirectoryAdapter.DEPARTMENT_LEADERS);
+    var ids = List.of(12, 23);
+    var departments = List.of(Map.of("id", 12, "name", "销售", "synced", true,
+        "leaders", List.of(Map.of("userid", "Zhang_A", "name", "张三"))));
+    var reply = Map.of("departments", departments, "missing_department_ids", List.of(23));
+    when(http.quietExchange(eq("POST"), eq("http://portal.test/api/portal/internal/wecom-directory/department-leaders"),
+        anyMap(), any(), eq(5d))).thenAnswer(call -> {
+          byte[] request = call.getArgument(3);
+          assertEquals(Map.of("caller", "finance", "department_ids", ids),
+              JsonUtils.read(new String(request, StandardCharsets.UTF_8)));
+          return new UpstreamHttp.ResponseData(200, Map.of(),
+              JsonUtils.write(Map.of("code", 0, "data", reply)).getBytes(StandardCharsets.UTF_8));
+        });
+    assertEquals(reply, adapter.invoke(op, registry.validate(op, Map.of("department_ids", ids)), "finance"));
+    assertThrows(GatewayException.class, () -> registry.validate(op, Map.of("department_ids", ids, "caller", "oa")));
+    assertThrows(GatewayException.class, () -> registry.validate(op, Map.of("department_ids", List.of())));
+  }
+
   @Test void listsPositionsAndDefaultsUnderTheActualCallerIdentity() {
     init();
     var op = registry.get("wecom.directory.list");
