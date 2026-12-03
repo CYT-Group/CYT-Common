@@ -57,6 +57,55 @@ class ShopifyOrderWritebackPolicyTest {
     assertFalse(policy.authorizeCsOrderCancel("cs", STORE, "12"));
   }
 
+  @Test
+  void dynamicLiveRefundsStillRequireDedicatedProductionKeyAndCanonicalStore() {
+    var system = TestWritePolicy.CS_LIVE_REFUND_SYSTEM;
+    var refund = TestWritePolicy.SHOPIFY_REFUND_CREATE;
+    var other = "another-shop.myshopify.com";
+    var env = new MockEnvironment()
+        .withProperty("ENV", "production")
+        .withProperty("GATEWAY_CS_SHOPIFY_LIVE_REFUND_STORES", STORE)
+        .withProperty("GATEWAY_CS_SHOPIFY_LIVE_REFUND_KEY_ID", "12")
+        .withProperty("GATEWAY_CS_SHOPIFY_LIVE_REFUND_LEGACY_KEY_ID", "17");
+    var policy = new TestWritePolicy(new GatewaySettings(env));
+    assertTrue(policy.authorizeCsLiveRefund(system, refund, STORE, "12"));
+    assertFalse(policy.authorizeCsLiveRefund("cs", refund, other, "11"));
+    assertThrows(GatewayException.class,
+        () -> policy.authorizeCsLiveRefund(system, refund, other, "12"));
+    assertThrows(GatewayException.class,
+        () -> policy.authorizeCsLiveRefund(system, refund, STORE, "17"));
+
+    env.setProperty("GATEWAY_CS_SHOPIFY_LIVE_REFUND_DYNAMIC_STORES", "true");
+    assertTrue(policy.authorizeCsLiveRefund(system, refund, other, "12"));
+    assertTrue(policy.authorizeCsLiveRefund(system, refund, STORE, "17"));
+    assertThrows(GatewayException.class,
+        () -> policy.authorizeCsLiveRefund(system, refund, other, "17"));
+    assertThrows(GatewayException.class,
+        () -> policy.authorizeCsLiveRefund(system, "shopify.orders.list", STORE, "17"));
+    assertThrows(GatewayException.class,
+        () -> policy.authorizeCsLiveRefund("cs", refund, other, "11"));
+    assertThrows(GatewayException.class,
+        () -> policy.authorizeCsLiveRefund(system, refund, other, "11"));
+    for (var invalid : List.of("", "https://" + other, other + ":443", other + "/admin",
+        other + ".invalid", "-brand.myshopify.com", "a.b.myshopify.com")) {
+      assertThrows(GatewayException.class,
+          () -> policy.authorizeCsLiveRefund(system, refund, invalid, "12"));
+      assertThrows(GatewayException.class,
+          () -> policy.authorizeCsLiveRefund("cs", refund, invalid, "11"));
+    }
+    assertThrows(GatewayException.class,
+        () -> policy.authorizeCsLiveRefund(system, "shopify.orders.list", other, "12"));
+    assertFalse(policy.authorizeCsLiveRefund("cs", "shopify.orders.list", other, "11"));
+
+    env.setProperty("ENV", "test");
+    env.setProperty("GATEWAY_ENABLE_TEST_WRITES", "true");
+    env.setProperty("GATEWAY_TEST_SHOPIFY_STORES", other);
+    assertFalse(policy.authorizeCsLiveRefund("cs", refund, other, "11"));
+    assertDoesNotThrow(() -> policy.requireTarget("shopify", other));
+    assertThrows(GatewayException.class,
+        () -> policy.authorizeCsLiveRefund(system, refund, other, "12"));
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void requiresTheWriteScopeBeforeSendingAnOrderMutation(boolean writeScope) {

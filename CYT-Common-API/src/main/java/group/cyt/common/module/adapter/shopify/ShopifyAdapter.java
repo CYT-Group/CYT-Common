@@ -82,15 +82,17 @@ public class ShopifyAdapter implements PlatformAdapter {
     String version = credentials.resolve("SHOPIFY_API_VERSION", credentialSystem);
     if (version.isBlank()) version = "2026-07";
     if (!version.matches("[0-9]{4}-[0-9]{2}")) throw GatewayException.config("Shopify API 版本格式无效");
+    String key = op.key().substring(8);
+    boolean liveRefund = csOrderWriteback && key.equals("refunds.create");
     Client c =
         new Client(
             actual,
             "https://" + actual + "/admin/api/" + version + "/graphql.json",
             Map.of(
                 "X-Shopify-Access-Token",
-                ShopifyStoreAccess.token(credentials, http, credentialSystem, actual, false)));
-    String key = op.key().substring(8);
-    boolean liveRefund = csOrderWriteback && key.equals("refunds.create");
+                ShopifyStoreAccess.token(
+                    credentials, http, credentialSystem, actual,
+                    liveRefund && !credentialSystem.equals(system))));
     boolean draftsOperation = key.startsWith("draft_orders.");
     boolean draftInspection = key.equals("draft_orders.inspect");
     if (!csOrderWriteback && !op.readOnly()) {

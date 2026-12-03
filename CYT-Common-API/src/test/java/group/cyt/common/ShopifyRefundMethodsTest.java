@@ -252,6 +252,29 @@ class ShopifyRefundMethodsTest {
   }
 
   @Test
+  void dedicatedRefundCannotUseASharedTokenForAnotherConfiguredStore() {
+    var http = mock(UpstreamHttp.class);
+    var credentials = mock(CredentialService.class);
+    var store = "second.myshopify.com";
+    when(credentials.resolve("SHOPIFY_STORE", "cs")).thenReturn("first.myshopify.com");
+    when(credentials.systemForStore("SHOPIFY_STORE", store)).thenReturn("second");
+    when(credentials.required("SHOPIFY_STORE", "second")).thenReturn(store);
+    when(credentials.resolve("SHOPIFY_API_VERSION", "second")).thenReturn("2026-07");
+    when(credentials.raw("SHOPIFY_SECOND_ACCESS_TOKEN")).thenReturn("");
+
+    var registry = new OperationRegistry(mock(GatewayStore.class));
+    var op = registry.get("shopify.refunds.create");
+    var params = JsonUtils.obj("store", store, "order_id", "gid://shopify/Order/1",
+        "amount", "93.97", "currency", "USD", "confirm", true, "idempotency_key", "fixture-live");
+    var shopify = new ShopifyAdapter(credentials, http, mock(TestWritePolicy.class));
+    var failure = assertThrows(GatewayException.class, () -> shopify.invokeCsOrderWriteback(
+        op, registry.validate(op, params), TestWritePolicy.CS_LIVE_REFUND_SYSTEM));
+    assertEquals("not_configured", failure.type);
+    verify(credentials, never()).required(eq("SHOPIFY_ACCESS_TOKEN"), anyString());
+    verifyNoInteractions(http);
+  }
+
+  @Test
   void adapterExecutesBothOriginalPaymentParentsInEURWithoutOverRefunding() throws Exception {
     var registry = new OperationRegistry(mock(GatewayStore.class));
     var o = order();

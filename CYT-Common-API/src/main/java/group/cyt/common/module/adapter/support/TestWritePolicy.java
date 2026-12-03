@@ -58,17 +58,21 @@ public class TestWritePolicy {
 
   public boolean authorizeCsLiveRefund(
       String system, String operation, String store, String apiKeyId) {
-    boolean refund = SHOPIFY_REFUND_CREATE.equals(operation);
-    boolean enabledStore = refund && !store.isBlank() && settings.production()
+    boolean productionRefund = SHOPIFY_REFUND_CREATE.equals(operation) && settings.production();
+    boolean dynamicStores = productionRefund
+        && settings.flag("GATEWAY_CS_SHOPIFY_LIVE_REFUND_DYNAMIC_STORES", false);
+    boolean listedStore = productionRefund
         && settings.csv("GATEWAY_CS_SHOPIFY_LIVE_REFUND_STORES", "").stream()
             .anyMatch(store::equalsIgnoreCase);
     boolean dedicatedCaller = CS_LIVE_REFUND_SYSTEM.equals(system);
-    if (!dedicatedCaller && !enabledStore) return false;
-    if (!dedicatedCaller
-        || apiKeyId.isBlank()
-        || !apiKeyId.equals(settings.get("GATEWAY_CS_SHOPIFY_LIVE_REFUND_KEY_ID")))
+    if (!dedicatedCaller && !dynamicStores && !listedStore) return false;
+    boolean primaryKey = apiKeyId.equals(settings.get("GATEWAY_CS_SHOPIFY_LIVE_REFUND_KEY_ID"));
+    boolean legacyKey = dynamicStores && listedStore
+        && apiKeyId.equals(settings.get("GATEWAY_CS_SHOPIFY_LIVE_REFUND_LEGACY_KEY_ID"));
+    if (!dedicatedCaller || apiKeyId.isBlank() || !(primaryKey || legacyKey))
       throw GatewayException.forbidden("正式 Shopify 退款需要 CS 专用调用密钥");
-    if (!enabledStore)
+    if (!(dynamicStores || listedStore)
+        || !store.toLowerCase(Locale.ROOT).matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.myshopify\\.com"))
       throw GatewayException.forbidden("此凭据仅允许对已授权正式店铺发起 Shopify 退款");
     return true;
   }
