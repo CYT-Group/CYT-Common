@@ -1586,7 +1586,7 @@
       "money"
     ],
     "path": "/integrations/shopify/refunds/create",
-    "schema_sha256": "bafaf9f4b7a3333a448fb5625f6797d504f474f653f0e632b77102ed9c528ffb"
+    "schema_sha256": "5adffeacc61a5a4ee08701243f53bb3b8088d044d3f26932addc70bb7d2241e0"
   },
   {
     "key": "shopify.refunds.execute_plan",

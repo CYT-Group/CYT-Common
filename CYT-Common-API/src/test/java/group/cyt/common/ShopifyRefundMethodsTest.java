@@ -215,6 +215,13 @@ class ShopifyRefundMethodsTest {
     assertEquals("shop_cash", JsonUtils.at(input.get(), "transactions.1.gateway"));
 
     input.set(null);
+    var extraParameters = Map.of("target", "store_credit", "allocations", List.of(),
+        "items", List.of(), "refund_shipping", true);
+    extraParameters.forEach((name, value) -> {
+      var invalid = new LinkedHashMap<>(params);
+      invalid.put(name, value);
+      assertThrows(GatewayException.class, () -> registry.validate(op, invalid));
+    });
     params.put("currency", "EUR");
     assertThrows(GatewayException.class,
         () -> shopify.invokeCsOrderWriteback(op, registry.validate(op, params), TestWritePolicy.CS_LIVE_REFUND_SYSTEM));
