@@ -61,7 +61,11 @@ class PublicCapabilitiesTest {
       }
       if (key.equals("wecom.directory.list")) {
         operationSchema = operationSchema.deepCopy();
-        assertNotNull(((ObjectNode) operationSchema.path("properties")).remove("snapshot"));
+        var properties = (ObjectNode) operationSchema.path("properties");
+        assertNotNull(properties.remove("snapshot"));
+        var leaderFlag = properties.remove("include_department_leaders");
+        assertNotNull(leaderFlag);
+        assertEquals("boolean", leaderFlag.path("type").asText());
       }
       String schema =
           JsonUtils.write(
@@ -105,6 +109,7 @@ class PublicCapabilitiesTest {
         "nas.folders.create_batch",
         "wecom.directory.search_users",
         "portal.directory.search_users",
+        "portal.directory.department_leaders",
         "wecom.wedrive.file_list",
         "wecom.wedrive.file_download")) {
       assertNotNull(actual.remove(key), key);
