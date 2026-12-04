@@ -138,6 +138,27 @@ class WecomApprovalTest {
   }
 
   @Test
+  void builtInVacationControlResolvesTypesFromEnterpriseConfig() throws Exception {
+    var control = JsonUtils.obj("property", JsonUtils.obj("id", "vacation", "control", "Vacation",
+        "require", 1), "config", Map.of());
+    when(client.post(eq("/oa/gettemplatedetail"), anyMap(), eq("caller")))
+        .thenReturn(Map.of("template_content", Map.of("controls", List.of(control))));
+    when(client.post(eq("/oa/vacation/getcorpconf"), anyMap(), eq("caller")))
+        .thenReturn(Map.of("lists", List.of(Map.of("id", 2, "name", "事假"))));
+
+    var fields = Map.of("vacation", Map.of("leave_type", "事假", "start_at", 1796518800L,
+        "end_at", 1796605200L, "duration_seconds", 86400));
+    var result = JsonUtils.map(invoke("wecom.approvals.prepare",
+        Map.of("template", "template-id-with-no-binding", "applicant", "member", "fields", fields), "caller", false));
+    assertEquals(true, result.get("valid"), () -> String.valueOf(result.get("errors")));
+    var body = JsonUtils.map(result.get("payload"));
+    var contents = JsonUtils.list(JsonUtils.map(body.get("apply_data")).get("contents"));
+    var vacation = JsonUtils.map(JsonUtils.map(JsonUtils.map(contents.getFirst()).get("value")).get("vacation"));
+    assertEquals(List.of(Map.of("key", "2")), JsonUtils.map(vacation.get("selector")).get("options"));
+    verify(client, never()).post(eq("/oa/applyevent"), anyMap(), anyString());
+  }
+
+  @Test
   void vacationPreflightRejectsUnknownTypeOrMismatchedUnitBeforeAnyWrite() throws Exception {
     when(client.post(eq("/oa/vacation/getcorpconf"), anyMap(), eq("caller")))
         .thenReturn(Map.of("lists", List.of(JsonUtils.obj("id", 1, "name", "年假", "time_attr", 0))));

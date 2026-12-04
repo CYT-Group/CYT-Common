@@ -6,6 +6,7 @@ import group.cyt.common.module.registry.service.ParameterRules;
 import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
+import java.util.function.Supplier;
 
 /** Deterministic template-aware conversion. Labels resolve only when unique; no guessed IDs. */
 public final class ApprovalFormCodec {
@@ -160,10 +161,16 @@ public final class ApprovalFormCodec {
 
   public static Map<String, Object> encode(
       Map<String, Object> template, Map<String, Object> fields, Map<String, Object> aliases) {
+    return encode(template, fields, aliases, List::of);
+  }
+
+  public static Map<String, Object> encode(
+      Map<String, Object> template, Map<String, Object> fields, Map<String, Object> aliases,
+      Supplier<List<Object>> vacationTypes) {
     List<Object> errors = new ArrayList<>();
     int[] files = {0};
     var contents =
-        encodeControls(controls(template), fields, aliases, "fields", false, errors, files);
+        encodeControls(controls(template), fields, aliases, "fields", false, errors, files, vacationTypes);
     if (files[0] > 6) errors.add(JsonUtils.obj("field", "fields", "message", "单个审批单的附件合计最多 6 个"));
     if (!errors.isEmpty()) throw GatewayException.invalid("审批字段校验失败，请按模板修正").detail(errors);
     return JsonUtils.obj("contents", contents);
@@ -176,7 +183,8 @@ public final class ApprovalFormCodec {
       String path,
       boolean all,
       List<Object> errors,
-      int[] files) {
+      int[] files,
+      Supplier<List<Object>> vacationTypes) {
     var resolved = new LinkedHashMap<String, Object>();
     for (var entry : values.entrySet()) {
       String name = entry.getKey();
@@ -221,7 +229,7 @@ public final class ApprovalFormCodec {
       if (empty && !all) continue;
       try {
         Object encoded =
-            empty ? Map.of() : encodeValue(c, value, aliases, fieldPath, errors, files);
+            empty ? Map.of() : encodeValue(c, value, aliases, fieldPath, errors, files, vacationTypes);
         contents.add(JsonUtils.obj("control", type, "id", id, "value", encoded));
       } catch (GatewayException error) {
         errors.add(
@@ -237,7 +245,8 @@ public final class ApprovalFormCodec {
       Map<String, Object> aliases,
       String path,
       List<Object> errors,
-      int[] files) {
+      int[] files,
+      Supplier<List<Object>> vacationTypes) {
     if (value instanceof Map<?, ?> raw && raw.containsKey("$value")) {
       var v = JsonUtils.map(raw.get("$value"));
       if (v.isEmpty()) throw GatewayException.invalid("$value 必须为非空的官方控件值对象");
@@ -319,7 +328,8 @@ public final class ApprovalFormCodec {
                       path + "[" + index++ + "]",
                       true,
                       errors,
-                      files)));
+                      files,
+                      vacationTypes)));
         }
         yield JsonUtils.obj("children", encoded);
       }
@@ -343,14 +353,17 @@ public final class ApprovalFormCodec {
       }
       case "Vacation" -> {
         var v = JsonUtils.map(value);
+        if (empty(v.get("leave_type")))
+          throw GatewayException.invalid("请假字段需要 leave_type（假期类型名称或 ID）");
+        var types = JsonUtils.list(JsonUtils.map(config.get("vacation_list")).get("item"));
+        // 部分企微内置请假模板不返回控件选项，实际选项由企业假期配置提供。
+        if (types.isEmpty()) types = vacationTypes.get();
         var options = new ArrayList<Object>();
-        for (Object item : JsonUtils.list(JsonUtils.map(config.get("vacation_list")).get("item"))) {
+        for (Object item : types) {
           var o = JsonUtils.map(item);
           options.add(
               JsonUtils.obj("key", Objects.toString(o.get("id"), ""), "value", o.get("name")));
         }
-        if (empty(v.get("leave_type")))
-          throw GatewayException.invalid("请假字段需要 leave_type（假期类型名称或 ID）");
         var selection =
             JsonUtils.map(
                 selector(JsonUtils.obj("type", "single", "options", options), v.get("leave_type"))
