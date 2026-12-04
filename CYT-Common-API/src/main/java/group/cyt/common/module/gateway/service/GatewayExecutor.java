@@ -103,6 +103,14 @@ public class GatewayExecutor {
       var op = registry.get(key);
       key = op.key();
       platform = op.platform();
+      if (platform.equals("tencentdocs")) {
+        if (!system.equals("cyt_cloud_tencent_prod") || AuthenticationService.authenticatedApiKeyId().isBlank())
+          throw GatewayException.forbidden("需要畅韵云正式服务的专用凭据");
+        if (idempotencyKey != null) throw GatewayException.invalid("令牌操作不接受幂等键");
+        if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes()
+            instanceof org.springframework.web.context.request.ServletRequestAttributes attrs && attrs.getResponse() != null)
+          attrs.getResponse().setHeader("Cache-Control", "no-store");
+      }
       mock = adapters.mock(op, params);
       if (op.tags() != null && op.tags().contains("idempotency_required")) {
         String requestId = JsonUtils.str(params == null ? Map.of() : params, "request_id");

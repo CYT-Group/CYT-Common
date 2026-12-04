@@ -179,6 +179,7 @@ class OperationContractTest {
     assertTrue(operations > 0, "Java 内置目录里没有操作");
     long newNativeOperations = registry.builtinOperations().stream()
         .filter(operation -> operation.platform().equals("tiktok")
+            || operation.platform().equals("tencentdocs")
             || operation.key().equals("shopify.disputes.list")
             || operation.key().equals("shopify.orders.tags")
             || operation.key().equals("wecom.directory.search_users")

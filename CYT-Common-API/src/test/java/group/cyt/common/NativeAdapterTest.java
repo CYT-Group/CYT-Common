@@ -1281,6 +1281,7 @@ class NativeAdapterTest {
             mock(DiscordGatewayListener.class)),
         new CustomerSourcesAdapter(credentials, http),
         new TikTokAdapter(credentials, http),
+        new group.cyt.common.module.adapter.tencentdocs.TencentDocsAdapter("", "", "", ""),
         new PortalDirectoryAdapter(new GatewaySettings(new MockEnvironment()), credentials, http));
   }
 
