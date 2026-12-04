@@ -99,6 +99,7 @@ public class CallLogService {
       String idempotency,
       GatewayException error) {
     try {
+      boolean attendance = "wecom.checkin.get_day_data".equals(operation);
       var fields =
           JsonUtils.obj(
               "trace_id",
@@ -120,9 +121,9 @@ public class CallLogService {
               "latency_ms",
               (int) Math.min(Integer.MAX_VALUE, latency),
               "request_summary",
-              summary(request),
+              attendance ? "" : summary(request),
               "response_summary",
-              summary(response),
+              attendance ? "" : summary(response),
               "mock",
               mock,
               "idempotency_key",
