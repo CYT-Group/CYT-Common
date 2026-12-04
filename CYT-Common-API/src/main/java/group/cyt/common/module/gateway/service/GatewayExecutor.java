@@ -61,23 +61,30 @@ public class GatewayExecutor {
     return execute(system, "nas.objects.upload", params, null, traceId, source);
   }
 
-  public Object simulationReadiness(String key) {
+  public Object simulationReadiness(String key, boolean portalSnapshot) {
     var operation = registry.get(key);
     boolean mock = adapters.mock(operation);
     var blockers = new LinkedHashMap<String, String>();
-    if (!mock && !operation.rawBinary()) {
+    var snapshotCallers = new ArrayList<String>();
+    var snapshotParams = Map.<String, Object>of("snapshot", Map.of());
+    boolean directoryList = PortalDirectoryAdapter.usesSnapshot(operation, snapshotParams);
+    if (!operation.rawBinary() && (!mock || directoryList)) {
       for (var row : store.rows("SELECT key FROM gateway_system WHERE enabled=true ORDER BY id")) {
         String system = JsonUtils.str(row, "key");
         if (!authorization.allowed(system, operation)) continue;
+        boolean snapshot = directoryList
+            && (portalSnapshot || PortalDirectoryAdapter.financeDirectory(system, operation.key()));
+        if (mock && !snapshot) continue;
+        if (snapshot) snapshotCallers.add(system);
         try {
-          adapters.checkSimulationConfiguration(operation, system);
+          adapters.checkSimulationConfiguration(operation, snapshot ? snapshotParams : Map.of(), system);
         } catch (GatewayException error) {
           if (!error.type.equals("not_configured")) throw error;
           blockers.put(system, error.getMessage());
         }
       }
     }
-    return JsonUtils.obj("mock", mock, "blockers", blockers);
+    return JsonUtils.obj("mock", mock, "blockers", blockers, "snapshot_callers", snapshotCallers);
   }
 
   private Map<String, Object> execute(

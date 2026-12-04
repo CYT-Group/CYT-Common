@@ -6,17 +6,22 @@ import static org.mockito.Mockito.*;
 import group.cyt.common.core.config.GatewaySettings;
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.http.UpstreamHttp;
+import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.AdapterDispatcher;
 import group.cyt.common.module.adapter.MockAdapter;
 import group.cyt.common.module.adapter.PlatformAdapter;
 import group.cyt.common.module.adapter.portal.PortalDirectoryAdapter;
 import group.cyt.common.module.adapter.support.BusinessWorkflows;
+import group.cyt.common.module.adapter.support.TestWritePolicy;
 import group.cyt.common.module.adapter.wecom.approval.WecomApprovalService;
 import group.cyt.common.module.auth.service.AuthenticationService;
 import group.cyt.common.module.credential.service.CredentialService;
 import group.cyt.common.module.gateway.controller.IntegrationController;
+import group.cyt.common.module.gateway.service.CallLogService;
 import group.cyt.common.module.gateway.service.GatewayExecutor;
+import group.cyt.common.module.grant.service.AuthorizationService;
+import group.cyt.common.module.grant.service.QuotaService;
 import group.cyt.common.module.registry.service.OperationRegistry;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -132,6 +137,55 @@ class PortalDirectoryAdapterTest {
     var error = assertThrows(GatewayException.class, () -> adapter.invoke(op, Map.of("snapshot", Map.of("page", 2, "version", 7)), "oa"));
     assertEquals(409, error.status);
     assertEquals("directory_snapshot_changed", error.type);
+  }
+
+  @Test void reportsTheActualCallerWhenOaHasNoDirectoryScope() {
+    when(credentials.required("PORTAL_DIRECTORY_BASE_URL", "financial")).thenReturn("http://portal.test");
+    when(credentials.required("PORTAL_DIRECTORY_QUERY_TOKEN", "financial")).thenReturn("test-token");
+    when(http.quietExchange(eq("POST"), anyString(), anyMap(), any(), eq(5d)))
+        .thenReturn(new UpstreamHttp.ResponseData(200, Map.of(),
+            JsonUtils.write(Map.of("code", 403, "msg", "当前系统未配置通讯录可见范围"))
+                .getBytes(StandardCharsets.UTF_8)));
+    var error = assertThrows(GatewayException.class, () -> adapter.invoke(
+        registry.get("wecom.directory.list"), Map.of("snapshot", Map.of()), "financial"));
+    assertEquals(403, error.status);
+    assertEquals("调用方 financial 未配置 OA 通讯录可见范围", error.getMessage());
+  }
+
+  @Test void readinessUsesSnapshotCredentialsEvenWhenLiveWecomCallsAreMocked() {
+    var operation = registry.get("wecom.directory.list");
+    var settings = mock(GatewaySettings.class);
+    when(settings.mock()).thenReturn(true);
+    var live = mock(PlatformAdapter.class);
+    when(live.supports("wecom")).thenReturn(true);
+    var dispatcher = new AdapterDispatcher(List.of(adapter, live), new MockAdapter(), settings,
+        registry, mock(WecomApprovalService.class), mock(BusinessWorkflows.class));
+    var store = mock(GatewayStore.class);
+    when(store.rows("SELECT key FROM gateway_system WHERE enabled=true ORDER BY id"))
+        .thenReturn(List.of(Map.of("key", "finance"), Map.of("key", "financial")));
+    var auth = mock(AuthorizationService.class);
+    when(auth.allowed("finance", operation)).thenReturn(true);
+    when(auth.allowed("financial", operation)).thenReturn(true);
+    for (String caller : List.of("finance", "financial")) {
+      when(credentials.required("PORTAL_DIRECTORY_BASE_URL", caller)).thenReturn("http://portal.test");
+    }
+    when(credentials.required("PORTAL_DIRECTORY_QUERY_TOKEN", "finance")).thenReturn("test-token");
+    when(credentials.required("PORTAL_DIRECTORY_QUERY_TOKEN", "financial"))
+        .thenThrow(GatewayException.config("缺少门户通讯录查询凭据"));
+    var executor = new GatewayExecutor(registry, auth, mock(QuotaService.class), dispatcher, store,
+        mock(CallLogService.class), mock(TestWritePolicy.class));
+    try {
+      var defaultMode = JsonUtils.map(executor.simulationReadiness(operation.key(), false));
+      assertEquals(List.of("finance"), defaultMode.get("snapshot_callers"));
+      assertEquals(Map.of(), defaultMode.get("blockers"));
+      var explicitSnapshot = JsonUtils.map(executor.simulationReadiness(operation.key(), true));
+      assertEquals(List.of("finance", "financial"), explicitSnapshot.get("snapshot_callers"));
+      assertEquals(Map.of("financial", "缺少门户通讯录查询凭据"), explicitSnapshot.get("blockers"));
+      verifyNoInteractions(http);
+      verify(live, never()).checkSimulationConfiguration(any(), anyString());
+    } finally {
+      executor.close();
+    }
   }
 
   @Test void onlyExplicitSnapshotSelectionUsesThePortalAdapter() {

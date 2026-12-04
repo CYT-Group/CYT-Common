@@ -115,8 +115,9 @@ public class IntegrationController {
   }
 
   @GetMapping("/admin/api/simulate/readiness")
-  public Object simulationReadiness(@RequestParam String operation) {
-    return executor.simulationReadiness(operation);
+  public Object simulationReadiness(@RequestParam String operation,
+      @RequestParam(name = "portal_snapshot", defaultValue = "false") boolean portalSnapshot) {
+    return executor.simulationReadiness(operation, portalSnapshot);
   }
 
   @PostMapping("/admin/api/simulate")

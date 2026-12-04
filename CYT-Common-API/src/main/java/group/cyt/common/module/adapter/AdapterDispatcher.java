@@ -74,9 +74,10 @@ public class AdapterDispatcher {
     return adapter(op, params).invoke(op, params, system);
   }
 
-  public void checkSimulationConfiguration(OperationDefinition op, String system) {
-    if (!op.rawBinary() && !mock(op) && !approvals.supports(op.key()) && !workflows.supports(op.key()))
-      adapter(op, Map.of()).checkSimulationConfiguration(op, system);
+  public void checkSimulationConfiguration(
+      OperationDefinition op, Map<String, Object> params, String system) {
+    if (!op.rawBinary() && !mock(op, params) && !approvals.supports(op.key()) && !workflows.supports(op.key()))
+      adapter(op, params).checkSimulationConfiguration(op, system);
   }
 
   private PlatformAdapter adapter(OperationDefinition op, Map<String, Object> params) {

@@ -127,10 +127,10 @@ export const api = {
       ok: false,
       error: { type: 'transport_error', message: '未收到接口响应，请先查看调用记录。' },
     })),
-  simulationReadiness: (operation: string) =>
-    get<{ mock: boolean; blockers: Record<string, string> }>(
+  simulationReadiness: (operation: string, portalSnapshot: boolean) =>
+    get<{ mock: boolean; blockers: Record<string, string>; snapshot_callers?: string[] }>(
       `${base}/simulate/readiness`,
-      { operation },
+      { operation, portal_snapshot: portalSnapshot },
       { silentError: true },
     ),
   modules: () => get<{ items: PlatformModule[] }>(`${base}/modules`),
