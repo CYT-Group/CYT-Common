@@ -5,7 +5,7 @@ import { Search, Refresh, Plus, DocumentCopy } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { api } from '~/api';
 import { useRequest } from '~/composables/useRequest';
-import { buildCatalog, type CatalogOperation } from '~/utils/authoring';
+import { buildCatalog, matchesCatalogQuery, type CatalogOperation } from '~/utils/authoring';
 import { operationExample } from '~/utils/schema';
 import { filterOperationModule, operationModule } from '~/utils/operation-modules';
 import { operationDirection } from '~/utils/integration-direction';
@@ -91,9 +91,7 @@ const matching = computed(() =>
     (o) =>
       (source.value === 'all' || o.source === source.value) &&
       (state.value === 'all' || o.available === (state.value === 'available')) &&
-      `${o.key} ${o.summary} ${o.description} ${o.category} ${platformNames.value.get(o.platform) || ''}`
-        .toLowerCase()
-        .includes(q.value.trim().toLowerCase()),
+      matchesCatalogQuery(o, q.value, platformNames.value.get(o.platform)),
   ),
 );
 const filtered = computed(() => filterOperationModule(matching.value, category.value));
@@ -276,7 +274,7 @@ async function copyPath(path: string) {
           class="list-filter-search"
           :prefix-icon="Search"
           clearable
-          placeholder="搜索名称、标识或用途"
+          placeholder="搜索名称、标识、用途或路径"
           aria-label="搜索接口"
         />
         <el-select
