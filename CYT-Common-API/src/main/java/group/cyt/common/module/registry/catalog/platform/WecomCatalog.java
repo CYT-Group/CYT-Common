@@ -1133,7 +1133,7 @@ public final class WecomCatalog implements PlatformCatalog {
                     object(
                         "type", "object",
                         "additionalProperties", false,
-                        "description", "分页读取门户快照，与实时查询参数互斥",
+                        "description", "分页读取门户快照，与实时查询参数互斥。财务调用默认读取授权范围内的快照",
                         "properties", object(
                             "page", object("type", "integer", "minimum", 1, "maximum", 1_000_000,
                                 "default", 1, "description", "页码，从 1 开始"),
@@ -1261,6 +1261,11 @@ public final class WecomCatalog implements PlatformCatalog {
                                 object("type", "string", "description", "企微成员唯一标识"),
                                 "name",
                                 object("type", "string", "description", "成员显示姓名"),
+                                "is_department_leader", object("type", array("boolean", "null"),
+                                    "description", "快照模式下该成员是否担任至少一个可见部门的负责人；旧快照为 null"),
+                                "leader_department_ids", object("type", "array",
+                                    "description", "快照模式下该成员负责的可见部门 ID；普通成员为空数组",
+                                    "items", object("type", "integer")),
                                 "departments", object("type", "array", "description", "快照模式下可见的所属部门",
                                     "items", object("type", "object", "properties", object(
                                         "id", object("type", "integer"), "name", object("type", "string")))),

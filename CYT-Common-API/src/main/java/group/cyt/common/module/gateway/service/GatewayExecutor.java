@@ -5,6 +5,7 @@ import group.cyt.common.core.http.BinaryUpload;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.AdapterDispatcher;
+import group.cyt.common.module.adapter.portal.PortalDirectoryAdapter;
 import group.cyt.common.module.adapter.support.TestWritePolicy;
 import group.cyt.common.module.auth.service.AuthenticationService;
 import group.cyt.common.module.grant.service.*;
@@ -103,6 +104,11 @@ public class GatewayExecutor {
       var op = registry.get(key);
       key = op.key();
       platform = op.platform();
+      if (PortalDirectoryAdapter.financeDirectory(system, key)) {
+        if (params == null || params.isEmpty()) params = Map.of("snapshot", Map.of());
+        if (!PortalDirectoryAdapter.usesSnapshot(op, params))
+          throw GatewayException.forbidden("财务通讯录仅允许读取授权范围内的快照");
+      }
       mock = adapters.mock(op, params);
       if (op.tags() != null && op.tags().contains("idempotency_required")) {
         String requestId = JsonUtils.str(params == null ? Map.of() : params, "request_id");

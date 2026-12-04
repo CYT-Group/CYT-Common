@@ -94,6 +94,11 @@ class PortalDirectoryAdapterTest {
     var batch = Map.<String, Object>of("calls", List.of(Map.of(
         "operation", PortalDirectoryAdapter.DEPARTMENT_LEADERS, "params", params)));
     assertEquals(401, assertThrows(GatewayException.class, () -> controller.batch(batch, fake)).status);
+    assertEquals(401, assertThrows(GatewayException.class,
+        () -> controller.invoke("wecom", "directory", "list", Map.of(), fake)).status);
+    var financeBatch = Map.<String, Object>of("calls", List.of(Map.of("operation", "wecom.directory.list",
+        "params", Map.of("snapshot", Map.of()))));
+    assertEquals(401, assertThrows(GatewayException.class, () -> controller.batch(financeBatch, fake)).status);
     verifyNoInteractions(auth, executor);
   }
 
@@ -101,7 +106,8 @@ class PortalDirectoryAdapterTest {
     init();
     var op = registry.get("wecom.directory.list");
     var params = registry.validate(op, Map.of("snapshot", Map.of("department_id", 12, "version", 17)));
-    var members = List.of(Map.of("userid", "LeeMixedCase", "name", "李一", "departments", List.of()));
+    var members = List.of(Map.of("userid", "LeeMixedCase", "name", "李一", "departments", List.of(),
+        "is_department_leader", true, "leader_department_ids", List.of(12)));
     var page = Map.of("users", members, "total", 1, "page", 1, "page_size", 50, "has_more", false,
         "departments", List.of(Map.of("id", 12, "name", "销售")), "version", "17", "synced_at", "2026-12-01T06:30:00Z");
     when(http.quietExchange(eq("POST"), eq("http://portal.test/api/portal/internal/wecom-directory/list"),

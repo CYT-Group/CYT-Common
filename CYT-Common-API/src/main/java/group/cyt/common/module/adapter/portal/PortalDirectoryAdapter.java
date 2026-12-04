@@ -94,6 +94,10 @@ public class PortalDirectoryAdapter implements PlatformAdapter {
     return op.key().equals(LIST) && params != null && params.get("snapshot") instanceof Map<?, ?>;
   }
 
+  public static boolean financeDirectory(String system, String operation) {
+    return "finance".equals(system) && LIST.equals(operation);
+  }
+
   private static Map<String, Object> searchRequest(Map<String, Object> params, String system) {
     String keyword = Normalizer.normalize(JsonUtils.str(params, "keyword"), Normalizer.Form.NFKC).strip();
     if (keyword.isEmpty() || keyword.codePointCount(0, keyword.length()) > 64)

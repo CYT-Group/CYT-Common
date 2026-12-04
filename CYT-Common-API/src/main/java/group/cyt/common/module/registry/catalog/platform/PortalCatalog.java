@@ -90,6 +90,8 @@ public final class PortalCatalog implements PlatformCatalog {
     return object("type", "array", "items", object("type", "object",
         "properties", object("userid", object("type", "string", "description", "原始企微 userid"),
             "name", object("type", "string"),
+            "is_department_leader", object("type", array("boolean", "null")),
+            "leader_department_ids", object("type", "array", "items", object("type", "integer")),
             "departments", departments())));
   }
 
