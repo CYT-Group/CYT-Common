@@ -43,6 +43,7 @@ public class DirectoryRefreshController {
     if (expected.isBlank() || !JsonUtils.equal(expected, supplied))
       throw GatewayException.unauth("通讯录同步凭据缺失或无效");
     return executor.execute(
-        system, "wecom.directory.list", Map.of(), null, request.getHeader("X-Trace-Id"));
+        system, "wecom.directory.list", Map.of("include_department_leaders", true), null,
+        request.getHeader("X-Trace-Id"));
   }
 }

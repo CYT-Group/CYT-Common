@@ -5,6 +5,7 @@ import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.http.BinaryUpload;
 import group.cyt.common.core.http.BinaryUploadFilter;
 import group.cyt.common.core.util.JsonUtils;
+import group.cyt.common.module.adapter.portal.PortalDirectoryAdapter;
 import group.cyt.common.module.auth.service.AuthenticationService;
 import group.cyt.common.module.gateway.service.GatewayExecutor;
 import group.cyt.common.module.registry.service.OperationRegistry;
@@ -82,6 +83,7 @@ public class IntegrationController {
             + resource.replace('-', '_')
             + "."
             + action.replace('-', '_');
+    requireDirectoryCredential(request, List.of(key));
     return executor.execute(
         authentication.system(request),
         key,
@@ -94,10 +96,22 @@ public class IntegrationController {
   public Object batch(@RequestBody Map<String, Object> body, HttpServletRequest request) {
     if (!body.keySet().stream().allMatch(Set.of("calls", "stop_on_error")::contains))
       throw GatewayException.invalid("批量请求包含未知字段");
+    var calls = JsonUtils.list(body.get("calls")).stream().map(JsonUtils::map).toList();
+    requireDirectoryCredential(request, calls.stream().map(call -> JsonUtils.str(call, "operation")).toList());
     return executor.batch(
         authentication.system(request),
-        JsonUtils.list(body.get("calls")).stream().map(JsonUtils::map).toList(),
+        calls,
         JsonUtils.bool(body.get("stop_on_error")));
+  }
+
+  private void requireDirectoryCredential(HttpServletRequest request, List<String> operations) {
+    if (!settings.dev()) return;
+    String devIdentity = request.getHeader("X-System-Id");
+    if (devIdentity == null || devIdentity.isBlank()) return;
+    String system = devIdentity.trim().toLowerCase(Locale.ROOT);
+    if (operations.stream().anyMatch(key -> key.equals(PortalDirectoryAdapter.DEPARTMENT_LEADERS)
+        || PortalDirectoryAdapter.financeDirectory(system, key)))
+      throw GatewayException.unauth("企微通讯录查询需要网关服务凭据");
   }
 
   @GetMapping("/admin/api/simulate/readiness")
