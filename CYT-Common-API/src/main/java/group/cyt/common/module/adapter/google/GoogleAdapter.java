@@ -59,23 +59,28 @@ public class GoogleAdapter implements PlatformAdapter {
   private Object gmail(OperationDefinition op, Map<String, Object> p, String system) {
     String base = "https://gmail.googleapis.com/gmail/v1/users/me";
     String account = JsonUtils.str(p, "account");
+    boolean send = op.key().equals("gmail.messages.send");
+    boolean productionSend = send && settings.production();
+    if (productionSend && account.isBlank())
+      throw GatewayException.invalid("正式发信须指定已授权的发件邮箱");
     var bundle =
         mailboxCredentials == null
             ? Map.<String, Object>of()
             : mailboxCredentials.resolve(system, account);
+    if (productionSend && bundle.isEmpty())
+      throw GatewayException.forbidden("当前调用系统未取得此发件邮箱的正式授权");
     Map<String, String> headers =
         Map.of(
             "Authorization",
             "Bearer "
                 + (bundle.isEmpty() ? tokens.user(system, "gmail") : tokens.user(system, bundle)));
-    boolean write =
-        op.key().equals("gmail.messages.send") || op.key().endsWith("restore_from_spam");
     var profile = http.object("GET", base + "/profile", headers, null);
     String actual = JsonUtils.str(profile, "emailAddress");
     if (actual.isBlank() || !account.isBlank() && !account.equalsIgnoreCase(actual))
       throw GatewayException.forbidden("指定邮箱与实际授权邮箱不一致");
     if (op.key().equals("gmail.profile.get")) return profile;
-    if (write) checkTestTarget("gmail", account);
+    if ((send && !productionSend) || op.key().endsWith("restore_from_spam"))
+      checkTestTarget("gmail", account);
     return switch (op.key()) {
       case "gmail.labels.list" -> http.object("GET", base + "/labels", headers, null);
       case "gmail.messages.list" -> {
@@ -164,17 +169,19 @@ public class GoogleAdapter implements PlatformAdapter {
         yield restored;
       }
       case "gmail.messages.send" -> {
-        List<String> recipients = new ArrayList<>();
+        var testRecipients =
+            productionSend ? List.<String>of() : settings.csv("GATEWAY_TEST_EMAIL_RECIPIENTS", "");
+        int recipientCount = 0;
         for (String field : List.of("to", "cc", "bcc"))
           for (Object v : JsonUtils.list(p.get(field))) {
             String address = v.toString().trim();
-            if (!address.matches("[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+")
-                || !settings.csv("GATEWAY_TEST_EMAIL_RECIPIENTS", "").stream()
-                    .anyMatch(address::equalsIgnoreCase))
+            if (!address.matches("[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+"))
+              throw GatewayException.invalid("收件人、抄送或密送地址格式无效");
+            if (!productionSend && testRecipients.stream().noneMatch(address::equalsIgnoreCase))
               throw GatewayException.forbidden("所有收件人、抄送和密送必须属于测试白名单");
-            recipients.add(address);
+            recipientCount++;
           }
-        if (recipients.isEmpty()) throw GatewayException.invalid("收件人不能为空");
+        if (recipientCount == 0) throw GatewayException.invalid("收件人不能为空");
         String mime = GmailAttachments.mime(p);
         var body =
             JsonUtils.obj(
