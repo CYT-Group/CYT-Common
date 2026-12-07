@@ -136,8 +136,11 @@ def main(argv=None):
     database.add_argument('--database-container', default=os.environ.get(
         'COMMON_DATABASE_CONTAINER', 'cyt-common-java-db'))
     database.add_argument('--external-compose-stdin', action='store_true')
+    parser.add_argument('--network-container', help='外部数据库迁移使用的应用容器网络')
     parser.add_argument('command', nargs='?', default='migrate', choices=COMMANDS)
     args = parser.parse_args(argv)
+    if args.network_container and not args.external_compose_stdin:
+        parser.error('--network-container 只能与 --external-compose-stdin 一起使用')
     directory = args.migrations_dir or args.root / MIGRATION_PATH
     files = check_migrations(directory)
     print('==> SQL 迁移目录：' + str(directory) + '；版本文件：' + str(len(files)), flush=True)
@@ -149,7 +152,7 @@ def main(argv=None):
     container = args.database_container
     if args.external_compose_stdin:
         environment.update(external_database_environment(sys.stdin))
-        container = None
+        container = args.network_container
     else:
         environment.update(database_environment(container))
     image = os.environ.get('COMMON_FLYWAY_IMAGE', FLYWAY_IMAGE)

@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Update both Common interfaces in their single Compose service."""
+
+import argparse
+import fcntl
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+from time import monotonic, sleep
+from urllib.request import ProxyHandler, build_opener
+
+ROOT = Path('/opt/1panel/docker/compose')
+JAVA = ROOT / 'common-java'
+LEGACY = ROOT / 'common-api'
+OVERRIDE = JAVA / 'docker-compose.override.yml'
+LEGACY_OVERRIDE = LEGACY / 'docker-compose.override.yml'
+STATE = Path('/opt/cyt-common/deploy/single-container-state')
+MARKER = 'x-cyt-common-single-container'
+LEGACY_PROFILE = 'split-runtime-rollback'
+HTTP = build_opener(ProxyHandler({}))
+
+
+def run(*args, timeout=120):
+    result = subprocess.run(args, capture_output=True, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError(f'{args[0]} {args[1]} failed (exit {result.returncode})')
+    return result.stdout
+
+
+def compose(project, *args):
+    return ('docker', 'compose', '--project-directory', str(project), '-p', project.name, *args)
+
+
+def put(path, data):
+    if data is None:
+        path.unlink(missing_ok=True)
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        staged = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+            staged.replace(path)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
+def read(path):
+    return path.read_bytes() if path.exists() else None
+
+
+def container(name, project, service):
+    current = json.loads(run('docker', 'container', 'inspect', name))[0]
+    labels = current['Config']['Labels'] or {}
+    if (labels.get('com.docker.compose.project') != project
+            or labels.get('com.docker.compose.service') != service):
+        raise RuntimeError(f'{name} does not belong to the expected deployment')
+    return current
+
+
+def inspect_image(ref):
+    return json.loads(run('docker', 'image', 'inspect', ref))[0]
+
+
+def legacy_spec(ref):
+    image = inspect_image(ref)['Config']
+    service = json.loads(run(*compose(LEGACY, '--profile', LEGACY_PROFILE),
+                             'config', '--format', 'json'))['services']['api']
+    entrypoint = service.get('entrypoint')
+    command = service.get('command')
+    if command is None and entrypoint is None:
+        command = image.get('Cmd')
+    if entrypoint is None:
+        entrypoint = image.get('Entrypoint')
+    command = (entrypoint or []) + (command or [])
+    environment = dict(item.split('=', 1) for item in image.get('Env', []) if '=' in item)
+    environment.update({name: value for name, value in service['environment'].items() if value is not None})
+    if not command:
+        raise RuntimeError('Legacy Common has no startup command')
+    return json.dumps({'command': command, 'environment': environment}, sort_keys=True).encode()
+
+
+def checked_ref(ref, repository):
+    pattern = rf'192\.168\.1\.182:5000/{repository}(?:@sha256:[0-9a-f]{{64}}|:[A-Za-z0-9_.-]+)'
+    if not re.fullmatch(pattern, ref):
+        raise RuntimeError('Unexpected Common release image reference')
+    return ref
+
+
+def probes():
+    deadline = monotonic() + 60
+    while monotonic() < deadline:
+        try:
+            with HTTP.open('http://127.0.0.1:8085/health', timeout=5) as response:
+                legacy = json.load(response)
+            with HTTP.open('http://127.0.0.1:8088/health', timeout=5) as response:
+                java = json.load(response)
+            if (legacy.get('ok') is True and legacy.get('env') == 'test'
+                    and java.get('ok') is True and java.get('database') == 'postgresql'):
+                return
+        except (OSError, ValueError):
+            pass
+        sleep(2)
+    raise RuntimeError('Common Java or legacy API health check failed')
+
+
+def up_java():
+    run(*compose(JAVA), 'up', '-d', '--no-deps', '--no-build', '--pull', 'never',
+        '--wait', '--wait-timeout', '150', 'app', timeout=180)
+
+
+def switch(java_ref, legacy_ref, *, activate):
+    original = read(OVERRIDE)
+    old_legacy_override = read(LEGACY_OVERRIDE)
+    prior = json.loads(original).get(MARKER) if original else None
+    if prior is None and (not activate or original is not None or old_legacy_override is not None):
+        raise RuntimeError('Common rollout needs explicit activation and a valid baseline')
+    old_java = container('cyt-common-java', 'common-java', 'app')
+    old_legacy = None if prior else container('cyt-common-api', 'common-api', 'api')
+    java_ref = checked_ref(java_ref or (prior['java'] if prior else old_java['Config']['Image']),
+                           'cyt-common-java')
+    legacy_ref = checked_ref(legacy_ref or (prior['legacy'] if prior else old_legacy['Config']['Image']),
+                             'cyt-common-api')
+    java_id = inspect_image(java_ref)['Id']
+    legacy_id = inspect_image(legacy_ref)['Id']
+    args_id = sha256(f'{java_id}\n{legacy_id}'.encode()).hexdigest()[:20]
+    tag = f'cyt-common:single-{args_id}'
+    run('docker', 'build', '--tag', tag, '--build-arg', f'JAVA_IMAGE={java_ref}',
+        '--build-arg', f'LEGACY_IMAGE={legacy_ref}', str(Path(__file__).resolve().parent), timeout=800)
+    runtime_id = inspect_image(tag)['Id']
+    run('docker', 'run', '--rm', '--network', 'none', '--entrypoint', '/opt/java/openjdk/bin/java',
+        tag, '-version', timeout=35)
+    spec = legacy_spec(legacy_ref)
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    spec_path = STATE / ('legacy-' + sha256(spec).hexdigest() + '.json')
+    if not spec_path.exists():
+        put(spec_path, spec)
+    aliases = ['cyt-common-api', 'api']
+    pending = {
+        MARKER: {'java': java_ref, 'legacy': legacy_ref},
+        'services': {'app': {
+            'image': tag,
+            'ports': ['8085:8080'],
+            'networks': {
+                'default': None,
+                'legacy-default': {'aliases': aliases},
+                'legacy-shared': {'aliases': aliases},
+            },
+            'volumes': [f'{spec_path}:/run/cyt-common/legacy.json:ro'],
+        }},
+        'networks': {
+            'legacy-default': {'external': True, 'name': 'common-api_default'},
+            'legacy-shared': {'external': True, 'name': '1panel-network'},
+        },
+    }
+    updated = (json.dumps(pending, indent=2) + '\n').encode()
+    retired = (json.dumps({'services': {'api': {'profiles': [LEGACY_PROFILE]}}}, indent=2) + '\n').encode()
+    if read(OVERRIDE) != original or read(LEGACY_OVERRIDE) != old_legacy_override:
+        raise RuntimeError('Common Compose configuration changed while building the image')
+
+    probes()
+    attempted_app = False
+    legacy_stopped = False
+    try:
+        if old_legacy:
+            legacy_stopped = True
+            run('docker', 'stop', '--timeout', '15', old_legacy['Id'])
+            put(LEGACY_OVERRIDE, retired)
+        put(OVERRIDE, updated)
+        effective = json.loads(run(*compose(JAVA), 'config', '--format', 'json'))
+        service = effective['services']['app']
+        ports = {(entry['published'], entry['target']) for entry in service.get('ports', [])}
+        if service.get('image') != tag or not {('8085', 8080), ('8088', 8189)} <= ports:
+            raise RuntimeError('Common existing endpoint bindings were not preserved')
+        attempted_app = True
+        up_java()
+        updated_java = container('cyt-common-java', 'common-java', 'app')
+        if updated_java['Image'] != runtime_id:
+            raise RuntimeError('Common did not start the intended combined image')
+        probes()
+    except (Exception, KeyboardInterrupt):
+        if read(OVERRIDE) not in (original, updated) or read(LEGACY_OVERRIDE) not in (old_legacy_override, retired):
+            raise RuntimeError('A Common Compose file changed during rollout; automatic rollback stopped') from None
+        put(OVERRIDE, original)
+        put(LEGACY_OVERRIDE, old_legacy_override)
+        if attempted_app:
+            if prior and old_java['Config']['Image'] == tag and old_java['Image'] != runtime_id:
+                run('docker', 'tag', old_java['Image'], tag)
+            up_java()
+        if legacy_stopped:
+            run('docker', 'start', old_legacy['Id'])
+        probes()
+        raise
+    if old_legacy:
+        run('docker', 'rm', old_legacy['Id'])
+    print('Common single-container release verified on both original ports.', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--activate', action='store_true')
+    parser.add_argument('--java')
+    parser.add_argument('--legacy')
+    args = parser.parse_args()
+    try:
+        with open('/run/lock/cyt-common-single-deploy.lock', 'a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            switch(args.java, args.legacy, activate=args.activate)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, KeyError) as exc:
+        parser.exit(1, f'Common release stopped: {exc}\n')
+
+
+if __name__ == '__main__':
+    main()

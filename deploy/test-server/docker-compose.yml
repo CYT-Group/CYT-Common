@@ -44,6 +44,7 @@ services:
       ENV: ${APP_ENV:-test}
       SPRING_PROFILES_ACTIVE: prod
       SPRING_FLYWAY_ENABLED: "false"
+      SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "2"
       # 本地开发沿用 Compose DB，测试服可通过 .env 指定外部 PostgreSQL。
       POSTGRES_URL: "${COMMON_TEST_POSTGRES_URL:-jdbc:postgresql://db:5432/${POSTGRES_DATABASE:-cyt_common}}"
       POSTGRES_USERNAME: ${COMMON_TEST_POSTGRES_USERNAME:-${POSTGRES_USERNAME:-cyt_gateway}}

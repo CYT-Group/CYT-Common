@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# 用法：bash redeploy.sh [源码根目录] [deploy|prepare|migrate]
+# 用法：bash redeploy.sh [源码根目录] [deploy|prepare|migrate|update]
+# update 只更新现有 Compose 的 app 服务；数据库继续由原有编排管理。
 # prepare 等待 PostgreSQL；migrate 另执行 Flyway；deploy 再更新应用并验证。
-SRC_DIR="${1:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SRC_DIR="${1:-$(cd -- "$SCRIPT_DIR/../.." && pwd)}"
 MODE="${2:-deploy}"
 COMPOSE_DIR="${COMPOSE_DIR:-/opt/1panel/docker/compose/common-java}"
 COMPOSE_FILE="$COMPOSE_DIR/docker-compose.yml"
@@ -12,8 +14,8 @@ WAIT_SECONDS="${WAIT_SECONDS:-300}"
 SOURCE_COMPOSE="$SRC_DIR/deploy/test-server/docker-compose.yml"
 
 case "$MODE" in
-  deploy|prepare|migrate) ;;
-  *) echo "ERROR: 发布模式必须是 deploy、prepare 或 migrate" >&2; exit 2 ;;
+  deploy|prepare|migrate|update) ;;
+  *) echo "ERROR: 发布模式必须是 deploy、prepare、migrate 或 update" >&2; exit 2 ;;
 esac
 [[ "$WAIT_SECONDS" =~ ^[1-9][0-9]*$ ]] || { echo "ERROR: WAIT_SECONDS 必须是正整数" >&2; exit 2; }
 if [[ -n "${COMMON_JAVA_IMAGE:-}" && ! "$COMMON_JAVA_IMAGE" =~ ^[A-Za-z0-9][A-Za-z0-9._:/@-]*$ ]]; then
@@ -24,7 +26,14 @@ fi
 SUDO=()
 [[ "$(id -u)" == 0 ]] || SUDO=(sudo)
 command -v docker >/dev/null 2>&1 || { echo "ERROR: 没有 docker" >&2; exit 2; }
-[[ -f "$SOURCE_COMPOSE" ]] || { echo "ERROR: 找不到测试服编排文件" >&2; exit 2; }
+RELEASE_COMPOSE="$SOURCE_COMPOSE"
+PROJECT_ARGS=()
+if [[ "$MODE" == update ]]; then
+  RELEASE_COMPOSE="$COMPOSE_FILE"
+  PROJECT_ARGS=(-p common-java)
+  "${SUDO[@]}" test -s "$ENV_FILE" || { echo "ERROR: 找不到现有 Common Java 环境配置" >&2; exit 2; }
+fi
+"${SUDO[@]}" test -f "$RELEASE_COMPOSE" || { echo "ERROR: 找不到测试服编排文件" >&2; exit 2; }
 
 # sudo 可能清理环境，明确传递本次发布使用的 Compose 覆盖项。
 COMPOSE_OVERRIDES=()
@@ -34,7 +43,7 @@ done
 compose() {
   local file="$1"
   shift
-  "${SUDO[@]}" env "${COMPOSE_OVERRIDES[@]}" docker compose -f "$file" --env-file "$ENV_FILE" "$@"
+  "${SUDO[@]}" env "${COMPOSE_OVERRIDES[@]}" docker compose "${PROJECT_ARGS[@]}" -f "$file" --env-file "$ENV_FILE" "$@"
 }
 
 "${SUDO[@]}" mkdir -p -- "$COMPOSE_DIR"
@@ -96,25 +105,39 @@ elif ! env_assignment POSTGRES_PASSWORD "$required_value"; then
   echo "ERROR: 缺少 POSTGRES_PASSWORD，请先配置 PostgreSQL 并核对数据迁移" >&2
   exit 2
 fi
-compose "$SOURCE_COMPOSE" config -q
+compose "$RELEASE_COMPOSE" config -q
+if [[ "$MODE" == update ]]; then
+  app_id="$(compose "$COMPOSE_FILE" ps -aq app)"
+  existing_id="$("${SUDO[@]}" docker container inspect --format '{{.Id}}' cyt-common-java)"
+  [[ "$app_id" == "$existing_id" ]] || { echo "ERROR: Common Java app 不属于现有部署" >&2; exit 2; }
+fi
 
 flyway() {
   "${SUDO[@]}" env "${COMPOSE_OVERRIDES[@]}" \
     COMMON_FLYWAY_IMAGE="${COMMON_FLYWAY_IMAGE:-flyway/flyway:11.20.2-alpine}" \
     COMMON_DATABASE_CONTAINER="${database_id:-}" \
-    bash "$SRC_DIR/deploy/test-server/db-upgrade.sh" "$SRC_DIR" "$@"
+    bash "$SCRIPT_DIR/db-upgrade.sh" "$SRC_DIR" "$@"
 }
 if [[ "$external_database" == true ]]; then
   echo "==> 使用测试服配置的外部 PostgreSQL"
   flyway_action=migrate
   if [[ "$MODE" == prepare ]]; then flyway_action=info; fi
-  compose "$SOURCE_COMPOSE" config --format json | flyway --external-compose-stdin "$flyway_action"
-  "${SUDO[@]}" cp -- "$SOURCE_COMPOSE" "$COMPOSE_FILE"
+  flyway_options=(--external-compose-stdin)
+  if [[ "$MODE" == update ]]; then
+    echo "==> Flyway 使用现有 Common Java 应用容器网络"
+    flyway_options+=(--network-container "$app_id")
+  fi
+  compose "$RELEASE_COMPOSE" config --format json | flyway "${flyway_options[@]}" "$flyway_action"
+  if [[ "$MODE" != update ]]; then
+    "${SUDO[@]}" cp -- "$SOURCE_COMPOSE" "$COMPOSE_FILE"
+  fi
 else
-  "${SUDO[@]}" cp -- "$SOURCE_COMPOSE" "$COMPOSE_FILE"
-  echo "==> 启动 PostgreSQL 并等待就绪"
-  compose "$COMPOSE_FILE" up -d --wait --wait-timeout "$WAIT_SECONDS" db
-  [[ "$MODE" != prepare ]] || exit 0
+  if [[ "$MODE" != update ]]; then
+    "${SUDO[@]}" cp -- "$SOURCE_COMPOSE" "$COMPOSE_FILE"
+    echo "==> 启动 PostgreSQL 并等待就绪"
+    compose "$COMPOSE_FILE" up -d --wait --wait-timeout "$WAIT_SECONDS" db
+    [[ "$MODE" != prepare ]] || exit 0
+  fi
 
   database_id="$(compose "$COMPOSE_FILE" ps -q db)"
   [[ "$database_id" =~ ^[0-9a-f]{12,64}$ ]] || {
@@ -122,11 +145,17 @@ else
   }
   flyway --database-container "$database_id" migrate
 fi
-[[ "$MODE" == deploy ]] || exit 0
+[[ "$MODE" == deploy || "$MODE" == update ]] || exit 0
 
 echo "==> 拉取并更新应用"
-compose "$COMPOSE_FILE" pull app
-compose "$COMPOSE_FILE" up -d --no-deps --pull never app
+single_container=false
+if [[ "$MODE" == update ]] && "${SUDO[@]}" grep -qF '"x-cyt-common-single-container"' "$COMPOSE_DIR/docker-compose.override.yml" 2>/dev/null; then
+  single_container=true
+  "${SUDO[@]}" python3 /opt/cyt-common/deploy/single-container/release.py --java "${COMMON_JAVA_IMAGE:?缺少 Common 候选镜像}"
+else
+  compose "$COMPOSE_FILE" pull app
+  compose "$COMPOSE_FILE" up -d --no-deps --no-build --pull never app
+fi
 
 health_url="${HEALTH_URL:-}"
 if [[ -z "$health_url" ]]; then
@@ -185,7 +214,12 @@ print(public_url)
 ')"
 fi
 if [[ -n "$public_url" ]]; then
-  python3 "$SRC_DIR/deploy/test-server/verify-frontend.py" --base-url "$public_url" --timeout 10
+  verifier="$SRC_DIR/deploy/test-server/verify-frontend.py"
+  if [[ "$single_container" == true ]]; then
+    "${SUDO[@]}" docker exec -i cyt-common-java python3 - --base-url "$public_url" --timeout 10 < "$verifier"
+  else
+    python3 "$verifier" --base-url "$public_url" --timeout 10
+  fi
 fi
 
 # 只有应用健康且公网验证成功后，才在现有 .env 中记录新镜像。

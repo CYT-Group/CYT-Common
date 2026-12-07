@@ -124,14 +124,20 @@ case "${1:-}" in
     elif [[ "$*" == *' up '* && "${@: -1}" == 'db' ]]; then event='database.wait';
     elif [[ "$*" == *' pull app' ]]; then event='application.pull';
     elif [[ "$*" == *' up '* && "${@: -1}" == 'app' ]]; then event='application.replace';
+    elif [[ "$*" == *' ps -aq app' ]]; then event='application.select';
     elif [[ "$*" == *' ps -q db' ]]; then event='database.select';
     elif [[ "$*" == *' port app 8189' ]]; then event='application.port';
     else event='compose.unexpected'; fi
+    ;;
+  container)
+    if [[ "$*" == *' inspect '* && "${@: -1}" == 'cyt-common-java' ]]; then event='application.inspect'; fi
     ;;
   logs) event='application.logs' ;;
 esac
 printf '%s\\t%s\\t%s; APP_PORT=%s; COMPOSE_PROFILES=%s; CORS_ALLOW_ORIGINS=%s\\n' "$event" "$image" "$*" "${APP_PORT:-}" "${COMPOSE_PROFILES:-}" "${CORS_ALLOW_ORIGINS:-}" >> "$RELEASE_TEST_EVENTS"
 if [[ "$event" == 'compose.unexpected' || "$event" == 'docker.other' ]]; then exit 94; fi
+if [[ "$event" == 'application.select' ]]; then printf '%s\n' "${RELEASE_TEST_SELECTED_APP:-app-container-id}"; fi
+if [[ "$event" == 'application.inspect' ]]; then printf '%s\n' 'app-container-id'; fi
 if [[ "$event" == 'database.select' ]]; then printf '%s\\n' "$RELEASE_TEST_DATABASE_ID"; fi
 if [[ "$event" == 'compose.json' ]]; then
   printf '%s\\n' '{"services":{"app":{"environment":{"ENV":"test","POSTGRES_URL":"jdbc:postgresql://cloud.invalid:5432/cyt_common","POSTGRES_USERNAME":"cloud_test","POSTGRES_PASSWORD":"fixture-cloud-password"}}}}'
@@ -291,6 +297,24 @@ esac
         migrate = next(e[2] for e in self.events() if e[0] == 'migration.migrate')
         self.assertIn('--external-compose-stdin', migrate)
         self.assertNotIn('fixture-cloud-password', result.stdout + result.stderr)
+
+    def test_update_uses_installed_compose_and_only_replaces_the_existing_app(self):
+        self.environment_file.write_text(self.external_environment(), encoding='utf-8')
+        self.success(self.run_release('redeploy.sh', 'update', PUBLIC_BASE_URL=''))
+        self.assertEqual(self.old_compose, (self.compose / 'docker-compose.yml').read_bytes())
+        self.assertNotIn('database.wait', self.names())
+        migration = next(event for event in self.events() if event[0] == 'migration.migrate')
+        self.assertIn('--external-compose-stdin --network-container app-container-id migrate', migration[2])
+        event = next(event for event in self.events() if event[0] == 'application.replace')
+        self.assertIn('-p common-java', event[2])
+        self.assertIn('up -d --no-deps --no-build --pull never app', event[2])
+
+    def test_update_rejects_a_different_compose_container_before_migration(self):
+        self.environment_file.write_text(self.external_environment(), encoding='utf-8')
+        result = self.run_release('redeploy.sh', 'update', RELEASE_TEST_SELECTED_APP='other-container')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('migration.migrate', self.names())
+        self.assertNotIn('application.replace', self.names())
 
     def test_cloud_prepare_only_checks_the_external_database(self):
         config = self.external_environment()

@@ -114,16 +114,18 @@ class MigrationPolicyTests(unittest.TestCase):
             'POSTGRES_USERNAME': 'common_test', 'POSTGRES_PASSWORD': 'fixture=external',
         }}}}
         self.write('V20261112_001__change.sql')
-        with patch('sys.stdin', io.StringIO(json.dumps(config))), patch('subprocess.run') as run:
-            MODULE['main'](['--root', str(self.directory), '--migrations-dir', str(self.directory),
-                            '--external-compose-stdin', 'info'])
-        run.assert_called_once()
-        command = run.call_args.args[0]
-        self.assertEqual('host', command[command.index('--network') + 1])
-        self.assertEqual('info', command[-1])
-        self.assertEqual(config['services']['app']['environment']['POSTGRES_URL'],
-                         run.call_args.kwargs['env']['FLYWAY_URL'])
-        self.assertNotIn('fixture=external', command)
+        for network, options in [('host', []), ('container:common-app', ['--network-container', 'common-app'])]:
+            with self.subTest(network=network), patch('sys.stdin', io.StringIO(json.dumps(config))), \
+                    patch('subprocess.run') as run:
+                MODULE['main'](['--root', str(self.directory), '--migrations-dir', str(self.directory),
+                                '--external-compose-stdin', *options, 'info'])
+                run.assert_called_once()
+                command = run.call_args.args[0]
+                self.assertEqual(network, command[command.index('--network') + 1])
+                self.assertEqual('info', command[-1])
+                self.assertEqual(config['services']['app']['environment']['POSTGRES_URL'],
+                                 run.call_args.kwargs['env']['FLYWAY_URL'])
+                self.assertNotIn('fixture=external', command)
 
     def test_stopped_database_and_unsafe_database_name_are_rejected(self):
         for result in [self.inspect_result(running=False), self.inspect_result(database='other?schema=public')]:
