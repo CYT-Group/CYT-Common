@@ -75,6 +75,10 @@ class PublicCapabilitiesTest {
 
   private static void removeJavaOnlyOperations(Map<String, JsonNode> actual) {
     for (String key : List.of(
+        "wecom.portal_bot.rooms_list",
+        "wecom.portal_bot.room_bookings",
+        "wecom.portal_bot.room_book",
+        "wecom.portal_bot.room_cancel",
         "tiktok.conversations.list",
         "tiktok.messages.list",
         "tiktok.messages.send",
