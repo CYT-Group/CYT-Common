@@ -64,13 +64,22 @@ public class WecomAdapter implements PlatformAdapter {
 
   @Override
   public void checkSimulationConfiguration(OperationDefinition op, String system) {
+    if (meetingRoomOperation(op.key().substring(6))) {
+      meetingRoomContext(system);
+      return;
+    }
     Context c = context(Map.of(), system);
     if (op.key().equals("wecom.directory.search_users")) requireSearchAgent(c);
   }
 
   public Object invoke(OperationDefinition op, Map<String, Object> p, String system) {
-    Context c = context(p, system);
     String key = op.key().substring(6);
+    if (meetingRoomOperation(key)) {
+      Context room = meetingRoomContext(system);
+      return WecomMeetingRooms.invoke(key.substring(11), p,
+          (path, body) -> call(room, "POST", path, Map.of(), body, false));
+    }
+    Context c = context(p, system);
     if (key.startsWith("hr.")) {
       String prefix = c.app().equals("default") ? "WEWORK" : "WEWORK_APP_" + c.app().toUpperCase(Locale.ROOT);
       String hrSecret = credentials.resolve(prefix + "_HR_SECRET", system);
@@ -296,6 +305,22 @@ public class WecomAdapter implements PlatformAdapter {
           nonNull(JsonUtils.obj("fileid", p.get("fileid"), "selected_ticket", p.get("selected_ticket"))),
           false);
     throw GatewayException.config("未知微盘操作: " + action);
+  }
+
+  private static boolean meetingRoomOperation(String key) {
+    return switch (key) {
+      case "portal_bot.rooms_list", "portal_bot.room_bookings", "portal_bot.room_book", "portal_bot.room_cancel" -> true;
+      default -> false;
+    };
+  }
+
+  private Context meetingRoomContext(String system) {
+    if (!Set.of("oa", "portal").contains(system))
+      throw GatewayException.forbidden("此调用系统不能使用共享会议室应用");
+    Context context = context(Map.of(), "oa");
+    String secret = credentials.raw("WEWORK_MEETING_ROOM_SECRET");
+    if (secret.isBlank()) return context;
+    return new Context(context.app(), context.corp(), secret, "", 0, context.base(), context.headers());
   }
 
   private Context context(Map<String, Object> p, String system) {

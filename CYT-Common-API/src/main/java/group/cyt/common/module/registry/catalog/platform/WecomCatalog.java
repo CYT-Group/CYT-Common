@@ -12,6 +12,7 @@ public final class WecomCatalog implements PlatformCatalog {
   public void register(CatalogBuilder catalog) {
     catalog.platform("wecom", "企业微信", "600/min");
     catalog.credentials(credentials());
+    WecomMeetingRoomCatalog.register(catalog);
     catalog.alias("wecom.message.send_text", "wecom.messages.send_text");
     catalog.alias("wecom.message.send_markdown", "wecom.messages.send_markdown");
     catalog.alias("wecom.contact.get_user", "wecom.users.get");
@@ -92,6 +93,9 @@ public final class WecomCatalog implements PlatformCatalog {
                 "WEWORK_SECRET", "应用 Secret", true, true, "自建应用的 Secret", "", false, "", false),
             new PlatformCredentials.Variable(
                 "WEWORK_AGENT_ID", "AgentId", true, false, "自建应用的 AgentId", "", false, "", false),
+            new PlatformCredentials.Variable(
+                "WEWORK_MEETING_ROOM_SECRET", "共享会议室 Secret", false, true,
+                "门户和 OA 使用同一企业的会议室应用；未设置时使用已获会议室授权的 OA 自建应用", "", false, "", false),
             new PlatformCredentials.Variable(
                 "WEWORK_CONTACT_SECRET",
                 "通讯录 Secret",
