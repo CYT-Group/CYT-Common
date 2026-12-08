@@ -213,7 +213,7 @@ public class ShopifyAdapter implements PlatformAdapter {
     if (!Objects.equals(p.get("updated_at"), order.get("updatedAt")))
       return cancellationRejected(c, id, "Shopify 订单已更新，请重新核对");
     if (!order.containsKey("cancelledAt") || order.get("cancelledAt") != null
-        || !"UNFULFILLED".equals(order.get("displayFulfillmentStatus"))
+        || !Set.of("UNFULFILLED", "ON_HOLD").contains(JsonUtils.str(order, "displayFulfillmentStatus"))
         || !(order.get("fulfillments") instanceof List<?> fulfillments)
         || fulfillments.stream().anyMatch(entry -> !Set.of("CANCELLED", "FAILURE", "ERROR")
             .contains(JsonUtils.str(JsonUtils.map(entry), "status"))))

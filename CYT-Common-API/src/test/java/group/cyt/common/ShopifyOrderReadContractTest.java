@@ -13,6 +13,8 @@ import group.cyt.common.module.registry.model.OperationDefinition;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 /** Synthetic upstream only: stable full line snapshots for the CS order mirror. */
@@ -169,15 +171,16 @@ class ShopifyOrderReadContractTest {
     assertEquals(updatedOrder, result.get("order"));
   }
 
-  @Test
-  void cancellationChecksSnapshotAndMapsEachRefundMode() {
+  @ParameterizedTest
+  @ValueSource(strings = {"UNFULFILLED", "ON_HOLD"})
+  void cancellationChecksSnapshotAndMapsEachRefundMode(String fulfillmentStatus) {
     var cancel = new OperationDefinition("shopify.orders.cancel", "shopify", "", "", "", true, true,
         30, 0, "", false, List.of("write"), "", 0, "", null);
     for (String method : List.of("original", "credit", "later")) {
       var http = mock(UpstreamHttp.class);
       var snapshot = JsonUtils.obj("data", JsonUtils.obj("shop", JsonUtils.obj("myshopifyDomain", STORE),
           "order", JsonUtils.obj("id", ID, "updatedAt", VERSION, "cancelledAt", null,
-              "displayFulfillmentStatus", "UNFULFILLED", "displayFinancialStatus", "PAID",
+              "displayFulfillmentStatus", fulfillmentStatus, "displayFinancialStatus", "PAID",
               "fulfillments", List.of(), "customer", JsonUtils.obj("id", "customer-test"),
               "totalReceivedSet", JsonUtils.obj("presentmentMoney", JsonUtils.obj("amount", "25", "currencyCode", "USD")),
               "totalRefundedSet", JsonUtils.obj("presentmentMoney", JsonUtils.obj("amount", "0", "currencyCode", "USD")))));
