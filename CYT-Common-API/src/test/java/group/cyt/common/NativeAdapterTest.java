@@ -18,6 +18,7 @@ import group.cyt.common.module.adapter.lingxing.LingxingAdapter;
 import group.cyt.common.module.adapter.mabang.MabangAdapter;
 import group.cyt.common.module.adapter.nas.NasAdapter;
 import group.cyt.common.module.adapter.portal.PortalDirectoryAdapter;
+import group.cyt.common.module.adapter.tencentdocs.TencentDocsAdapter;
 import group.cyt.common.module.adapter.quickcep.QuickcepAdapter;
 import group.cyt.common.module.adapter.shopify.ShopifyAdapter;
 import group.cyt.common.module.adapter.source.CustomerSourcesAdapter;
@@ -1281,6 +1282,7 @@ class NativeAdapterTest {
             mock(DiscordGatewayListener.class)),
         new CustomerSourcesAdapter(credentials, http),
         new TikTokAdapter(credentials, http),
+        new TencentDocsAdapter("", "", "", ""),
         new PortalDirectoryAdapter(new GatewaySettings(new MockEnvironment()), credentials, http));
   }
 

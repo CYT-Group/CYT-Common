@@ -35,7 +35,10 @@ class OperationContractTest {
     var registry = new OperationRegistry(mock(GatewayStore.class));
     String key = JsonUtils.str(item, "operation");
     var op = registry.get(key);
-    var normalized = registry.validate(op, JsonUtils.map(item.get("params")));
+    var params = JsonUtils.map(item.get("params"));
+    var normalized = registry.validate(op, params);
+    if (key.equals("shopify.orders.get") && !params.containsKey("include_fulfillment_origin"))
+      assertEquals(false, normalized.remove("include_fulfillment_origin"));
     assertEquals(
         JsonUtils.write(JsonUtils.sorted(item.get("normalized"))),
         JsonUtils.write(JsonUtils.sorted(normalized)),
@@ -179,6 +182,7 @@ class OperationContractTest {
     assertTrue(operations > 0, "Java 内置目录里没有操作");
     long newNativeOperations = registry.builtinOperations().stream()
         .filter(operation -> operation.platform().equals("tiktok")
+            || operation.platform().equals("tencentdocs")
             || operation.key().equals("shopify.disputes.list")
             || operation.key().equals("shopify.orders.tags")
             || operation.key().equals("wecom.directory.search_users")

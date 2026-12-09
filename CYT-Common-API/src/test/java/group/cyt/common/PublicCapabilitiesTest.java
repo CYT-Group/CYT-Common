@@ -63,6 +63,13 @@ class PublicCapabilitiesTest {
         operationSchema = operationSchema.deepCopy();
         assertNotNull(((ObjectNode) operationSchema.path("properties")).remove("snapshot"));
       }
+      if (key.equals("shopify.orders.get")) {
+        operationSchema = operationSchema.deepCopy();
+        var origin = ((ObjectNode) operationSchema.path("properties")).remove("include_fulfillment_origin");
+        assertNotNull(origin);
+        assertEquals("boolean", origin.path("type").asText());
+        assertEquals(BooleanNode.FALSE, origin.path("default"));
+      }
       String schema =
           JsonUtils.write(
               JsonUtils.sorted(
@@ -103,6 +110,10 @@ class PublicCapabilitiesTest {
         "nas.objects.upload",
         "nas.objects.thumbnails",
         "nas.folders.create_batch",
+        "tencentdocs.oauth.configuration",
+        "tencentdocs.oauth.app_token",
+        "tencentdocs.oauth.exchange",
+        "tencentdocs.oauth.refresh",
         "wecom.directory.search_users",
         "portal.directory.search_users",
         "wecom.wedrive.file_list",

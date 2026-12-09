@@ -27,7 +27,9 @@ public final class TencentDocsCatalog implements PlatformCatalog {
     catalog.operation(operation("tencentdocs.oauth." + action).summary(summary)
         .description("仅向正式畅韵云的专用服务端调用方签发令牌。")
         .category("账号授权").sensitive(true).timeout(18).retries(0).tags("write")
-        .params(object("type", "object", "properties", properties, "required", required, "additionalProperties", false))
+        .params(object("type", "object", "properties", properties, "required", required,
+            "additionalProperties", false, "examples",
+            array(field == null ? object() : object(field, "example-" + field))))
         .response(action.equals("configuration") ? object("type", "object",
             "required", array("client_id","callback_url","token_encryption_key"),
             "properties", object("client_id", object("type","string"), "callback_url", object("type","string"),
