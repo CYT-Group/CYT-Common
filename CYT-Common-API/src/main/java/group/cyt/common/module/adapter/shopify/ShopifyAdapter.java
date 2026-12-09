@@ -538,21 +538,21 @@ public class ShopifyAdapter implements PlatformAdapter {
     var quote = payment.quote(plan);
     if (!Objects.equals(quote.get("order_id"), p.get("order_id")))
       throw GatewayException.invalid("Shopify 返回的订单与申请退款订单不一致");
-    if (!Objects.equals(quote.get("currency"), quote.get("shop_currency")))
-      throw GatewayException.invalid("订单页退款仅支持支付币种与店铺币种一致的订单");
+    if (!p.containsKey("currency") && !Objects.equals(quote.get("currency"), quote.get("shop_currency")))
+      throw GatewayException.invalid("请确认客户实际支付币种后再提交退款");
     boolean credit = "store_credit".equals(target);
     if (credit && new BigDecimal(JsonUtils.str(quote, "bonus_credit_amount")).signum() > 0)
       throw GatewayException.invalid("店铺余额退款不能超过订单当前可退余额");
     plan.put("currency", quote.get("currency"));
     plan.put("quote_hash", quote.get("quote_hash"));
     var result = payment.execute(plan);
-    if (credit && !confirmedStoreCredit(result, quote))
-      throw new GatewayException(502, "upstream_error", "Shopify 店铺余额退款结果待核对", false);
+    if (!confirmedLiveRefund(result, quote))
+      throw new GatewayException(502, "upstream_error", "Shopify 退款结果待核对", false);
     result.put("refund_target", target);
     return result;
   }
 
-  private static boolean confirmedStoreCredit(
+  private static boolean confirmedLiveRefund(
       Map<String, Object> result, Map<String, Object> quote) {
     var refund = JsonUtils.map(result.get("refund"));
     String currency = JsonUtils.str(quote, "currency");
@@ -561,33 +561,41 @@ public class ShopifyAdapter implements PlatformAdapter {
       return false;
     try {
       var expected = new BigDecimal(JsonUtils.str(quote, "amount"));
-      var total = creditMoney(refund.get("totalRefundedSet"), currency);
+      var total = presentmentAmount(refund.get("totalRefundedSet"), currency);
       if (total == null || total.compareTo(expected) != 0) return false;
-      BigDecimal credited = BigDecimal.ZERO;
+      boolean credit = "store_credit".equals(quote.get("target"));
+      Map<List<String>, BigDecimal> expectedPayments = new HashMap<>();
+      if (credit) {
+        expectedPayments.put(List.of("", "shopify_store_credit"), expected);
+      } else {
+        for (Object item : JsonUtils.list(quote.get("allocations"))) {
+          var payment = JsonUtils.map(item);
+          expectedPayments.put(List.of(JsonUtils.str(payment, "parent_id"), JsonUtils.str(payment, "gateway")),
+              new BigDecimal(JsonUtils.str(payment, "amount")));
+        }
+      }
+      Map<List<String>, BigDecimal> refundedPayments = new HashMap<>();
       for (Object item : JsonUtils.list(JsonUtils.at(refund, "transactions.nodes"))) {
         var transaction = JsonUtils.map(item);
-        if (!"shopify_store_credit".equals(transaction.get("gateway"))
-            || !"REFUND".equals(transaction.get("kind"))
-            || !"SUCCESS".equals(transaction.get("status")))
+        if (!"REFUND".equals(transaction.get("kind")) || !"SUCCESS".equals(transaction.get("status")))
           return false;
-        var amount = creditMoney(transaction.get("amountSet"), currency);
+        var amount = presentmentAmount(transaction.get("amountSet"), currency);
         if (amount == null || amount.signum() <= 0) return false;
-        credited = credited.add(amount);
+        String parent = credit ? "" : JsonUtils.str(JsonUtils.map(transaction.get("parentTransaction")), "id");
+        refundedPayments.merge(List.of(parent, JsonUtils.str(transaction, "gateway")), amount, BigDecimal::add);
       }
-      return credited.compareTo(expected) == 0;
+      return expectedPayments.keySet().equals(refundedPayments.keySet())
+          && expectedPayments.entrySet().stream()
+              .allMatch(payment -> payment.getValue().compareTo(refundedPayments.get(payment.getKey())) == 0);
     } catch (NumberFormatException e) {
       return false;
     }
   }
 
-  private static BigDecimal creditMoney(Object moneyBag, String currency) {
-    var money = JsonUtils.map(moneyBag);
-    var presentment = JsonUtils.map(money.get("presentmentMoney"));
-    var shop = JsonUtils.map(money.get("shopMoney"));
-    if (!currency.equals(presentment.get("currencyCode")) || !currency.equals(shop.get("currencyCode")))
-      return null;
-    var amount = new BigDecimal(JsonUtils.str(presentment, "amount"));
-    return amount.compareTo(new BigDecimal(JsonUtils.str(shop, "amount"))) == 0 ? amount : null;
+  private static BigDecimal presentmentAmount(Object moneyBag, String currency) {
+    var presentment = JsonUtils.map(JsonUtils.map(moneyBag).get("presentmentMoney"));
+    return currency.equals(presentment.get("currencyCode"))
+        ? new BigDecimal(JsonUtils.str(presentment, "amount")) : null;
   }
 
   private Object refund(Client c, Map<String, Object> p) {
