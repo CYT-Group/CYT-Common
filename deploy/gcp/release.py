@@ -84,6 +84,8 @@ def promote(service, revision, digest_image, token, created_at, build_id):
     ready = next((item for item in snapshot.get('conditions', []) if item.get('type') == 'Ready'), {})
     if ready.get('state') != 'CONDITION_SUCCEEDED':
         raise ReleaseFailure('目标 revision 尚未就绪，停止切流')
+    if snapshot.get('scaling', {}).get('minInstanceCount', 0) != 0:
+        raise ReleaseFailure('目标 revision 设置了独立常驻实例；请使用服务级最小实例数')
     containers = snapshot.get('containers', [])
     if not containers or containers[0].get('image') != digest_image:
         raise ReleaseFailure('目标 revision 的镜像 digest 与本次构建不一致')

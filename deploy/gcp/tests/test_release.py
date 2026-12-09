@@ -184,6 +184,13 @@ class ReleaseTests(unittest.TestCase):
                 MODULE.promote(service(), REVISION, IMAGE, 'token', STAMP, BUILD)
         self.assertEqual(1, api.call_count)
 
+    def test_candidate_with_revision_minimum_never_changes_traffic(self):
+        candidate = dict(snapshot(), scaling={'minInstanceCount': 1})
+        with patch.object(MODULE, 'api', return_value=candidate) as api:
+            with self.assertRaisesRegex(MODULE.ReleaseFailure, '服务级最小实例'):
+                MODULE.promote(service(), REVISION, IMAGE, 'token', STAMP, BUILD)
+            self.assertEqual(1, api.call_count)
+
     def test_etag_conflicts_are_not_retried(self):
         for status in [409, 412]:
             error = HTTPError('https://run.googleapis.com', status, 'conflict', {}, None)

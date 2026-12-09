@@ -103,7 +103,9 @@ steps:
       # 原始 Gmail MIME 经 Base64 后可超过 40 MB，默认 JVM 堆不足以并发解析。
       - '--memory=2Gi'
       - '--cpu=1'
-      - '--min-instances=${_MIN_INSTANCES}'
+      # 常驻容量跟随承流版本；历史标签按需唤起，不各自保留最小实例。
+      - '--min=${_MIN_INSTANCES}'
+      - '--min-instances=0'
       - '--max-instances=${_MAX_INSTANCES}'
       - '${_CPU_FLAG}'
       - '--timeout=300s'

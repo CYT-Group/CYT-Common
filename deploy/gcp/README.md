@@ -188,6 +188,7 @@ Cloud Run 不在应用启动时升级数据库；独立 Job 使用与测试服�
 构建时间从 Cloud Build 服务端读取；服务保留 `deploy.cyt.group/build-created-at` 和 `deploy.cyt.group/build-id` 注解，
 较旧构建不能覆盖更新的已发布构建。流量和这两个注解通过同一次带 etag 的 Cloud Run v2 PATCH 更新；
 发生 409/412 冲突立即停止，不重新读取后强行覆盖。原有流量 tag 保留为零常规流量。
+常驻实例数设在服务级，随主流量分配；新建 revision 的最小实例数设为零，退出主流量后可按访问量缩到零。
 
 首次创建服务时 Cloud Run 不支持 `--no-traffic`，首个 revision 会直接接收流量，因此首次创建必须串行。
 这套校验不等同于全流程发布互斥；同一环境仍应串行发布，迁移与应用需保持向后兼容。
