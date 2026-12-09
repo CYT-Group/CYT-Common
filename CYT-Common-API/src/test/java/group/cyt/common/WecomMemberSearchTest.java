@@ -34,7 +34,9 @@ import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -185,6 +187,43 @@ class WecomMemberSearchTest {
   }
 
   @Test
+  void sharesDepartmentScanAcrossKeywordsAndRechecksDepartmentVisibility() throws Exception {
+    var directoryLists = new CountDownLatch(2);
+    var scopeCalls = new AtomicInteger();
+    when(http.json(eq("GET"), anyString(), anyMap(), isNull(), anyDouble()))
+        .thenAnswer(request -> {
+          var uri = appRequest(request.getArgument(1));
+          return switch (uri.getPath()) {
+            case "/cgi-bin/agent/get" -> scope(
+                scopeCalls.getAndIncrement() < 2 ? List.of(10) : List.of(20), List.of(), List.of());
+            case "/cgi-bin/department/list" -> {
+              directoryLists.countDown();
+              yield ok("department", List.of(department(10, 1, "采购部"), department(20, 1, "售后部")));
+            }
+            case "/cgi-bin/user/simplelist" -> {
+              if (uri.getQuery().contains("department_id=10&")) {
+                assertTrue(directoryLists.await(5, TimeUnit.SECONDS));
+                yield ok("userlist", List.of(member("a", "Alice", 10), member("b", "Bob", 10)));
+              }
+              yield ok("userlist", List.of(member("c", "Carol", 20)));
+            }
+            default -> throw new AssertionError(uri.getPath());
+          };
+        });
+
+    try (var searches = Executors.newVirtualThreadPerTaskExecutor()) {
+      var alice = searches.submit(() -> search("Alice"));
+      var bob = searches.submit(() -> search("Bob"));
+      assertEquals(1, alice.get(10, TimeUnit.SECONDS).get("total"));
+      assertEquals(1, bob.get(10, TimeUnit.SECONDS).get("total"));
+    }
+    assertEquals(0, search("Alice").get("total"));
+    assertEquals(1, search("Carol").get("total"));
+    verify(http, times(4)).json(eq("GET"), contains("/agent/get"), anyMap(), isNull(), anyDouble());
+    verify(http, times(2)).json(eq("GET"), contains("/user/simplelist"), anyMap(), isNull(), anyDouble());
+  }
+
+  @Test
   void limitsDepartmentConcurrencyAndRetriesTransientWecomConcurrencyLimits() {
     var firstWave = new CountDownLatch(2);
     var active = new AtomicInteger();
@@ -223,6 +262,7 @@ class WecomMemberSearchTest {
   @ParameterizedTest
   @ValueSource(ints = {45009, 45033})
   void preservesRateLimitAndFailsWithoutPartialResults(int code) {
+    var rateLimited = new AtomicBoolean(true);
     when(http.json(eq("GET"), anyString(), anyMap(), isNull(), anyDouble()))
         .thenAnswer(
             request -> {
@@ -231,10 +271,12 @@ class WecomMemberSearchTest {
                 case "/cgi-bin/agent/get" -> scope(List.of(10, 20), List.of(), List.of());
                 case "/cgi-bin/department/list" ->
                     ok("department", List.of(department(10, 1, "采购部"), department(20, 1, "售后部")));
-                case "/cgi-bin/user/simplelist" ->
-                    uri.getQuery().contains("department_id=10&")
-                        ? ok("userlist", List.of(member("a", "张三", 10)))
-                        : Map.of("errcode", code);
+                case "/cgi-bin/user/simplelist" -> {
+                  if (uri.getQuery().contains("department_id=10&"))
+                    yield ok("userlist", List.of(member("a", "张三", 10)));
+                  if (rateLimited.get()) yield Map.of("errcode", code);
+                  yield ok("userlist", List.of(member("b", "张三", 20)));
+                }
                 default -> throw new AssertionError(uri.getPath());
               };
             });
@@ -243,6 +285,8 @@ class WecomMemberSearchTest {
     assertEquals("WECOM_" + code, error.code);
     verify(http, times(code == 45033 ? 3 : 1))
         .json(eq("GET"), contains("department_id=20&"), anyMap(), isNull(), anyDouble());
+    rateLimited.set(false);
+    assertEquals(2, search("张三").get("total"));
   }
 
   @Test

@@ -122,6 +122,30 @@ const data = await gateway.call("docusign.templates.list", { page_size: 1 });
 
 Common 使用 `PORTAL_DIRECTORY_BASE_URL` 和 `PORTAL_DIRECTORY_QUERY_TOKEN` 查询门户。门户须配置查询令牌和调用系统的部门范围。门户同步走内部实时入口，配置 `CYT_PORTAL_DIRECTORY_REFRESH_TOKEN`，其值与 Common 为同步调用系统设置的 `PORTAL_DIRECTORY_REFRESH_TOKEN_<SYSTEM>` 一致。同步沿用网关身份、操作授权和已绑定的企微应用。
 
+### 企微自建应用成员搜索快照
+
+`POST /integrations/wecom/directory/search-users` 可按调用系统启用持久化快照。在 Common 配置
+`WEWORK_MEMBER_SEARCH_SNAPSHOT_SYSTEMS` 为逗号分隔的系统标识，例如 `rd`。启用后，网关每次
+仍读取自建应用的可见部门、直接授权成员和标签范围，使用同一凭据和范围的完整快照查询姓名。
+快照跨实例共用，超过 45 秒会尝试刷新，最多可使用 5 分钟内的结果。范围变化或快照缺失时，
+网关发起刷新并返回 `503 directory_warming` 和 `Retry-After: 5`。适配器查询预算为 8 秒。
+
+Redis 由 `GATEWAY_REDIS_CACHE_OPERATIONS` 按操作标识启用。配置 Redis 后，默认启用
+`wecom.directory.search_users`，所有获准调用该操作的系统都可使用 Redis。已启用持久化快照的调用方
+缓存完整快照，实时查询模式缓存部门成员扫描结果。两种模式共用 45 秒 Redis 有效期，每次仍核验应用
+可见范围。缓存按环境、调用系统、应用凭据与可见范围隔离，并用 `CREDENTIAL_MASTER_KEY` 加密。
+
+连接可用 Secret Manager 注入的 `WEWORK_MEMBER_SEARCH_REDIS_URL`，省略时复用 `REDIS_URL`。
+Redis 缺失、超时或过期时，快照模式回读 PostgreSQL，实时模式沿用现有扫描流程。快照刷新租约和
+最长 5 分钟的回退窗口仍由 PostgreSQL 管理。
+
+应用数据库迁移后，在候选版本接流量前，以目标系统身份调用
+`POST /integrations/internal/wecom/directory-search-refresh`。请求须有 `wecom.directory.search_users`
+授权，并携带与 `PORTAL_DIRECTORY_REFRESH_TOKEN_<SYSTEM>` 一致的 `X-Cyt-Directory-Refresh-Token`。
+返回 `data.ready=true` 后可验证正常搜索。部署会缩到零的 Cloud Run 实例时，可定期调用这个
+同步入口维护快照，调用方需为它使用单独的超时预算。刷新失败时，只有凭据及可见范围仍匹配的
+有效快照可以继续使用。
+
 ## 专用业务路由
 
 `POST /integrations/shopify/stores/list` 供客服系统 `cs` 核对店铺，依赖 `shopify.orders.list` 授权。请求传 `{"stores":["example.myshopify.com"]}`，每次最多 250 个域名。`data.stores[]` 按店铺返回核对状态，可取 `authorized`、`pending` 或 `unavailable`。授权店铺还可返回店铺 ID、名称、币种、时区和权限范围等字段。

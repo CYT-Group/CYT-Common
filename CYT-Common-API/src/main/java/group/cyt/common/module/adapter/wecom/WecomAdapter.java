@@ -5,6 +5,8 @@ import group.cyt.common.core.http.UpstreamHttp;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.PlatformAdapter;
 import group.cyt.common.module.adapter.support.TokenCache;
+import group.cyt.common.module.adapter.wecom.WecomMemberSearchSnapshots.DepartmentMembers;
+import group.cyt.common.module.adapter.wecom.WecomMemberSearchSnapshots.Directory;
 import group.cyt.common.module.credential.service.CredentialService;
 import group.cyt.common.module.registry.model.OperationDefinition;
 import group.cyt.common.module.registry.service.*;
@@ -14,6 +16,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Function;
 import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -27,10 +30,36 @@ public class WecomAdapter implements PlatformAdapter {
       String base,
       Map<String, String> headers) {}
 
+  private record DepartmentSearchKey(String system, String credential, Set<Integer> departments) {}
+
+  private record DepartmentSearchResult(
+      Map<Integer, List<Map<String, Object>>> members, long expiresAt) {}
+
+  private record SearchScope(
+      Set<Integer> departments,
+      Map<Integer, String> names,
+      Set<String> directMembers,
+      Map<String, Set<String>> taggedMembers) {
+    String key(String credential) {
+      return JsonUtils.sha(JsonUtils.write(
+          List.of("v1", credential, new TreeSet<>(departments), new TreeSet<>(directMembers),
+              new TreeSet<>(taggedMembers.keySet()))));
+    }
+  }
+
+  private static final Duration MEMBER_SEARCH_CACHE_TTL = Duration.ofSeconds(60);
+  private static final int MEMBER_SEARCH_CACHE_SIZE = 128;
+  private final SequencedMap<DepartmentSearchKey, DepartmentSearchResult> departmentSearchCache =
+      new LinkedHashMap<>();
+  // The same lock protects cached results and in-flight scans for a given key.
+  private final Map<DepartmentSearchKey, CompletableFuture<Map<Integer, List<Map<String, Object>>>>> departmentSearches =
+      new HashMap<>();
+
   private final CredentialService credentials;
   private final UpstreamHttp http;
   private final TokenCache cache;
   private final OperationRegistry registry;
+  private final WecomMemberSearchSnapshots searchSnapshots;
   // 所有通讯录请求共享上限，避免多个调用方各自放大并发。
   private final ExecutorService directoryPool = Executors.newFixedThreadPool(20, task -> {
     Thread thread = new Thread(task, "wecom-directory-detail");
@@ -40,9 +69,12 @@ public class WecomAdapter implements PlatformAdapter {
   // 企微会限制同一企业对单个接口的并发，姓名搜索会扫描多个部门。
   private final ExecutorService memberSearchPool = Executors.newFixedThreadPool(
       2, Thread.ofPlatform().daemon(true).name("wecom-member-search-", 0).factory());
+  private final ExecutorService memberSearchTags = Executors.newFixedThreadPool(
+      2, Thread.ofPlatform().daemon(true).name("wecom-member-search-tags-", 0).factory());
 
   @PreDestroy
   public void close() {
+    memberSearchTags.shutdownNow();
     memberSearchPool.shutdownNow();
     directoryPool.shutdownNow();
   }
@@ -52,10 +84,21 @@ public class WecomAdapter implements PlatformAdapter {
       UpstreamHttp http,
       TokenCache cache,
       OperationRegistry registry) {
+    this(credentials, http, cache, registry, null);
+  }
+
+  @Autowired
+  public WecomAdapter(
+      CredentialService credentials,
+      UpstreamHttp http,
+      TokenCache cache,
+      OperationRegistry registry,
+      WecomMemberSearchSnapshots searchSnapshots) {
     this.credentials = credentials;
     this.http = http;
     this.cache = cache;
     this.registry = registry;
+    this.searchSnapshots = searchSnapshots;
   }
 
   public boolean supports(String platform) {
@@ -100,7 +143,7 @@ public class WecomAdapter implements PlatformAdapter {
           "cached",
           !JsonUtils.bool(p.get("refresh")));
     if (key.startsWith("wedrive.")) return wedrive(c, key.substring(8), p);
-    if (key.equals("directory.search_users")) return searchDirectoryUsers(c, p);
+    if (key.equals("directory.search_users")) return searchDirectoryUsers(c, p, system);
     if (key.startsWith("directory.")) return directory(c, key, p);
     if (key.equals("users.get"))
       return call(c, "GET", "/user/get", JsonUtils.obj("userid", p.get("userid")), null, false);
@@ -358,12 +401,23 @@ public class WecomAdapter implements PlatformAdapter {
       Map<String, Object> query,
       Object body,
       boolean contact) {
+    return call(c, method, path, query, body, contact, 120);
+  }
+
+  private Map<String, Object> call(
+      Context c,
+      String method,
+      String path,
+      Map<String, Object> query,
+      Object body,
+      boolean contact,
+      double timeout) {
     for (int attempt = 0; attempt < 2; attempt++) {
       var q = new LinkedHashMap<>(query);
       q.put("access_token", token(c, contact, attempt > 0));
       var r =
           JsonUtils.map(
-              http.json(method, UpstreamHttp.query(c.base() + path, q), c.headers(), body, 120));
+              http.json(method, UpstreamHttp.query(c.base() + path, q), c.headers(), body, timeout));
       String code = JsonUtils.str(r, "errcode");
       if (attempt == 0 && Set.of("40014", "42001").contains(code)) continue;
       return check(r);
@@ -456,19 +510,55 @@ public class WecomAdapter implements PlatformAdapter {
     if (c.agent() <= 0) throw GatewayException.config("企业微信成员搜索需要配置自建应用的 AgentId");
   }
 
-  private Object searchDirectoryUsers(Context c, Map<String, Object> p) {
+  private Object searchDirectoryUsers(Context c, Map<String, Object> p, String system) {
     String keyword = WecomMemberSearch.keyword(p);
     requireSearchAgent(c);
+    boolean snapshot = usesMemberSearchSnapshot(system);
+    var scope = readSearchScope(c, snapshot ? 5 : 120);
+    if (scope.departments().isEmpty() && scope.directMembers().isEmpty()
+        && scope.taggedMembers().isEmpty()) return JsonUtils.obj("users", List.of(), "total", 0);
+    if (!snapshot) {
+      return findDirectoryMembers(loadSearchDirectory(c, scope, system, keyword), scope, keyword);
+    }
+    String key = scope.key(searchCredential(c));
+    var saved = searchSnapshots.read(system, key);
+    if (saved == null || !saved.fresh())
+      searchSnapshots.enqueue(system, key, () -> loadSearchDirectory(c, scope, system, null));
+    if (saved == null) {
+      var error = new GatewayException(
+          503, "directory_warming", "企微通讯录正在同步，请稍后重试", true);
+      error.retryAfter = 5;
+      throw error;
+    }
+    return findDirectoryMembers(saved.directory(), scope, keyword);
+  }
+
+  private boolean usesMemberSearchSnapshot(String system) {
+    return searchSnapshots != null && searchSnapshots.enabled(system);
+  }
+
+  public boolean refreshMemberSearchSnapshot(String system) {
+    if (!usesMemberSearchSnapshot(system))
+      throw GatewayException.config("当前系统未启用企微成员搜索快照");
+    Context c = context(Map.of(), system);
+    requireSearchAgent(c);
+    var scope = readSearchScope(c, 8);
+    String key = scope.key(searchCredential(c));
+    searchSnapshots.refresh(system, key, () -> loadSearchDirectory(c, scope, system, null));
+    return searchSnapshots.read(system, key) != null;
+  }
+
+  private SearchScope readSearchScope(Context c, double timeout) {
     // 只用自建应用凭据。通讯录同步 Secret 的权限范围可能更大。
-    var scope = memberSearchGet(c, "/agent/get", Map.of("agentid", c.agent()));
+    var scope = memberSearchGet(c, "/agent/get", Map.of("agentid", c.agent()), timeout);
     var tags = readDirectoryBatch(directoryIds(JsonUtils.at(scope, "allow_tags.tagid")),
-        memberSearchPool, id -> memberSearchGet(c, "/tag/get", Map.of("tagid", id)));
+        memberSearchTags, id -> memberSearchGet(c, "/tag/get", Map.of("tagid", id), timeout));
     Set<Integer> roots = new LinkedHashSet<>(directoryIds(JsonUtils.at(scope, "allow_partys.partyid")));
     tags.values().forEach(tag -> roots.addAll(directoryIds(tag.get("partylist"))));
 
     var departments = roots.isEmpty()
         ? List.of()
-        : JsonUtils.list(memberSearchGet(c, "/department/list", Map.of()).get("department"));
+        : directoryRows(memberSearchGet(c, "/department/list", Map.of(), timeout).get("department"), true);
     Map<Integer, String> names = new LinkedHashMap<>();
     Map<Integer, List<Integer>> children = new HashMap<>();
     for (Object value : departments) {
@@ -487,26 +577,45 @@ public class WecomAdapter implements PlatformAdapter {
       if (departmentIds.add(id)) pending.addAll(children.getOrDefault(id, List.of()));
     }
     names.keySet().retainAll(departmentIds);
-    var byDepartment = readDirectoryBatch(departmentIds, memberSearchPool, id -> {
-      try {
-        return memberSearchGet(c, "/user/simplelist", Map.of("department_id", id));
-      } catch (GatewayException error) {
-        if ("WECOM_60011".equals(error.code)) return null;
-        throw error;
+
+    Set<String> directMembers = new LinkedHashSet<>();
+    for (Object value : JsonUtils.list(JsonUtils.at(scope, "allow_userinfos.user"))) {
+      String id = JsonUtils.str(JsonUtils.map(value), "userid");
+      if (!id.isBlank()) directMembers.add(id);
+    }
+    Map<String, Set<String>> taggedMembers = new TreeMap<>();
+    for (var tag : tags.values()) {
+      for (Object value : JsonUtils.list(tag.get("userlist"))) {
+        var user = JsonUtils.map(value);
+        String id = JsonUtils.str(user, "userid");
+        if (!id.isBlank())
+          taggedMembers.computeIfAbsent(id, ignored -> new TreeSet<>()).add(JsonUtils.str(user, "name"));
       }
-    });
+    }
+    return new SearchScope(departmentIds, names, directMembers, taggedMembers);
+  }
+
+  private Directory loadSearchDirectory(Context c, SearchScope scope, String system, String keyword) {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150);
+    double timeout = keyword == null ? 8 : 120;
+    Map<Integer, String> names = new LinkedHashMap<>(scope.names());
+    var departmentIds = scope.departments();
+    var byDepartment = keyword == null
+        ? fetchDepartmentMembers(c, departmentIds, deadline, timeout)
+        : searchDepartmentMembers(c, system, departmentIds);
     List<Map<String, Object>> rows = new ArrayList<>();
-    byDepartment.forEach((id, result) -> {
+    departmentIds.forEach(id -> {
+      var result = byDepartment.get(id);
       if (result == null) names.remove(id);
-      else JsonUtils.list(result.get("userlist")).forEach(value -> rows.add(JsonUtils.map(value)));
+      else rows.addAll(result);
     });
     var unnamed = byDepartment.entrySet().stream()
         .filter(entry -> entry.getValue() != null && names.getOrDefault(entry.getKey(), "").isBlank())
         .map(Map.Entry::getKey)
         .toList();
-    readDirectoryBatch(unnamed, memberSearchPool, id -> {
+    readDirectoryBatch(unnamed, memberSearchPool, deadline, id -> {
       try {
-        var result = memberSearchGet(c, "/department/get", Map.of("id", id));
+        var result = memberSearchGet(c, "/department/get", Map.of("id", id), timeout);
         return JsonUtils.str(JsonUtils.map(result.get("department")), "name");
       } catch (GatewayException error) {
         if ("WECOM_60011".equals(error.code)) return "";
@@ -517,42 +626,132 @@ public class WecomAdapter implements PlatformAdapter {
     });
     names.values().removeIf(String::isBlank);
 
-    Set<String> listed = new HashSet<>();
-    for (var row : rows) {
-      if (!JsonUtils.str(row, "name").isBlank()) listed.add(JsonUtils.str(row, "userid"));
-    }
-    // 应用也可以单独授权成员或标签，这些成员未必出现在可查看的部门列表中。
-    Set<String> details = new LinkedHashSet<>();
-    for (Object value : JsonUtils.list(JsonUtils.at(scope, "allow_userinfos.user"))) {
-      details.add(JsonUtils.str(JsonUtils.map(value), "userid"));
-    }
-    for (var tag : tags.values()) {
-      for (Object value : JsonUtils.list(tag.get("userlist"))) {
-        var user = JsonUtils.map(value);
-        String name = JsonUtils.str(user, "name");
-        if (name.isBlank() || WecomMemberSearch.matches(name, keyword)) {
-          details.add(JsonUtils.str(user, "userid"));
-        }
-      }
-    }
-    details.removeIf(id -> id.isBlank() || listed.contains(id));
-    var detailRows = readDirectoryBatch(details, memberSearchPool, id -> {
+    var details = detailIds(scope, rows, keyword);
+    var detailRows = readDirectoryBatch(details, memberSearchPool, deadline, id -> {
       try {
-        return memberSearchGet(c, "/user/get", Map.of("userid", id));
+        return searchMemberRow(memberSearchGet(c, "/user/get", Map.of("userid", id), timeout));
       } catch (GatewayException error) {
         if ("WECOM_60111".equals(error.code)) return null;
         throw error;
       }
     });
-    detailRows.values().stream().filter(Objects::nonNull).forEach(rows::add);
+    detailRows.values().removeIf(Objects::isNull);
+    return new Directory(rows, detailRows, names);
+  }
+
+  private static Set<String> detailIds(
+      SearchScope scope, List<Map<String, Object>> rows, String keyword) {
+    Set<String> details = new LinkedHashSet<>(scope.directMembers());
+    scope.taggedMembers().forEach((id, names) -> {
+      if (keyword == null || names.stream().anyMatch(
+          name -> name.isBlank() || WecomMemberSearch.matches(name, keyword))) details.add(id);
+    });
+    for (var row : rows) {
+      if (!JsonUtils.str(row, "name").isBlank()) details.remove(JsonUtils.str(row, "userid"));
+    }
+    return details;
+  }
+
+  private static Object findDirectoryMembers(Directory directory, SearchScope scope, String keyword) {
+    var rows = new ArrayList<>(directory.departmentMembers());
+    detailIds(scope, rows, keyword).stream().map(directory.memberDetails()::get)
+        .filter(Objects::nonNull).forEach(rows::add);
+    var names = new HashMap<>(directory.departmentNames());
+    names.replaceAll((id, saved) -> {
+      String current = scope.names().getOrDefault(id, "");
+      return current.isBlank() ? saved : current;
+    });
     return WecomMemberSearch.find(keyword, rows, names);
   }
 
+  private static String searchCredential(Context c) {
+    return JsonUtils.sha(JsonUtils.write(
+        List.of(c.corp(), c.agent(), c.base(), c.secret(), new TreeMap<>(c.headers()))));
+  }
+
+  private Map<Integer, List<Map<String, Object>>> searchDepartmentMembers(
+      Context c, String system, Set<Integer> departmentIds) {
+    if (departmentIds.isEmpty()) return Map.of();
+    var key = new DepartmentSearchKey(system, searchCredential(c), Set.copyOf(departmentIds));
+    var scan = new CompletableFuture<Map<Integer, List<Map<String, Object>>>>();
+    CompletableFuture<Map<Integer, List<Map<String, Object>>>> existing;
+    synchronized (departmentSearchCache) {
+      long now = System.nanoTime();
+      departmentSearchCache.values().removeIf(result -> now - result.expiresAt() >= 0);
+      var cached = departmentSearchCache.get(key);
+      if (cached != null) return cached.members();
+      existing = departmentSearches.putIfAbsent(key, scan);
+    }
+    if (existing != null) {
+      try {
+        return existing.get();
+      } catch (InterruptedException error) {
+        Thread.currentThread().interrupt();
+        throw new GatewayException(504, "upstream_timeout", "通讯录读取已中断", true);
+      } catch (ExecutionException error) {
+        if (error.getCause() instanceof RuntimeException cause) throw cause;
+        if (error.getCause() instanceof Error cause) throw cause;
+        throw new IllegalStateException(error.getCause());
+      }
+    }
+
+    try {
+      String sharedKey = JsonUtils.sha(JsonUtils.write(
+          List.of(key.credential(), new TreeSet<>(key.departments()))));
+      DepartmentMembers shared =
+          searchSnapshots == null ? null : searchSnapshots.readDepartments(system, sharedKey);
+      if (shared != null) {
+        scan.complete(shared.members());
+        return shared.members();
+      }
+      var members = fetchDepartmentMembers(c, departmentIds,
+          System.nanoTime() + TimeUnit.SECONDS.toNanos(150), 120);
+      Instant scannedAt = Instant.now();
+      var result = new DepartmentSearchResult(members,
+          System.nanoTime() + MEMBER_SEARCH_CACHE_TTL.toNanos());
+      synchronized (departmentSearchCache) {
+        if (departmentSearchCache.size() >= MEMBER_SEARCH_CACHE_SIZE)
+          departmentSearchCache.pollFirstEntry();
+        departmentSearchCache.put(key, result);
+      }
+      scan.complete(members);
+      if (searchSnapshots != null)
+        searchSnapshots.cacheDepartments(system, sharedKey, members, scannedAt);
+      return result.members();
+    } catch (RuntimeException | Error error) {
+      scan.completeExceptionally(error);
+      throw error;
+    } finally {
+      synchronized (departmentSearchCache) {
+        departmentSearches.remove(key);
+      }
+    }
+  }
+
+  private Map<Integer, List<Map<String, Object>>> fetchDepartmentMembers(
+      Context c, Set<Integer> departments, long deadline, double timeout) {
+    return readDirectoryBatch(departments, memberSearchPool, deadline, id -> {
+      try {
+        var result = memberSearchGet(c, "/user/simplelist", Map.of("department_id", id), timeout);
+        return directoryRows(result.get("userlist"), true).stream()
+            .map(value -> searchMemberRow(JsonUtils.map(value))).toList();
+      } catch (GatewayException error) {
+        if ("WECOM_60011".equals(error.code)) return null;
+        throw error;
+      }
+    });
+  }
+
+  private static Map<String, Object> searchMemberRow(Map<String, Object> row) {
+    return JsonUtils.obj("userid", JsonUtils.str(row, "userid"), "name", JsonUtils.str(row, "name"),
+        "department", directoryIds(row.get("department")));
+  }
+
   private Map<String, Object> memberSearchGet(
-      Context c, String path, Map<String, Object> query) {
+      Context c, String path, Map<String, Object> query, double timeout) {
     for (int attempt = 0; ; attempt++) {
       try {
-        return call(c, "GET", path, query, null, false);
+        return call(c, "GET", path, query, null, false, timeout);
       } catch (GatewayException error) {
         if (!"WECOM_45033".equals(error.code)) throw error;
         if (attempt == 2) {
@@ -765,11 +964,15 @@ public class WecomAdapter implements PlatformAdapter {
 
   private <K, V> Map<K, V> readDirectoryBatch(
       Collection<K> keys, ExecutorService pool, Function<K, V> load) {
+    return readDirectoryBatch(keys, pool, System.nanoTime() + TimeUnit.SECONDS.toNanos(150), load);
+  }
+
+  private <K, V> Map<K, V> readDirectoryBatch(
+      Collection<K> keys, ExecutorService pool, long deadline, Function<K, V> load) {
     record Entry<K, V>(K key, V value) {}
     CompletionService<Entry<K, V>> completed = new ExecutorCompletionService<>(pool);
     List<Future<Entry<K, V>>> futures = new ArrayList<>();
     Map<K, V> results = new HashMap<>();
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(150);
     try {
       for (K key : keys) {
         futures.add(completed.submit(() -> new Entry<>(key, load.apply(key))));

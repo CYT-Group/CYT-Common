@@ -67,7 +67,8 @@ def credential_patterns():
 
 def sensitive_environment(name):
     private, _ = credential_patterns()
-    return (name in {'REDIS_URL', 'SPRING_DATASOURCE_URL', 'SPRING_DATASOURCE_USERNAME'}
+    return (name in {'REDIS_URL', 'WEWORK_MEMBER_SEARCH_REDIS_URL',
+                    'SPRING_DATASOURCE_URL', 'SPRING_DATASOURCE_USERNAME'}
             or name.startswith('CUSTOM_') or SENSITIVE_NAME.search(name) is not None
             or any(pattern.fullmatch(name) for pattern in private))
 

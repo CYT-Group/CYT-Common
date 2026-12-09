@@ -295,6 +295,9 @@ public class GatewayExecutor {
   private Object invokeWithTimeout(
       OperationDefinition op, Map<String, Object> params, String system, BinaryUpload source,
       boolean csOrderWriteback) {
+    double timeout = source == null ? op.timeoutSeconds() : source.timeoutSeconds();
+    if (source == null && adapters.usesWecomMemberSearchSnapshot(op, system))
+      timeout = Math.min(8, timeout);
     Future<Object> future =
         upstreamExecutor.submit(
             () -> {
@@ -303,10 +306,7 @@ public class GatewayExecutor {
               return adapters.invoke(op, params, system);
             });
     try {
-      return future.get(
-          Math.max(
-              1, (long) ((source == null ? op.timeoutSeconds() : source.timeoutSeconds()) * 1000)),
-          TimeUnit.MILLISECONDS);
+      return future.get(Math.max(1, (long) (timeout * 1000)), TimeUnit.MILLISECONDS);
     } catch (TimeoutException e) {
       future.cancel(true);
       if (source != null) source.cancel();

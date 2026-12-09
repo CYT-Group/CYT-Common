@@ -1618,7 +1618,9 @@ public final class WecomCatalog implements PlatformCatalog {
         .description(
             "在调用系统对应的自建应用可见通讯录内按姓名做包含匹配，支持部分姓名和英文大小写忽略。"
                 + "结果按完全匹配、前缀匹配、其他包含匹配排序，同级按姓名和 userid 排序。"
-                + "同名成员全部返回，同一账号只返回一次。无匹配时返回空数组。")
+                + "同名成员全部返回，同一账号只返回一次。无匹配时返回空数组。"
+                + "每次查询都会重查应用可见范围。启用持久化快照的系统使用最近 5 分钟内的完整快照；"
+                + "实时模式的部门成员列表最多复用 60 秒。")
         .officialDocs("https://developer.work.weixin.qq.com/document/path/90227")
         .quota("10/min")
         .timeout(180)
@@ -1666,7 +1668,7 @@ public final class WecomCatalog implements PlatformCatalog {
             "部门资料受应用可见范围限制。",
             List.of(new CapabilityReview.Evidence(
                 "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
-                459, "private Object searchDirectoryUsers("))))
+                512, "private Object searchDirectoryUsers("))))
         .build();
   }
 

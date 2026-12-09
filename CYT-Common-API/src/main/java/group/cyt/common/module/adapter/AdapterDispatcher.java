@@ -5,6 +5,7 @@ import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.module.adapter.portal.PortalDirectoryAdapter;
 import group.cyt.common.module.adapter.support.BusinessWorkflows;
 import group.cyt.common.module.adapter.shopify.ShopifyAdapter;
+import group.cyt.common.module.adapter.wecom.WecomMemberSearchSnapshots;
 import group.cyt.common.module.adapter.wecom.approval.WecomApprovalService;
 import group.cyt.common.module.registry.model.OperationDefinition;
 import group.cyt.common.module.registry.service.OperationRegistry;
@@ -65,6 +66,11 @@ public class AdapterDispatcher {
 
   public String environment() {
     return settings.current();
+  }
+
+  public boolean usesWecomMemberSearchSnapshot(OperationDefinition op, String system) {
+    return WecomMemberSearchSnapshots.OPERATION.equals(op.key())
+        && WecomMemberSearchSnapshots.enabled(settings, system);
   }
 
   public Object invoke(OperationDefinition op, Map<String, Object> params, String system) {
