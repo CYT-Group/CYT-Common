@@ -9,6 +9,7 @@ import group.cyt.common.core.http.UpstreamHttp;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.shopify.ShopifyStoreDirectory;
+import group.cyt.common.module.adapter.support.OperationRedisCache;
 import group.cyt.common.module.auth.service.AuthenticationService;
 import group.cyt.common.module.credential.service.CredentialService;
 import group.cyt.common.module.grant.service.AuthorizationService;
@@ -16,7 +17,10 @@ import group.cyt.common.module.registry.service.OperationRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 
 class ShopifyStoreDirectoryTest {
   private final AuthenticationService auth = mock(AuthenticationService.class);
@@ -24,9 +28,15 @@ class ShopifyStoreDirectoryTest {
   private final OperationRegistry operations = mock(OperationRegistry.class);
   private final CredentialService credentials = mock(CredentialService.class);
   private final UpstreamHttp http = mock(UpstreamHttp.class);
+  private final OperationRedisCache cache = mock(OperationRedisCache.class);
   private final HttpServletRequest request = mock(HttpServletRequest.class);
   private final ShopifyStoreDirectory directory = new ShopifyStoreDirectory(auth, grant, operations,
-      mock(GatewayStore.class), mock(GatewaySettings.class), credentials, http);
+      mock(GatewayStore.class), new GatewaySettings(new MockEnvironment()), credentials, http, cache);
+
+  @AfterEach
+  void closeDirectory() {
+    directory.close();
+  }
 
   @Test
   void reportsOnlyVerifiedShopMetadataAndDistinguishesMissingOrderScope() {
@@ -41,9 +51,8 @@ class ShopifyStoreDirectoryTest {
     when(credentials.raw("SHOPIFY_CS_FIXTURE_CLIENT_ID")).thenReturn("fixture-id");
     when(credentials.raw("SHOPIFY_CS_FIXTURE_CLIENT_SECRET")).thenReturn("fixture-secret");
     when(credentials.raw("SHOPIFY_OTHER_ACCESS_TOKEN")).thenReturn("fixture-other-token");
-    when(credentials.systemForStore("SHOPIFY_STORE", managed)).thenReturn("cs_fixture");
-    when(credentials.systemForStore("SHOPIFY_STORE", wrong)).thenReturn("other");
-    when(credentials.systemForStore("SHOPIFY_STORE", noScope)).thenReturn("other");
+    when(credentials.systemsForStores(eq("SHOPIFY_STORE"), anyCollection()))
+        .thenReturn(Map.of(managed, "cs_fixture", wrong, "other", noScope, "other"));
     when(http.form(eq("https://" + managed + "/admin/oauth/access_token"), anyMap(), anyMap()))
         .thenReturn(Map.of("access_token", "fixture-app-token", "expires_in", 86400));
     when(http.object(eq("POST"), contains(managed), eq(Map.of("X-Shopify-Access-Token", "fixture-app-token")), any()))
@@ -63,6 +72,7 @@ class ShopifyStoreDirectoryTest {
     assertFalse(result.toString().contains("fixture-secret"));
     directory.list(body, request);
     verify(http, times(1)).form(anyString(), anyMap(), anyMap());
+    verify(credentials, times(2)).systemsForStores(eq("SHOPIFY_STORE"), anyCollection());
   }
 
   @Test
@@ -70,7 +80,50 @@ class ShopifyStoreDirectoryTest {
     when(auth.system(request)).thenReturn("portal");
     assertEquals(403, assertThrows(GatewayException.class,
         () -> directory.list(Map.of("stores", List.of()), request)).status);
-    verifyNoInteractions(grant, credentials, http);
+    verifyNoInteractions(grant, credentials, http, cache);
+  }
+
+  @Test
+  void aCacheHitSkipsOnlyDisplayFieldsAndRechecksShopifyScopes() {
+    String domain = "cached.myshopify.com";
+    when(auth.system(request)).thenReturn("cs");
+    when(credentials.resolve("SHOPIFY_STORE", "cs")).thenReturn(domain);
+    when(credentials.resolve("SHOPIFY_API_VERSION", "cs")).thenReturn("2026-07");
+    when(credentials.required("SHOPIFY_ACCESS_TOKEN", "cs")).thenReturn("shop-token");
+    var metadata = new AtomicReference<>();
+    doAnswer(call -> {
+      metadata.set(call.getArgument(4));
+      return null;
+    }).when(cache).saveFresh(eq(OperationRedisCache.SHOPIFY_STORES), anyString(), eq("cs"),
+        anyString(), any(), any());
+    when(cache.read(eq(OperationRedisCache.SHOPIFY_STORES), anyString(), eq("cs"), anyString(), any()))
+        .thenAnswer(call -> metadata.get());
+    when(http.object(eq("POST"), contains(domain), anyMap(), any()))
+        .thenAnswer(call -> {
+          var body = JsonUtils.map(call.getArgument(3));
+          boolean full = JsonUtils.bool(JsonUtils.map(body.get("variables")).get("includeMetadata"));
+          return full ? shop(domain, List.of("read_orders", "write_orders"))
+              : Map.of("data", Map.of("shop", Map.of("id", "gid://shopify/Shop/1",
+                  "myshopifyDomain", domain), "currentAppInstallation",
+                  Map.of("accessScopes", List.of(Map.of("handle", "read_products")))));
+        });
+
+    var requestBody = Map.<String, Object>of("stores", List.of(domain));
+    var first = firstShop(directory.list(requestBody, request));
+    assertEquals("authorized", first.get("status"));
+    assertEquals(true, first.get("write_orders"));
+    assertNotNull(metadata.get());
+    var second = firstShop(directory.list(requestBody, request));
+    assertEquals("pending", second.get("status"));
+    assertEquals(false, second.get("write_orders"));
+    assertEquals(first.get("name"), second.get("name"));
+    verify(http, times(2)).object(eq("POST"), contains(domain), anyMap(), any());
+    verify(grant, times(2)).check(eq("cs"), any());
+  }
+
+  private static Map<String, Object> firstShop(Object response) {
+    var data = JsonUtils.map(JsonUtils.map(response).get("data"));
+    return JsonUtils.map(JsonUtils.list(data.get("stores")).getFirst());
   }
 
   private Map<String, Object> shop(String domain, List<String> scopes) {

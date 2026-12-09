@@ -9,6 +9,7 @@ import group.cyt.common.core.http.UpstreamHttp;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.support.TokenCache;
+import group.cyt.common.module.adapter.support.OperationRedisCache;
 import group.cyt.common.module.adapter.wecom.WecomMemberSearchSnapshots.Directory;
 import group.cyt.common.module.credential.service.CredentialService;
 import group.cyt.common.module.registry.service.OperationRegistry;
@@ -56,8 +57,9 @@ class WecomMemberSearchSnapshotTest {
           default -> throw new AssertionError(uri.getPath());
         };
       });
-      var first = new WecomMemberSearchSnapshots(store, settings, new WecomMemberSearchCache(settings, credentials));
-      var second = new WecomMemberSearchSnapshots(store, settings, new WecomMemberSearchCache(settings, credentials));
+      var cache = new OperationRedisCache(settings, credentials);
+      var first = new WecomMemberSearchSnapshots(store, settings, cache);
+      var second = new WecomMemberSearchSnapshots(store, settings, cache);
       var warmer = new WecomAdapter(credentials, http, new TokenCache(), registry, first);
       var reader = new WecomAdapter(credentials, http, new TokenCache(), registry, second);
       var operation = registry.get(WecomMemberSearchSnapshots.OPERATION);
@@ -96,7 +98,7 @@ class WecomMemberSearchSnapshotTest {
   @Test
   void leasesFenceConcurrentWritersAndExpiryNeverReturnsAnOldScope() throws Exception {
     inDatabase((store, settings) -> {
-      var disabled = new WecomMemberSearchCache(settings, new CredentialService(store, settings, null));
+      var disabled = new OperationRedisCache(settings, new CredentialService(store, settings, null));
       var first = new WecomMemberSearchSnapshots(store, settings, disabled);
       var second = new WecomMemberSearchSnapshots(store, settings, disabled);
       var directory = new Directory(List.of(), Map.of(), Map.of());

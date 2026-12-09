@@ -5,11 +5,15 @@ import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.http.UpstreamHttp;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
+import group.cyt.common.module.adapter.support.OperationRedisCache;
 import group.cyt.common.module.auth.service.AuthenticationService;
 import group.cyt.common.module.credential.service.CredentialService;
 import group.cyt.common.module.grant.service.AuthorizationService;
 import group.cyt.common.module.registry.service.OperationRegistry;
+import jakarta.annotation.PreDestroy;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import org.springframework.web.bind.annotation.*;
@@ -18,9 +22,17 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 public class ShopifyStoreDirectory {
   private static final int MAX_STORES = 250;
+  private static final Duration METADATA_TTL = Duration.ofMinutes(10);
+  private static final String OPERATION = OperationRedisCache.SHOPIFY_STORES;
   private static final String QUERY = """
-      query CSShopifyStore {
-        shop { id name myshopifyDomain currencyCode ianaTimezone }
+      query CSShopifyStore($includeMetadata: Boolean!) {
+        shop {
+          id
+          myshopifyDomain
+          name @include(if: $includeMetadata)
+          currencyCode @include(if: $includeMetadata)
+          ianaTimezone @include(if: $includeMetadata)
+        }
         currentAppInstallation { accessScopes { handle } }
       }
       """;
@@ -31,10 +43,15 @@ public class ShopifyStoreDirectory {
   private final GatewaySettings settings;
   private final CredentialService credentials;
   private final UpstreamHttp http;
+  private final OperationRedisCache cache;
+  private final ExecutorService checks = Executors.newFixedThreadPool(16,
+      Thread.ofPlatform().daemon(true).name("shopify-store-check-", 0).factory());
+
+  private record ShopMetadata(String id, String name, String currency, String timezone) {}
 
   public ShopifyStoreDirectory(AuthenticationService authentication, AuthorizationService authorization,
       OperationRegistry operations, GatewayStore store, GatewaySettings settings,
-      CredentialService credentials, UpstreamHttp http) {
+      CredentialService credentials, UpstreamHttp http, OperationRedisCache cache) {
     this.authentication = authentication;
     this.authorization = authorization;
     this.operations = operations;
@@ -42,6 +59,7 @@ public class ShopifyStoreDirectory {
     this.settings = settings;
     this.credentials = credentials;
     this.http = http;
+    this.cache = cache;
   }
 
   @PostMapping("/integrations/shopify/stores/list")
@@ -70,11 +88,16 @@ public class ShopifyStoreDirectory {
     }
     if (candidates.size() > MAX_STORES) throw GatewayException.invalid("单次最多核对 250 家店铺");
     String defaultShop = ShopifyStoreAccess.domain(credentials.resolve("SHOPIFY_STORE", consumer));
+    var scopedStores = dedicated ? Map.<String, String>of() : credentials.systemsForStores(
+        "SHOPIFY_STORE", candidates.stream().filter(domain -> !domain.equals(defaultShop)).toList());
     List<Map<String, Object>> items = new ArrayList<>();
-    try (var executor = Executors.newFixedThreadPool(8)) {
-      var checks = candidates.stream().<Callable<Map<String, Object>>>map(domain ->
-          () -> describe(domain, defaultShop, consumer, dedicated)).toList();
-      var results = executor.invokeAll(checks, 50, TimeUnit.SECONDS);
+    try {
+      var tasks = candidates.stream().<Callable<Map<String, Object>>>map(domain -> {
+        boolean own = domain.equals(defaultShop);
+        String scope = own ? consumer : scopedStores.get(domain);
+        return () -> describe(domain, scope, consumer, own);
+      }).toList();
+      var results = checks.invokeAll(tasks, 50, TimeUnit.SECONDS);
       int index = 0;
       for (String domain : candidates) {
         var result = results.get(index++);
@@ -91,35 +114,46 @@ public class ShopifyStoreDirectory {
         JsonUtils.obj("stores", items, "mock", false));
   }
 
+  @PreDestroy
+  public void close() {
+    checks.shutdownNow();
+  }
+
   private Map<String, Object> describe(
-      String domain, String defaultShop, String consumer, boolean dedicated) {
+      String domain, String scope, String consumer, boolean own) {
     try {
-      boolean own = domain.equals(defaultShop);
-      if (!own && dedicated) return status(domain, "pending");
-      String scope = own ? consumer : credentials.systemForStore("SHOPIFY_STORE", domain);
       if (scope == null) return status(domain, "pending");
       String version = credentials.resolve("SHOPIFY_API_VERSION", scope);
       if (version.isBlank()) version = "2026-07";
       if (!version.matches("[0-9]{4}-[0-9]{2}")) return status(domain, "unavailable");
       String token = ShopifyStoreAccess.token(credentials, http, scope, domain, !own);
-      var response = http.object("POST", "https://" + domain + "/admin/api/" + version + "/graphql.json",
-          Map.of("X-Shopify-Access-Token", token), JsonUtils.obj("query", QUERY, "variables", Map.of()));
-      if (!JsonUtils.list(response.get("errors")).isEmpty()) return status(domain, "unavailable");
-      var data = JsonUtils.map(response.get("data"));
-      var shop = JsonUtils.map(data.get("shop"));
-      String shopId = JsonUtils.str(shop, "id");
-      if (!domain.equals(ShopifyStoreAccess.domain(JsonUtils.str(shop, "myshopifyDomain")))
-          || !shopId.matches("gid://shopify/Shop/[0-9]+")) return status(domain, "unavailable");
+      String env = settings.current();
+      String cacheKey = JsonUtils.sha(JsonUtils.write(List.of(domain, scope, version, JsonUtils.sha(token))));
+      var metadata = cache.read(OPERATION, env, consumer, cacheKey, ShopMetadata.class);
+      var data = query(domain, version, token, metadata == null);
+      var shop = verifiedShop(data, domain);
+      if (shop.isEmpty()) return status(domain, "unavailable");
+      if (metadata != null && !JsonUtils.str(shop, "id").equals(metadata.id())) {
+        metadata = null;
+        data = query(domain, version, token, true);
+        shop = verifiedShop(data, domain);
+        if (shop.isEmpty()) return status(domain, "unavailable");
+      }
       var installation = JsonUtils.map(data.get("currentAppInstallation"));
       if (!(installation.get("accessScopes") instanceof List<?> scopes))
         return status(domain, "unavailable");
       var handles = scopes.stream().map(scopeItem -> JsonUtils.str(JsonUtils.map(scopeItem), "handle")).toList();
-      var result = status(domain, handles.contains("read_orders") || handles.contains("write_orders")
-          ? "authorized" : "pending");
-      result.put("shop_id", shopId);
-      result.put("name", JsonUtils.str(shop, "name"));
-      result.put("currency", JsonUtils.str(shop, "currencyCode"));
-      result.put("timezone", JsonUtils.str(shop, "ianaTimezone"));
+      boolean authorized = handles.contains("read_orders") || handles.contains("write_orders");
+      if (metadata == null) {
+        metadata = new ShopMetadata(JsonUtils.str(shop, "id"), JsonUtils.str(shop, "name"),
+            JsonUtils.str(shop, "currencyCode"), JsonUtils.str(shop, "ianaTimezone"));
+        if (authorized) cache.saveFresh(OPERATION, env, consumer, cacheKey, metadata, Instant.now().plus(METADATA_TTL));
+      }
+      var result = status(domain, authorized ? "authorized" : "pending");
+      result.put("shop_id", metadata.id());
+      result.put("name", metadata.name());
+      result.put("currency", metadata.currency());
+      result.put("timezone", metadata.timezone());
       result.put("historical_orders", handles.contains("read_all_orders"));
       result.put("write_orders", ShopifyStoreAccess.hasOrderWriteScope(installation));
       result.put("read_draft_orders", handles.contains("read_draft_orders") || handles.contains("write_draft_orders"));
@@ -130,6 +164,19 @@ public class ShopifyStoreDirectory {
           || "UPSTREAM_HTTP_401".equals(e.code) || "UPSTREAM_HTTP_403".equals(e.code);
       return status(domain, missing ? "pending" : "unavailable");
     }
+  }
+
+  private Map<String, Object> query(String domain, String version, String token, boolean includeMetadata) {
+    var response = http.object("POST", "https://" + domain + "/admin/api/" + version + "/graphql.json",
+        Map.of("X-Shopify-Access-Token", token), JsonUtils.obj("query", QUERY,
+            "variables", Map.of("includeMetadata", includeMetadata)));
+    return JsonUtils.list(response.get("errors")).isEmpty() ? JsonUtils.map(response.get("data")) : Map.of();
+  }
+
+  private static Map<String, Object> verifiedShop(Map<String, Object> data, String domain) {
+    var shop = JsonUtils.map(data.get("shop"));
+    return domain.equals(ShopifyStoreAccess.domain(JsonUtils.str(shop, "myshopifyDomain")))
+        && JsonUtils.str(shop, "id").matches("gid://shopify/Shop/[0-9]+") ? shop : Map.of();
   }
 
   private static Map<String, Object> status(String domain, String status) {

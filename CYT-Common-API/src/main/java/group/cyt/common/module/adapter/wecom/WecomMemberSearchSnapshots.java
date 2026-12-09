@@ -4,6 +4,7 @@ import group.cyt.common.core.config.GatewaySettings;
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
+import group.cyt.common.module.adapter.support.OperationRedisCache;
 import jakarta.annotation.PreDestroy;
 import java.time.Duration;
 import java.time.Instant;
@@ -24,7 +25,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class WecomMemberSearchSnapshots {
-  public static final String OPERATION = "wecom.directory.search_users";
+  public static final String OPERATION = OperationRedisCache.WECOM_SEARCH;
   public static final String SYSTEMS_SETTING = "WEWORK_MEMBER_SEARCH_SNAPSHOT_SYSTEMS";
   private static final Logger log = LoggerFactory.getLogger(WecomMemberSearchSnapshots.class);
   private static final Duration FRESHNESS = Duration.ofSeconds(45);
@@ -50,13 +51,13 @@ public class WecomMemberSearchSnapshots {
 
   private final GatewayStore store;
   private final GatewaySettings settings;
-  private final WecomMemberSearchCache cache;
+  private final OperationRedisCache cache;
   private final Set<String> queued = ConcurrentHashMap.newKeySet();
   private final ExecutorService refreshers = Executors.newFixedThreadPool(
       2, Thread.ofPlatform().daemon(true).name("wecom-search-refresh-", 0).factory());
 
   public WecomMemberSearchSnapshots(
-      GatewayStore store, GatewaySettings settings, WecomMemberSearchCache cache) {
+      GatewayStore store, GatewaySettings settings, OperationRedisCache cache) {
     this.store = store;
     this.settings = settings;
     this.cache = cache;
@@ -73,7 +74,7 @@ public class WecomMemberSearchSnapshots {
   Saved read(String system, String key) {
     String environment = settings.current();
     String cacheScope = "snapshot:" + key;
-    Directory cached = cache.read(environment, system, cacheScope, Directory.class);
+    Directory cached = cache.read(OPERATION, environment, system, cacheScope, Directory.class);
     if (cached != null) return new Saved(cached, true);
 
     var row = store.one("""
@@ -87,18 +88,18 @@ public class WecomMemberSearchSnapshots {
     var directory = JsonUtils.MAPPER.convertValue(
         JsonUtils.parse(payload), Directory.class);
     boolean fresh = JsonUtils.bool(row.get("fresh"));
-    if (fresh) cache.saveFresh(environment, system, cacheScope, directory,
+    if (fresh) cache.saveFresh(OPERATION, environment, system, cacheScope, directory,
         Instant.parse(JsonUtils.str(row, "refreshed_at")).plus(FRESHNESS));
     return new Saved(directory, fresh);
   }
 
   DepartmentMembers readDepartments(String system, String key) {
-    return cache.read(settings.current(), system, "departments:" + key, DepartmentMembers.class);
+    return cache.read(OPERATION, settings.current(), system, "departments:" + key, DepartmentMembers.class);
   }
 
   void cacheDepartments(String system, String key, Map<Integer, List<Map<String, Object>>> members,
       Instant scannedAt) {
-    cache.saveFresh(settings.current(), system, "departments:" + key,
+    cache.saveFresh(OPERATION, settings.current(), system, "departments:" + key,
         new DepartmentMembers(members), scannedAt.plus(FRESHNESS));
   }
 

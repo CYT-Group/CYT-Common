@@ -9,6 +9,7 @@ import group.cyt.common.core.http.UpstreamHttp;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.support.TokenCache;
+import group.cyt.common.module.adapter.support.OperationRedisCache;
 import group.cyt.common.module.adapter.wecom.WecomMemberSearchSnapshots.Directory;
 import group.cyt.common.module.credential.service.CredentialService;
 import group.cyt.common.module.registry.service.OperationRegistry;
@@ -34,7 +35,8 @@ class WecomMemberSearchCacheTest {
   private final GatewaySettings settings = new GatewaySettings(new MockEnvironment()
       .withProperty("CREDENTIAL_MASTER_KEY", "isolated-member-search-cache-test"));
   private final CredentialService credentials = new CredentialService(store, settings, null);
-  private final WecomMemberSearchCache cache = new WecomMemberSearchCache(redis, credentials);
+  private static final String OPERATION = OperationRedisCache.WECOM_SEARCH;
+  private final OperationRedisCache cache = new OperationRedisCache(OPERATION, redis, credentials) {};
   private final WecomMemberSearchSnapshots snapshots =
       new WecomMemberSearchSnapshots(store, settings, cache);
   private final Directory directory = new Directory(
@@ -67,9 +69,9 @@ class WecomMemberSearchCacheTest {
     verify(values).setIfAbsent(anyString(), anyString(),
         argThat(ttl -> ttl.toMillis() > 0 && ttl.compareTo(Duration.ofSeconds(15)) <= 0));
     assertFalse(entries.values().iterator().next().contains("member-a"));
-    assertNull(cache.read("local", "rd", "snapshot:scope-b", Directory.class));
-    assertNull(cache.read("local", "oa", "snapshot:scope-a", Directory.class));
-    assertNull(cache.read("production", "rd", "snapshot:scope-a", Directory.class));
+    assertNull(cache.read(OPERATION, "local", "rd", "snapshot:scope-b", Directory.class));
+    assertNull(cache.read(OPERATION, "local", "oa", "snapshot:scope-a", Directory.class));
+    assertNull(cache.read(OPERATION, "production", "rd", "snapshot:scope-a", Directory.class));
   }
 
   @Test
@@ -88,19 +90,19 @@ class WecomMemberSearchCacheTest {
 
   @Test
   void copiedExpiredOrInvalidRedisEntriesAreCacheMisses() {
-    cache.saveFresh("local", "rd", "scope-a", directory, Instant.now().plusSeconds(45));
+    cache.saveFresh(OPERATION, "local", "rd", "scope-a", directory, Instant.now().plusSeconds(45));
     var original = entries.entrySet().iterator().next();
     when(values.get(anyString())).thenReturn(original.getValue());
-    assertNull(cache.read("local", "oa", "scope-a", Directory.class));
+    assertNull(cache.read(OPERATION, "local", "oa", "scope-a", Directory.class));
 
     when(values.get(anyString())).thenReturn(
         credentials.encrypt(JsonUtils.write(Map.of("key", original.getKey(),
             "validUntil", Instant.now().minusSeconds(1).toEpochMilli(), "data", directory))),
         credentials.encrypt("{}"), "not-ciphertext");
 
-    assertNull(cache.read("local", "rd", "scope-a", Directory.class));
-    assertNull(cache.read("local", "rd", "scope-a", Directory.class));
-    assertNull(cache.read("local", "rd", "scope-a", Directory.class));
+    assertNull(cache.read(OPERATION, "local", "rd", "scope-a", Directory.class));
+    assertNull(cache.read(OPERATION, "local", "rd", "scope-a", Directory.class));
+    assertNull(cache.read(OPERATION, "local", "rd", "scope-a", Directory.class));
   }
 
   @Test
@@ -155,8 +157,8 @@ class WecomMemberSearchCacheTest {
     var otherOperation = new GatewaySettings(new MockEnvironment()
         .withProperty("GATEWAY_REDIS_CACHE_OPERATIONS", "shopify.stores.list")
         .withProperty("WEWORK_MEMBER_SEARCH_REDIS_URL", "invalid-uri"));
-    var disabled = new WecomMemberSearchCache(otherOperation, credentials);
-    assertNull(disabled.read("local", "rd", "scope-a", Directory.class));
-    assertNull(disabled.read("local", "cs", "scope-a", Directory.class));
+    var disabled = new OperationRedisCache(otherOperation, credentials);
+    assertNull(disabled.read(OPERATION, "local", "rd", "scope-a", Directory.class));
+    assertNull(disabled.read(OPERATION, "local", "cs", "scope-a", Directory.class));
   }
 }

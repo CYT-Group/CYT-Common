@@ -139,6 +139,13 @@ Redis 由 `GATEWAY_REDIS_CACHE_OPERATIONS` 按操作标识启用。配置 Redis 
 Redis 缺失、超时或过期时，快照模式回读 PostgreSQL，实时模式沿用现有扫描流程。快照刷新租约和
 最长 5 分钟的回退窗口仍由 PostgreSQL 管理。
 
+### Shopify 店铺目录
+
+`POST /integrations/shopify/stores/list` 可在 `GATEWAY_REDIS_CACHE_OPERATIONS` 中按接口启用。
+通过 `GATEWAY_CACHE_REDIS_URL` 或已有的 `REDIS_URL` 连接 Redis。缓存加密保存已核验的店铺 ID、
+名称、币种和时区，有效期 10 分钟。每次请求仍核对调用方授权、当前店铺凭据、Shopify 店铺身份
+及应用可访问范围。Redis 不可用或未命中时，店铺展示资料走 Shopify 实时查询。
+
 应用数据库迁移后，在候选版本接流量前，以目标系统身份调用
 `POST /integrations/internal/wecom/directory-search-refresh`。请求须有 `wecom.directory.search_users`
 授权，并携带与 `PORTAL_DIRECTORY_REFRESH_TOKEN_<SYSTEM>` 一致的 `X-Cyt-Directory-Refresh-Token`。

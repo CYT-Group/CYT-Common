@@ -586,12 +586,24 @@ public class CredentialService {
    * 找不到返回 null：适配器会保持原有「请求店铺与实际授权店铺不一致」的拒绝行为。
    */
   public String systemForStore(String varName, String requestedStore) {
-    if (requestedStore == null || requestedStore.isBlank()) return null;
+    String wanted = normalizeStore(requestedStore);
+    if (wanted.isBlank()) return null;
+    return systemsForStores(varName, Set.of(wanted)).get(wanted.toLowerCase(Locale.ROOT));
+  }
+
+  /** Resolves the current scoped store bindings once for a batch of domains. */
+  public Map<String, String> systemsForStores(String varName, Collection<String> requestedStores) {
+    var wanted = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+    for (String requested : requestedStores) {
+      String domain = normalizeStore(requested);
+      if (!domain.isBlank()) wanted.putIfAbsent(domain, domain.toLowerCase(Locale.ROOT));
+    }
+    if (wanted.isEmpty()) return Map.of();
     var entry = scopedTemplates().get(varName);
-    if (entry == null) return null;
+    if (entry == null) return Map.of();
     String tpl = entry[1];
     int idx = tpl.indexOf("{SYSTEM}");
-    if (idx < 0) return null;
+    if (idx < 0) return Map.of();
     String pre = tpl.substring(0, idx);
     String suf = tpl.substring(idx + "{SYSTEM}".length());
     var names = new TreeSet<String>();
@@ -602,16 +614,17 @@ public class CredentialService {
               settings.current(),
               pre + "%" + suf)) names.add(JsonUtils.str(row, "name"));
     for (var key : System.getenv().keySet()) names.add(key);
-    String wanted = normalizeStore(requestedStore);
+    var result = new HashMap<String, String>();
     for (var full : names) {
       int end = full.length() - suf.length();
       if (!full.startsWith(pre) || !full.endsWith(suf) || end <= pre.length()) continue;
       String inner = full.substring(pre.length(), end);
       if (inner.isBlank()) continue;
-      String value = normalizeStore(raw(full));
-      if (!value.isBlank() && value.equalsIgnoreCase(wanted)) return inner.toLowerCase(Locale.ROOT);
+      String value = wanted.remove(normalizeStore(raw(full)));
+      if (value != null) result.put(value, inner.toLowerCase(Locale.ROOT));
+      if (wanted.isEmpty()) break;
     }
-    return null;
+    return result;
   }
 
   private static String normalizeStore(String s) {
