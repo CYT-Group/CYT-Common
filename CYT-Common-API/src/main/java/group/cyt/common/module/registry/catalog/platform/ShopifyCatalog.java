@@ -1566,6 +1566,14 @@ public final class ShopifyCatalog implements PlatformCatalog {
                 "退款没有顶层查询：Shopify 的 Refund 只能挂在 Order 下，所以按订单翻页再摊平。",
                 "properties",
                 object(
+                    "order_ids",
+                    object(
+                        "type", "array",
+                        "description", "指定订单 GID 时返回各订单成功退款汇总，与 query/after 互斥",
+                        "minItems", 1,
+                        "maxItems", 25,
+                        "uniqueItems", true,
+                        "items", object("type", "string", "pattern", "^gid://shopify/Order/[1-9][0-9]*$")),
                     "store",
                     object(
                         "anyOf",

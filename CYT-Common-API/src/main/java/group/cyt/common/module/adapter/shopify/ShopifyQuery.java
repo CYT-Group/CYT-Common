@@ -208,6 +208,24 @@ query RefundOrders($first: Int!, $query: String, $after: String, $complete: Bool
   }
 }
 """),
+  ORDER_REFUND_TOTALS(
+"""
+query OrderRefundTotals($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on Order {
+      id updatedAt
+      totalRefundedSet { shopMoney { amount currencyCode } }
+      refunds {
+        id
+        transactions(first: 5) {
+          edges { node { id kind status amountSet { shopMoney { amount currencyCode } } } }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }
+  }
+}
+"""),
   REFUND_TRANSACTIONS(
 """
 query RefundTransactions($id: ID!, $after: String!) {

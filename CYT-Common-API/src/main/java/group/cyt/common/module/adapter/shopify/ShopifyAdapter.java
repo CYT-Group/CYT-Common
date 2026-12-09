@@ -412,6 +412,11 @@ public class ShopifyAdapter implements PlatformAdapter {
   }
 
   private Object list(Client c, String key, Map<String, Object> p) {
+    if (key.equals("refunds.list") && p.get("order_ids") instanceof List<?> ids) {
+      if (p.get("query") != null || p.get("after") != null)
+        throw GatewayException.invalid("order_ids 不能与 query 或 after 同时使用");
+      return orderRefundTotals(c, ids);
+    }
     ShopifyQuery template =
         switch (key) {
           case "orders.list" -> ORDERS;
@@ -486,6 +491,40 @@ public class ShopifyAdapter implements PlatformAdapter {
         "items", items, "page_info", connection.get("pageInfo"), "store", c.store(), "mock", false);
     if (exactRefundRead) response.put("complete_order_id", expectedOrderId);
     return response;
+  }
+
+  private Map<String, Object> orderRefundTotals(Client c, List<?> ids) {
+    var result = query(c, ORDER_REFUND_TOTALS, JsonUtils.obj("ids", ids));
+    if (!(result.get("nodes") instanceof List<?> nodes) || nodes.size() != ids.size())
+      throw new GatewayException(502, "upstream_error", "Shopify 订单退款汇总不完整", false);
+    var orders = new ArrayList<Map<String, Object>>();
+    for (int i = 0; i < ids.size(); i++) {
+      if (nodes.get(i) == null) continue; // Shopify cannot expose every historical order to every app.
+      var order = JsonUtils.map(nodes.get(i));
+      if (!ids.get(i).equals(order.get("id")) || !(order.get("refunds") instanceof List<?> refunds))
+        throw new GatewayException(502, "upstream_error", "Shopify 退款汇总订单不匹配", false);
+      var gross = JsonUtils.map(JsonUtils.at(order, "totalRefundedSet.shopMoney"));
+      String currency = JsonUtils.str(gross, "currencyCode");
+      BigDecimal amount = BigDecimal.ZERO;
+      Set<String> seen = new HashSet<>();
+      for (Object entry : refunds) {
+        var refund = JsonUtils.map(entry);
+        for (Object row : completeRefundTransactions(c, JsonUtils.str(refund, "id"),
+            JsonUtils.map(refund.get("transactions")))) {
+          var transaction = JsonUtils.map(row);
+          if (!"REFUND".equals(transaction.get("kind")) || !"SUCCESS".equals(transaction.get("status")))
+            continue;
+          var money = JsonUtils.map(JsonUtils.at(transaction, "amountSet.shopMoney"));
+          String id = JsonUtils.str(transaction, "id");
+          if (id.isBlank() || currency.isBlank() || !currency.equals(money.get("currencyCode")))
+            throw new GatewayException(502, "upstream_error", "Shopify 退款交易金额或币种缺失", false);
+          if (seen.add(id)) amount = amount.add(new BigDecimal(JsonUtils.str(money, "amount")));
+        }
+      }
+      orders.add(JsonUtils.obj("id", order.get("id"), "updated_at", order.get("updatedAt"),
+          "currency", currency, "gross_refunded", gross.get("amount"), "refunded", amount.toPlainString()));
+    }
+    return JsonUtils.obj("orders", orders, "store", c.store(), "mock", false);
   }
 
   private List<Object> completeRefundTransactions(

@@ -297,6 +297,34 @@ class ShopifyRefundMethodsTest {
   }
 
   @Test
+  void batchRefundTotalsCountOnlySuccessfulTransactionsAttachedToRefunds() throws Exception {
+    var ids = List.of("gid://shopify/Order/1", "gid://shopify/Order/2");
+    var success = Map.of("id", "gid://shopify/OrderTransaction/3", "kind", "REFUND",
+        "status", "SUCCESS", "amountSet", usd("15.00"));
+    var pending = Map.of("id", "gid://shopify/OrderTransaction/4", "kind", "REFUND",
+        "status", "PENDING", "amountSet", usd("10.00"));
+    var transactions = Map.of("edges", List.of(Map.of("node", success), Map.of("node", pending)),
+        "pageInfo", Map.of("hasNextPage", false));
+    var first = Map.of("id", ids.getFirst(), "updatedAt", "2026-12-09T09:00:00Z",
+        "totalRefundedSet", usd("120.00"), "refunds", List.of());
+    var second = Map.of("id", ids.getLast(), "updatedAt", "2026-12-09T09:00:00Z",
+        "totalRefundedSet", usd("25.00"), "refunds",
+        List.of(Map.of("id", "gid://shopify/Refund/7", "transactions", transactions)));
+    var http = mock(UpstreamHttp.class);
+    when(http.object(eq("POST"), anyString(), anyMap(), anyMap()))
+        .thenReturn(Map.of("data", Map.of("nodes", List.of(first, second))));
+    var registry = new OperationRegistry(mock(GatewayStore.class));
+    var op = registry.get("shopify.refunds.list");
+    var result = adapter(http, mock(TestWritePolicy.class)).invoke(op,
+        registry.validate(op, Map.of("store", "fixture.myshopify.com", "order_ids", ids)), "cs");
+    assertEquals("120.00", JsonUtils.at(result, "orders.0.gross_refunded"));
+    assertEquals("0", JsonUtils.at(result, "orders.0.refunded"));
+    assertEquals("15.00", JsonUtils.at(result, "orders.1.refunded"));
+    verify(http).object(eq("POST"), anyString(), anyMap(),
+        argThat(body -> ids.equals(JsonUtils.at(body, "variables.ids"))));
+  }
+
+  @Test
   void exactOrderRefundListCompletesTransactionsInBothCurrencies() throws Exception {
     String orderId = "gid://shopify/Order/1";
     String refundId = "gid://shopify/Refund/8";
