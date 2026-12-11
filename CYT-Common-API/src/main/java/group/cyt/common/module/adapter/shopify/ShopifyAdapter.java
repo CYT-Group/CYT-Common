@@ -383,6 +383,13 @@ public class ShopifyAdapter implements PlatformAdapter {
         };
     var variables =
         JsonUtils.obj("first", p.get("limit"), "query", p.get("query"), "after", p.get("after"));
+    String filter = JsonUtils.str(p, "query");
+    boolean exactRefundRead = template == REFUNDS && filter.matches("id:[1-9][0-9]*")
+        && p.get("limit") instanceof Number n && n.intValue() == 1 && p.get("after") == null;
+    if (exactRefundRead) {
+      variables.put("complete", true);
+      variables.put("refundLimit", null);
+    }
     if (key.equals("orders.list") || key.equals("products.list")) {
       variables.put("sortKey", p.get("sort_key"));
       variables.put("reverse", p.get("reverse"));
@@ -395,9 +402,15 @@ public class ShopifyAdapter implements PlatformAdapter {
     var result = query(c, template, variables);
     String resource = key.split("\\.")[0];
     var connection = JsonUtils.map(result.get(resource.equals("refunds") ? "orders" : resource));
+    var edges = JsonUtils.list(connection.get("edges"));
+    String expectedOrderId = exactRefundRead ? "gid://shopify/Order/" + filter.substring(3) : null;
+    if (exactRefundRead && (edges.size() != 1
+        || !expectedOrderId.equals(JsonUtils.at(edges.getFirst(), "node.id"))
+        || !(JsonUtils.at(edges.getFirst(), "node.refunds") instanceof List<?>)))
+      throw new GatewayException(502, "upstream_error", "Shopify 未返回指定订单的退款记录", false);
     List<Object> items = new ArrayList<>();
     int[] lineBudget = {20};
-    for (Object edge : JsonUtils.list(connection.get("edges"))) {
+    for (Object edge : edges) {
       var node = JsonUtils.map(JsonUtils.map(edge).get("node"));
       if (resource.equals("orders")) items.add(completeOrderLines(c, node, lineBudget));
       else if (resource.equals("products")) items.add(productListNode(node));
@@ -405,11 +418,11 @@ public class ShopifyAdapter implements PlatformAdapter {
       else
         for (Object value : JsonUtils.list(node.get("refunds"))) {
           var refund = new LinkedHashMap<>(JsonUtils.map(value));
-          refund.put(
-              "transactions",
-              JsonUtils.list(JsonUtils.map(refund.get("transactions")).get("edges")).stream()
-                  .map(x -> JsonUtils.map(x).get("node"))
-                  .toList());
+          var transactions = JsonUtils.map(refund.get("transactions"));
+          refund.put("transactions", exactRefundRead
+              ? completeRefundTransactions(c, JsonUtils.str(refund, "id"), transactions)
+              : JsonUtils.list(transactions.get("edges")).stream()
+                  .map(x -> JsonUtils.map(x).get("node")).toList());
           refund.put(
               "order",
               JsonUtils.obj(
@@ -430,8 +443,32 @@ public class ShopifyAdapter implements PlatformAdapter {
           items.add(refund);
         }
     }
-    return JsonUtils.obj(
+    var response = JsonUtils.obj(
         "items", items, "page_info", connection.get("pageInfo"), "store", c.store(), "mock", false);
+    if (exactRefundRead) response.put("complete_order_id", expectedOrderId);
+    return response;
+  }
+
+  private List<Object> completeRefundTransactions(
+      Client c, String refundId, Map<String, Object> connection) {
+    var transactions = new ArrayList<>();
+    Set<String> cursors = new HashSet<>();
+    while (true) {
+      Object next = JsonUtils.at(connection, "pageInfo.hasNextPage");
+      if (!(next instanceof Boolean) || !(connection.get("edges") instanceof List<?>))
+        throw new GatewayException(502, "upstream_error", "Shopify 退款交易流水不完整", false);
+      for (Object edge : JsonUtils.list(connection.get("edges")))
+        transactions.add(JsonUtils.map(edge).get("node"));
+      if (Boolean.FALSE.equals(next)) return transactions;
+
+      String cursor = JsonUtils.str(JsonUtils.map(connection.get("pageInfo")), "endCursor");
+      if (cursor.isBlank() || !cursors.add(cursor))
+        throw new GatewayException(502, "upstream_error", "Shopify 退款交易流水分页无效", false);
+      var page = query(c, REFUND_TRANSACTIONS, JsonUtils.obj("id", refundId, "after", cursor));
+      if (!refundId.equals(JsonUtils.at(page, "node.id")))
+        throw new GatewayException(502, "upstream_error", "Shopify 未返回对应退款的交易流水", false);
+      connection = JsonUtils.map(JsonUtils.at(page, "node.transactions"));
+    }
   }
 
   private static Map<String, Object> productListNode(Map<String, Object> node) {

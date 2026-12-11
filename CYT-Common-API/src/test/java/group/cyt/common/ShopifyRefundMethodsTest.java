@@ -297,6 +297,44 @@ class ShopifyRefundMethodsTest {
   }
 
   @Test
+  void exactOrderRefundListCompletesTransactionsInBothCurrencies() throws Exception {
+    String orderId = "gid://shopify/Order/1";
+    String refundId = "gid://shopify/Refund/8";
+    var amount = Map.of("presentmentMoney", Map.of("amount", "20.00", "currencyCode", "CAD"),
+        "shopMoney", Map.of("amount", "14.40", "currencyCode", "USD"));
+    var transaction = Map.of("id", "gid://shopify/OrderTransaction/7", "kind", "REFUND",
+        "status", "SUCCESS", "gateway", "shopify_store_credit", "amountSet", amount);
+    var first = Map.of("id", refundId, "transactions", Map.of(
+        "edges", List.of(Map.of("node", transaction)),
+        "pageInfo", Map.of("hasNextPage", true, "endCursor", "next-refund-transaction")));
+    var http = mock(UpstreamHttp.class);
+    when(http.object(eq("POST"), anyString(), anyMap(), anyMap())).thenAnswer(invocation -> {
+      Map<?, ?> body = invocation.getArgument(3);
+      if (body.get("query").toString().contains("query RefundOrders")) {
+        var variables = JsonUtils.map(body.get("variables"));
+        assertEquals(true, variables.get("complete"));
+        assertTrue(variables.containsKey("refundLimit"));
+        assertNull(variables.get("refundLimit"));
+        return Map.of("data", Map.of("orders", Map.of(
+            "edges", List.of(Map.of("node", Map.of("id", orderId, "refunds", List.of(first)))),
+            "pageInfo", Map.of("hasNextPage", false))));
+      }
+      assertEquals(Map.of("id", refundId, "after", "next-refund-transaction"), body.get("variables"));
+      return Map.of("data", Map.of("node", Map.of("id", refundId, "transactions", Map.of(
+          "edges", List.of(Map.of("node", Map.of("id", "gid://shopify/OrderTransaction/8"))),
+          "pageInfo", Map.of("hasNextPage", false)))));
+    });
+    var registry = new OperationRegistry(mock(GatewayStore.class));
+    var op = registry.get("shopify.refunds.list");
+    var result = adapter(http, mock(TestWritePolicy.class)).invoke(op,
+        registry.validate(op, Map.of("store", "fixture.myshopify.com", "query", "id:1", "limit", 1)), "cs");
+    assertEquals(orderId, JsonUtils.at(result, "complete_order_id"));
+    assertEquals(amount, JsonUtils.at(result, "items.0.transactions.0.amountSet"));
+    assertEquals("gid://shopify/OrderTransaction/8", JsonUtils.at(result, "items.0.transactions.1.id"));
+    verify(http, times(2)).object(eq("POST"), anyString(), anyMap(), anyMap());
+  }
+
+  @Test
   void dedicatedRefundChecksTheUpstreamStoreBeforeReadingPayments() throws Exception {
     var http = mock(UpstreamHttp.class);
     when(http.object(eq("POST"), anyString(), anyMap(), anyMap())).thenReturn(

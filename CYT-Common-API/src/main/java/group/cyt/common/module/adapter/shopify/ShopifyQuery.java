@@ -177,13 +177,14 @@ mutation RefundCreate($input: RefundInput!) {
   REFUNDS(
 """
 
-query RefundOrders($first: Int!, $query: String, $after: String) {
+query RefundOrders($first: Int!, $query: String, $after: String, $complete: Boolean! = false,
+    $refundLimit: Int = 20) {
   orders(first: $first, query: $query, after: $after, sortKey: UPDATED_AT, reverse: false) {
     edges { node {
       id name createdAt updatedAt displayFinancialStatus
       customer { email displayName }
       totalRefundedSet { shopMoney { amount currencyCode } }
-      refunds(first: 20) {
+      refunds(first: $refundLimit) {
         id createdAt note
         totalRefundedSet { shopMoney { amount currencyCode } }
         refundLineItems(first: 50) { edges { node {
@@ -194,12 +195,33 @@ query RefundOrders($first: Int!, $query: String, $after: String) {
         transactions(first: 10) {
           edges { node {
             id kind status gateway processedAt
-            amountSet { shopMoney { amount currencyCode } }
+            amountSet {
+              shopMoney { amount currencyCode }
+              presentmentMoney @include(if: $complete) { amount currencyCode }
+            }
           } }
+          pageInfo @include(if: $complete) { hasNextPage endCursor }
         }
       }
     } }
     pageInfo { hasNextPage endCursor }
+  }
+}
+"""),
+  REFUND_TRANSACTIONS(
+"""
+query RefundTransactions($id: ID!, $after: String!) {
+  node(id: $id) {
+    ... on Refund {
+      id
+      transactions(first: 50, after: $after) {
+        edges { node {
+          id kind status gateway processedAt
+          amountSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+        } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
   }
 }
 """),
