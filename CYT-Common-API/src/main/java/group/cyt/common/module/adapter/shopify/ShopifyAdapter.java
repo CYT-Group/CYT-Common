@@ -388,6 +388,7 @@ public class ShopifyAdapter implements PlatformAdapter {
         && p.get("limit") instanceof Number n && n.intValue() == 1 && p.get("after") == null;
     if (exactRefundRead) {
       variables.put("complete", true);
+      // 订单下的 refunds 是普通列表（只有 first，没有游标），传 null 表示不限制条数。
       variables.put("refundLimit", null);
     }
     if (key.equals("orders.list") || key.equals("products.list")) {
