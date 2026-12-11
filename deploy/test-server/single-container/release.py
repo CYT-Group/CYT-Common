@@ -114,6 +114,30 @@ def up_java():
         '--wait', '--wait-timeout', '150', 'app', timeout=180)
 
 
+def prune_combined_images(keep):
+    """删除不再被任何容器引用的旧组合镜像，避免每次发布都留一份。"""
+    refs = run('docker', 'image', 'ls', '--filter', 'reference=cyt-common:*',
+               '--format', '{{.Repository}}:{{.Tag}}').decode().split()
+    for ref in refs:
+        if ref == keep or run('docker', 'container', 'ls', '-aq',
+                              '--filter', f'ancestor={ref}').strip():
+            continue
+        run('docker', 'rmi', ref, timeout=60)
+
+
+def cleanup(old_legacy, keep):
+    """发布成功后清理旧容器和旧镜像；清理失败只告警，不改变发布结论。"""
+    if old_legacy:
+        try:
+            run('docker', 'rm', old_legacy['Id'])
+        except (RuntimeError, subprocess.TimeoutExpired) as exc:
+            print(f'WARNING: 旧 Common 容器未清理: {exc}', flush=True)
+    try:
+        prune_combined_images(keep)
+    except (RuntimeError, subprocess.TimeoutExpired) as exc:
+        print(f'WARNING: 旧 Common 组合镜像未清理: {exc}', flush=True)
+
+
 def switch(java_ref, legacy_ref, *, activate):
     original = read(OVERRIDE)
     old_legacy_override = read(LEGACY_OVERRIDE)
@@ -146,6 +170,7 @@ def switch(java_ref, legacy_ref, *, activate):
         'services': {'app': {
             'image': tag,
             'ports': ['8085:8080'],
+            'stop_grace_period': '30s',
             'networks': {
                 'default': None,
                 'legacy-default': {'aliases': aliases},
@@ -169,7 +194,7 @@ def switch(java_ref, legacy_ref, *, activate):
     try:
         if old_legacy:
             legacy_stopped = True
-            run('docker', 'stop', '--timeout', '15', old_legacy['Id'])
+            run('docker', 'stop', '-t', '15', old_legacy['Id'])
             put(LEGACY_OVERRIDE, retired)
         put(OVERRIDE, updated)
         effective = json.loads(run(*compose(JAVA), 'config', '--format', 'json'))
@@ -194,10 +219,13 @@ def switch(java_ref, legacy_ref, *, activate):
             up_java()
         if legacy_stopped:
             run('docker', 'start', old_legacy['Id'])
-        probes()
+        try:
+            probes()
+        except Exception:
+            # 回滚后的健康检查失败不能覆盖原始的发布失败原因。
+            print('WARNING: 回滚后健康检查未通过，请人工确认旧版本状态', flush=True)
         raise
-    if old_legacy:
-        run('docker', 'rm', old_legacy['Id'])
+    cleanup(old_legacy, tag)
     print('Common single-container release verified on both original ports.', flush=True)
 
 
