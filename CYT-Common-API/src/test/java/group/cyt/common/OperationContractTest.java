@@ -186,6 +186,7 @@ class OperationContractTest {
             || operation.key().equals("shopify.disputes.list")
             || operation.key().equals("shopify.orders.tags")
             || operation.key().equals("wecom.directory.search_users")
+            || operation.key().equals("wecom.checkin.get_day_data")
             || operation.platform().equals("portal"))
         .count();
     assertEquals(operations, cases().count() + newNativeOperations, "操作目录与参数夹具条数不一致");

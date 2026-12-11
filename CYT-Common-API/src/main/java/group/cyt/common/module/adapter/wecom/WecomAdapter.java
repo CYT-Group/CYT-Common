@@ -114,6 +114,22 @@ public class WecomAdapter implements PlatformAdapter {
   public Object invoke(OperationDefinition op, Map<String, Object> p, String system) {
     Context c = context(p, system);
     String key = op.key().substring(6);
+    if (key.equals("checkin.get_day_data")) {
+      long start = Long.parseLong(JsonUtils.str(p, "starttime"));
+      long end = Long.parseLong(JsonUtils.str(p, "endtime"));
+      ZoneOffset zone = ZoneOffset.ofHours(8);
+      if (end < start || end - start > 30L * 86400
+          || !Instant.ofEpochSecond(start).atOffset(zone).toLocalTime().equals(LocalTime.MIDNIGHT)
+          || !Instant.ofEpochSecond(end).atOffset(zone).toLocalTime().equals(LocalTime.MIDNIGHT)) {
+        throw GatewayException.invalid("打卡日报范围需为北京时间零点且最多 31 天");
+      }
+      var users = JsonUtils.list(p.get("useridlist"));
+      if (users.stream().anyMatch(user -> user.toString().getBytes(StandardCharsets.UTF_8).length > 64)) {
+        throw GatewayException.invalid("企微账号超过 64 字节");
+      }
+      return call(c, "POST", "/checkin/getcheckin_daydata", Map.of(),
+          JsonUtils.obj("starttime", start, "endtime", end, "useridlist", users), false);
+    }
     if (key.startsWith("hr.")) {
       String prefix = c.app().equals("default") ? "WEWORK" : "WEWORK_APP_" + c.app().toUpperCase(Locale.ROOT);
       String hrSecret = credentials.resolve(prefix + "_HR_SECRET", system);

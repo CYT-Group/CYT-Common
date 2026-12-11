@@ -115,6 +115,7 @@ class PublicCapabilitiesTest {
         "tencentdocs.oauth.exchange",
         "tencentdocs.oauth.refresh",
         "wecom.directory.search_users",
+        "wecom.checkin.get_day_data",
         "portal.directory.search_users",
         "wecom.wedrive.file_list",
         "wecom.wedrive.file_download")) {

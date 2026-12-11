@@ -69,6 +69,7 @@ public final class WecomCatalog implements PlatformCatalog {
     catalog.operation(vacationSet());
     catalog.operation(hrGetFields());
     catalog.operation(hrGetStaffInfo());
+    catalog.operation(checkinDaily());
     catalog.operation(wedriveFileList());
     catalog.operation(wedriveFileDownload());
   }
@@ -5184,6 +5185,38 @@ public final class WecomCatalog implements PlatformCatalog {
                         "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
                         66,
                         "key.equals(\"hr.get_fields\")"))))
+        .build();
+  }
+
+  private static BuiltinOperation checkinDaily() {
+    var timestamp = object("type", "integer", "minimum", 1, "maximum", 4294967295L);
+    return operation("wecom.checkin.get_day_data")
+        .summary("读取企微打卡日报")
+        .description("按北京时间日期读取指定成员的企微打卡日报。使用调用系统已获打卡权限的自建应用。")
+        .officialDocs("https://developer.work.weixin.qq.com/document/path/93374")
+        .category("打卡")
+        .quota("100/min")
+        .timeout(20)
+        .retries(0)
+        .sensitive(true)
+        .tags("read")
+        .requestExample(object("starttime", 1599062400, "endtime", 1599062400, "useridlist", array("example_userid")))
+        .params(object("type", "object", "additionalProperties", false,
+            "required", array("starttime", "endtime", "useridlist"),
+            "properties", object("starttime", timestamp, "endtime", timestamp,
+                "useridlist", object("type", "array", "minItems", 1, "maxItems", 100, "uniqueItems", true,
+                    "items", object("type", "string", "minLength", 1, "maxLength", 64, "pattern", "^\\S+$")))))
+        .review(new CapabilityReview(
+            "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
+            "获取获授权成员的企业微信打卡日报。",
+            "OA 按业务侧权限筛选员工并聚合日报。",
+            "企业微信自建应用需在打卡允许调用列表内，单次 1 至 100 名员工。",
+            "ready", List.of(), CapabilityReview.Depth.ENHANCED,
+            "使用当前系统自建应用获取令牌，限定北京时间日期与账号。",
+            "同步范围受调用应用的打卡权限约束。",
+            List.of(new CapabilityReview.Evidence(
+                "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java",
+                74, "key.equals(\"checkin.get_day_data\")"))))
         .build();
   }
 
