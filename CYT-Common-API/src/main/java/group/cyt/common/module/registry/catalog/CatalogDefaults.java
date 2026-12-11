@@ -36,7 +36,7 @@ final class CatalogDefaults {
         new Grant("portal", "nas.objects.stat", "120/min", ""),
         new Grant("portal", "nas.objects.read_head", "120/min", "导入判型探图"),
         new Grant("drive", "nas.objects.presign_get", "300/min", "文件浏览/预览直链"),
-        new Grant("drive", "nas.objects.list", "30/min", "目录列表"),
+        new Grant("drive", "nas.objects.list", "120/min", "目录列表"),
         new Grant("drive", "nas.objects.stat", "300/min", "单文件信息"),
         new Grant("drive", "nas.objects.read_head", "120/min", "真实类型识别"),
         new Grant("drive", "nas.objects.copy", "30/min", "复制/移动/重命名"),

@@ -706,7 +706,7 @@ public final class NasCatalog implements PlatformCatalog {
         .summary("列目录 / 列举对象")
         .description(
             "默认递归列出全部（导入扫描用）；recursive=false 只看一层，返回 prefixes 折叠目录。单次上限 1000 条，truncated=true 时用 next_token 翻页。")
-        .quota("30/min")
+        .quota("120/min")
         .timeout(120)
         .retries(3)
         .since("2026-10")

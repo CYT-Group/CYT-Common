@@ -65,7 +65,7 @@ curl --fail-with-body --request POST \
 
 ### 列目录或对象
 
-`POST /integrations/nas/objects/list` · `nas.objects.list` · `30/min`
+`POST /integrations/nas/objects/list` · `nas.objects.list` · `120/min`
 
 - 可选 `prefix`（默认空）、`recursive`（默认 `true`）、`delimiter`、`max_keys`（1–1000，默认 1000）、`continuation_token`、`bucket`。
 - 查询单层时设置 `recursive=false`，默认用 `/` 折叠目录。`delimiter` 仅在 `recursive=false` 时生效。

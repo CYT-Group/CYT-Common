@@ -1142,7 +1142,7 @@
   {
     "key": "nas.objects.list",
     "platform": "nas",
-    "quota": "30/min",
+    "quota": "120/min",
     "sensitive": false,
     "idempotent": false,
     "retry_max": 3,

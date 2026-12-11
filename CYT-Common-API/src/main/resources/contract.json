@@ -3527,7 +3527,7 @@
       "key": "nas.objects.list",
       "platform": "nas",
       "summary": "列目录 / 列举对象",
-      "quota": "30/min",
+      "quota": "120/min",
       "sensitive": false,
       "idempotent": false,
       "timeout_s": 120,
@@ -10042,7 +10042,7 @@
     {
       "system": "drive",
       "operation_pattern": "nas.objects.list",
-      "quota": "30/min",
+      "quota": "120/min",
       "note": "目录列表"
     },
     {
