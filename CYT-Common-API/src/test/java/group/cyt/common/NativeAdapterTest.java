@@ -527,6 +527,103 @@ class NativeAdapterTest {
   }
 
   @Test
+  void productionGmailSendRequiresTheSystemMailboxBindingAndMatchingGoogleProfile() throws Exception {
+    String account = "sender@example.invalid";
+    var bundle = Map.<String, Object>of("refresh_token", "fixture");
+    var mailboxes = mock(GmailOAuthCredentials.class);
+    when(mailboxes.resolve("cs", account)).thenReturn(bundle);
+    var token = mock(GoogleTokenService.class);
+    when(token.user("cs", bundle)).thenReturn("fixture-token");
+    var http = mock(UpstreamHttp.class);
+    when(http.object(eq("GET"), contains("/profile"), anyMap(), isNull()))
+        .thenReturn(JsonUtils.obj("emailAddress", "different@example.invalid"))
+        .thenReturn(JsonUtils.obj("emailAddress", account));
+    when(http.object(eq("POST"), endsWith("/messages/send"), anyMap(), anyMap()))
+        .thenAnswer(
+            call -> {
+              Map<String, Object> request = call.getArgument(3);
+              String mime =
+                  new String(
+                      Base64.getUrlDecoder().decode(JsonUtils.str(request, "raw")),
+                      StandardCharsets.UTF_8);
+              assertTrue(mime.contains("to: " + account + "\r\n"));
+              assertTrue(mime.contains("bcc: first@example.invalid, second@example.invalid\r\n"));
+              return Map.of("id", "synthetic-receipt");
+            });
+    var registry = registry();
+    var op = registry.get("gmail.messages.send");
+    var request = registry.validate(op, Map.of(
+        "account", account, "to", List.of(account),
+        "bcc", List.of("first@example.invalid", "second@example.invalid"),
+        "subject", "Fixture", "body_text", "Synthetic body"));
+    var adapter = new GoogleAdapter(token, http, mock(CredentialService.class),
+        new GatewaySettings(new MockEnvironment().withProperty("ENV", "production")), mailboxes);
+
+    assertEquals(422, assertThrows(GatewayException.class,
+        () -> adapter.invoke(op, Map.of(), "cs")).status);
+    assertEquals(403, assertThrows(GatewayException.class,
+        () -> adapter.invoke(op, Map.of("account", "unbound@example.invalid"), "cs")).status);
+    verifyNoInteractions(token, http);
+    assertEquals(403, assertThrows(GatewayException.class,
+        () -> adapter.invoke(op, request, "cs")).status);
+    var invalid = new HashMap<>(request);
+    invalid.put("bcc", List.of("invalid-address"));
+    assertEquals(422, assertThrows(GatewayException.class,
+        () -> adapter.invoke(op, invalid, "cs")).status);
+    verify(http, never()).object(eq("POST"), anyString(), anyMap(), anyMap());
+    assertEquals(Map.of("id", "synthetic-receipt"), adapter.invoke(op, request, "cs"));
+  }
+
+  @Test
+  void productionCsGmailSendDoesNotOpenOtherSystemsOrSpamRecovery() throws Exception {
+    String account = "sender@example.invalid";
+    var mailboxes = mock(GmailOAuthCredentials.class);
+    var bundle = Map.<String, Object>of("refresh_token", "fixture");
+    when(mailboxes.resolve(anyString(), eq(account))).thenReturn(bundle);
+    var token = mock(GoogleTokenService.class);
+    when(token.user(anyString(), eq(bundle))).thenReturn("fixture-token");
+    var http = mock(UpstreamHttp.class);
+    when(http.object(eq("GET"), contains("/profile"), anyMap(), isNull()))
+        .thenReturn(JsonUtils.obj("emailAddress", account));
+    var adapter = new GoogleAdapter(token, http, mock(CredentialService.class),
+        new GatewaySettings(new MockEnvironment().withProperty("ENV", "production")), mailboxes);
+    var registry = registry();
+    var send = registry.get("gmail.messages.send");
+    var restore = registry.get("gmail.messages.restore_from_spam");
+    var request = registry.validate(send, Map.of("account", account,
+        "to", List.of("buyer@example.invalid"), "subject", "Fixture", "body_text", "Synthetic body"));
+    assertEquals(403, assertThrows(GatewayException.class,
+        () -> adapter.invoke(send, request, "unrelated")).status);
+    assertEquals(403, assertThrows(GatewayException.class,
+        () -> adapter.invoke(restore, Map.of("account", account, "message_id", "1234"), "cs")).status);
+    verify(http, never()).object(eq("POST"), anyString(), anyMap(), anyMap());
+  }
+
+  @Test
+  void testGmailSendStillChecksBlindCopyRecipientsAgainstTheTestAllowlist() throws Exception {
+    String account = "sender@example.invalid";
+    var token = mock(GoogleTokenService.class);
+    when(token.user("cs", "gmail")).thenReturn("fixture-token");
+    var http = mock(UpstreamHttp.class);
+    when(http.object(eq("GET"), contains("/profile"), anyMap(), isNull()))
+        .thenReturn(JsonUtils.obj("emailAddress", account));
+    var settings = new GatewaySettings(new MockEnvironment()
+        .withProperty("ENV", "test")
+        .withProperty("GATEWAY_ENABLE_TEST_WRITES", "true")
+        .withProperty("GATEWAY_TEST_GMAIL_ACCOUNTS", account)
+        .withProperty("GATEWAY_TEST_EMAIL_RECIPIENTS", account));
+    var adapter = new GoogleAdapter(token, http, mock(CredentialService.class), settings);
+    var registry = registry();
+    var op = registry.get("gmail.messages.send");
+    var request = registry.validate(op, Map.of(
+        "account", account, "to", List.of(account), "bcc", List.of("not-allowlisted@example.invalid"),
+        "subject", "Fixture", "body_text", "Synthetic body"));
+    assertEquals(403, assertThrows(GatewayException.class,
+        () -> adapter.invoke(op, request, "cs")).status);
+    verify(http, never()).object(eq("POST"), anyString(), anyMap(), anyMap());
+  }
+
+  @Test
   void nasPresignedUrlRetainsProxyPrefixAndEncodesUnicodeOnce() throws Exception {
     var c =
         credentials(
