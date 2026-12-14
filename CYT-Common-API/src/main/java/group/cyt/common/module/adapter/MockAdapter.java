@@ -390,6 +390,12 @@ public class MockAdapter {
       if (key.contains("statistics")) return JsonUtils.obj("items", List.of());
       return JsonUtils.obj("result", Map.of(), "records", List.of(), "total", 0);
     }
+    if (key.equals("aliexpress.reviews.list"))
+      return JsonUtils.obj("items", List.of(), "orders_read", 0, "has_more", false,
+                            "cursor", JsonUtils.obj("page", 1), "_mock", true);
+    if (key.equals("lingxing.product_reviews.list") || key.equals("lingxing.reviews.list"))
+      return JsonUtils.obj("items", List.of(), "total", 0, "has_more", false,
+                            "cursor", JsonUtils.obj("page", 1), "_mock", true);
     if (op.platform().equals("lingxing"))
       return JsonUtils.obj("items", List.of(), "total", 0, "data", List.of());
     // Mabang and the read-only CS sources never invent business rows: mock mode answers with the

@@ -85,11 +85,11 @@ TikTok Shop 提供客服会话、消息、订单、商品、物流和退货退�
 
 群晖 MinIO 的全部网关操作、File Station 原生接口与批量建目录示例见 [群晖 NAS 接口文档](docs/synology-nas-api.md)。
 
-业务系统首次接入请阅读 [CYT Common API 对外接入文档](docs/common-api-integration.md)。登录网关管理台后，在“接入文档”查阅在线接口参考、下载内置接口接入包，或按调用方授权范围导出专属接入包。
+[CYT Common API 接入与能力设计](docs/common-api-integration.md) 统一收录接入步骤、[OA 组织通讯录](docs/common-api-integration.md#oa-组织通讯录)、[CS 产品评价](docs/common-api-integration.md#cs-产品评价)和[能力设计与审阅记录](docs/common-api-integration.md#能力设计与审阅记录)。登录网关管理台后，在“接入文档”查阅在线接口参考、下载内置接口接入包，或按调用方授权范围导出专属接入包。
 
 管理界面包括调用总览、调用记录、审计日志、接入平台、操作目录、调用方系统、授权管理、环境与凭据、企微/DocuSign 回调、自定义模块及接口、调试台与接入文档。审批作为企业微信平台的业务接口集成在同一目录，提供按模板填写的调试辅助；封装指南从操作目录和接入文档进入。
 
-企微审批的模板、字段别名、预检、提单、防重、查询、事件和假期能力见 [审批接入](docs/wecom-approvals.md)。全部原有操作的封装审阅和已落地的聚合能力见 [能力设计](docs/capability-design.md)，调用示例见 [Python / TypeScript SDK](sdk/README.md)。
+企微审批的模板、字段别名、预检、提单、防重、查询、事件和假期能力见 [审批接入](docs/wecom-approvals.md)，调用示例见 [Python / TypeScript SDK](sdk/README.md)。
 
 所有公开调用、批量调用和管理调试统一经过授权、配额、参数校验、幂等、超时和日志流程。HTTP 路径继续使用 `POST /integrations/{platform}/{resource}/{action}`，返回 `ok / data / meta`。
 
@@ -100,9 +100,6 @@ TikTok Shop 提供客服会话、消息、订单、商品、物流和退货退�
 本地测试和模拟上游验证不等同于真实供应商账号验收。原项目、原数据库、原 `.env` 和线上部署未切换；真实账号联调及生产数据迁移需在专用环境另行执行。
 
 管理工作台从“工作台”开始，按服务接入 → 对外能力 → 调用方 → 接入文档组织。服务接入配置上游连接，对外能力展示供业务系统调用的业务接口。独立的接入文档入口提供快速接入、参数参考及 HTTP / Python / TypeScript 示例；选择调用方后可导出专属接入包，接入方解压打开 START_HERE.html 即可离线阅读，无需后台账号。密钥单独交付。运行概览、调用记录和审计统一在运行中心，环境、上游凭据及回调归入设置。
-
-服务接入管理第三方平台，对外能力管理自有业务接口。接入文档、调试与授权可按方向筛选，导出 OpenAPI 和接入包支持 direction 参数。OA 办公协同已作为内置内部服务登记，提供需精确授权的 [OA 组织通讯录](docs/common-api-integration.md#oa-组织通讯录)。
-
 
 ## 新旧网关第三方 API 能力对齐
 

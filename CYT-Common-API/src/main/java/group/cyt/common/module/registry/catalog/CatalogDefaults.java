@@ -90,6 +90,8 @@ final class CatalogDefaults {
         new Grant("cs", "lingxing.product.list", "60/min", "产品"),
         new Grant("cs", "lingxing.messages.list", "120/min", "站内信列表"),
         new Grant("cs", "lingxing.messages.detail", "60/min", "站内信正文"),
+        new Grant("cs", "lingxing.product_reviews.list", "30/min", "领星 Amazon 产品评价只读同步"),
+        new Grant("cs", "aliexpress.reviews.list", "30/min", "速卖通产品评价只读同步"),
         new Grant("cs", "lingxing.workorder.list", "60/min", "售后工单列表"),
         new Grant("cs", "lingxing.aftersales.reasons", "30/min", "售后原因"),
         new Grant("cs", "lingxing.return.qty", "30/min", "退货数量"),

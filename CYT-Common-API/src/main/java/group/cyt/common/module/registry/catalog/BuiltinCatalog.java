@@ -126,6 +126,7 @@ public final class BuiltinCatalog {
                 new NasCatalog(),
                 new QuickcepCatalog(),
                 new LingxingCatalog(),
+                new AliexpressCatalog(),
                 new WinitCatalog(),
                 new MabangCatalog(),
                 new JudgemeCatalog(),

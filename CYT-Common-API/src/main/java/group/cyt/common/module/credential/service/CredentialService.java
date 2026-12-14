@@ -450,6 +450,15 @@ public class CredentialService {
         for (var ex : expanded) {
           var varName = JsonUtils.str(ex, "name");
           var read = readWithSource(varName);
+          // LingxingAdapter.credValue also accepts the single-enterprise pair
+          // stored in the current database. Keep the fallback out of other accounts.
+          String hint = v.path("hint").asText();
+          if (read[0].isBlank() && (varName.equals("LINGXING_DEFAULT_APP_ID")
+              || varName.equals("LINGXING_DEFAULT_APP_SECRET"))) {
+            var alias = varName.replace("LINGXING_DEFAULT_", "LINGXING_");
+            read = readWithSource(alias);
+            if (!read[0].isBlank()) hint = ("当前沿用企业默认凭据 " + alias + "。" + hint).strip();
+          }
           var perSystem = isPerSystem(varName) || WEWORK_NAMED.contains(varName);
           var sensitive = v.path("secret").asBoolean() || settings.production() && sensitive(varName);
           var item =
@@ -458,7 +467,7 @@ public class CredentialService {
                   "label", v.path("label").asText(),
                   "required", v.path("required").asBoolean(),
                   "secret", sensitive,
-                  "hint", v.path("hint").asText(),
+                  "hint", hint,
                   "example", v.path("example").asText(),
                   "set", !read[0].isBlank(),
                   "source", read[1],

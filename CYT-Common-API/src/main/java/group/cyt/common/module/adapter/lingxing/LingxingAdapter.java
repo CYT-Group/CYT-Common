@@ -351,7 +351,8 @@ public class LingxingAdapter implements PlatformAdapter {
       writePolicy.requireTarget("lingxing", account(account, system));
     return switch (key) {
       case "aftersales.reasons" -> aftersalesReasons(op, account, p, system);
-      case "reviews.list" -> reviewsList(account, p, system);
+      case "reviews.list" -> reviewsList(account, p, system, false);
+      case "product_reviews.list" -> reviewsList(account, p, system, true);
       case "messages.list" -> messagesList(op, account, p, system);
       case "messages.detail" ->
           data(
@@ -648,7 +649,9 @@ public class LingxingAdapter implements PlatformAdapter {
         JsonUtils.obj("offset", next, "start_date", window[0], "end_date", window[1]));
   }
 
-  private Object reviewsList(String account, Map<String, Object> p, String system) {
+  private Object reviewsList(
+      String account, Map<String, Object> p, String system, boolean allRatings) {
+    if (allRatings && account.isBlank()) throw GatewayException.invalid("请指定领星产品评价账号");
     LocalDate start, end;
     try {
       start = LocalDate.parse(JsonUtils.str(p, "start_date"));
@@ -683,7 +686,7 @@ public class LingxingAdapter implements PlatformAdapter {
                     "sort_type",
                     "asc",
                     "star",
-                    "1,2,3",
+                    allRatings ? "1,2,3,4,5" : "1,2,3",
                     "sids",
                     p.get("sids"),
                     "offset",
@@ -713,7 +716,7 @@ public class LingxingAdapter implements PlatformAdapter {
         throw new GatewayException(502, "upstream_error", "领星同页评价包含重复 Review ID，未推进分页", false);
       items.add(row);
     }
-    return JsonUtils.obj(
+    var result = JsonUtils.obj(
         "items",
         items,
         "total",
@@ -726,6 +729,11 @@ public class LingxingAdapter implements PlatformAdapter {
         start.toString(),
         "end_date",
         end.toString());
+    // CS historically used an empty account for the enterprise selected by the gateway.
+    // Only the gateway can confirm if the requested alias resolves to that same account.
+    if (allRatings)
+      result.put("uses_default_account", accountKey(account).equals(accountKey(account("", system))));
+    return result;
   }
 
   private static Map<String, Object> reviewRow(Map<String, Object> row) {

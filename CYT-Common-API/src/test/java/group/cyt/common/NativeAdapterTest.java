@@ -11,6 +11,7 @@ import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.AdapterDispatcher;
 import group.cyt.common.module.adapter.MockAdapter;
 import group.cyt.common.module.adapter.PlatformAdapter;
+import group.cyt.common.module.adapter.aliexpress.AliexpressReviewsAdapter;
 import group.cyt.common.module.adapter.discord.*;
 import group.cyt.common.module.adapter.docusign.DocusignAdapter;
 import group.cyt.common.module.adapter.google.*;
@@ -1273,6 +1274,7 @@ class NativeAdapterTest {
         new WecomAdapter(credentials, http, new TokenCache(), registry),
         new NasAdapter(credentials, http),
         new QuickcepAdapter(credentials, http),
+        new AliexpressReviewsAdapter(credentials, http),
         new LingxingAdapter(credentials, http, proxy, writePolicy, new TokenCache()),
         new WinitAdapter(credentials, http, writePolicy),
         new MabangAdapter(credentials, proxy),

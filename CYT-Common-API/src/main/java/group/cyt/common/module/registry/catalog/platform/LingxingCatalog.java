@@ -31,7 +31,8 @@ public final class LingxingCatalog implements PlatformCatalog {
     catalog.operation(workorderList());
     catalog.operation(ordersCollect());
     catalog.operation(productCollect());
-    catalog.operation(reviewsList());
+    catalog.operation(reviewsList(false));
+    catalog.operation(reviewsList(true));
   }
 
   private static PlatformCredentials credentials() {
@@ -1359,13 +1360,14 @@ public final class LingxingCatalog implements PlatformCatalog {
         .build();
   }
 
-  private static BuiltinOperation reviewsList() {
-    return operation("lingxing.reviews.list")
-        .requestExample(object("limit", 20, "start_date", "2026-11-01", "end_date", "2026-11-02"))
-        .summary("查询历史亚马逊 1–3 星商品评价")
-        .description("只读查询评论管理 Review 新接口，按评价日期分页；历史范围须明确指定，不走站内信邮箱，不发起回复或改评。8 月后缺失数据须手工导入。")
+  private static BuiltinOperation reviewsList(boolean allRatings) {
+    String key = allRatings ? "lingxing.product_reviews.list" : "lingxing.reviews.list";
+    return operation(key)
+        .requestExample(object("account", "default", "limit", 20, "start_date", "2026-11-01", "end_date", "2026-11-02"))
+        .summary(allRatings ? "查询亚马逊 1–5 星产品评价" : "查询历史亚马逊 1–3 星商品评价")
+        .description("只读查询领星 Review 明细，按评价日期分页。覆盖范围以授权账号实际返回为准。")
         .quota("30/min")
-        .since("2026-10")
+        .since(allRatings ? "2026-12" : "2026-10")
         .category("客服")
         .order(4)
         .cost("none")
@@ -1373,11 +1375,13 @@ public final class LingxingCatalog implements PlatformCatalog {
         .params(
             object(
                 "description",
-                "Historical negative product reviews; independent of mailbox aliases.\n\nOfficial contract: https://apidoc.lingxing.com/new/api-docs/Service/reviewV2/\nThe provider's statistics endpoint is aggregate-only and cannot supply rows.",
+                "领星商品评价，日期范围必填。https://apidoc.lingxing.com/new/api-docs/Service/reviewV2/",
                 "properties",
                 object(
                     "account",
-                    object(
+                    allRatings ? object(
+                        "description", "网关登记的领星 ERP 账号",
+                        "title", "Account", "type", "string", "minLength", 1) : object(
                         "default", "",
                         "description", "领星账号名；空则用 LINGXING_ACCOUNT",
                         "title", "Account",
@@ -1416,24 +1420,24 @@ public final class LingxingCatalog implements PlatformCatalog {
                         "pattern", "^(?:[1-9][0-9]*(?:,[1-9][0-9]*)*)?$",
                         "title", "Sids",
                         "type", "string")),
-                "required", array("start_date", "end_date"),
+                "required", allRatings ? array("account", "start_date", "end_date") : array("start_date", "end_date"),
                 "title", "ReviewListParams",
                 "type", "object"))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/lingxing/LingxingAdapter.java",
                 "已实现原生读取与边界校验。",
-                "通过相同操作名和参数在 Java 与 Python 独立运行。",
+                "历史差评与全星级评价使用独立操作和授权。",
                 "真实账号权限和供应商网络需在目标环境联调。",
                 "enhance",
-                List.of("lingxing.reviews.list"),
+                List.of(key),
                 CapabilityReview.Depth.ENHANCED,
                 "验证身份、分页与响应数据完整性。",
                 "真实供应商凭据和网络仍需在目标环境联调。",
                 List.of(
                     new CapabilityReview.Evidence(
                         "src/main/java/group/cyt/common/module/adapter/lingxing/LingxingAdapter.java",
-                        650,
+                        652,
                         "private Object reviewsList("))))
         .build();
   }
