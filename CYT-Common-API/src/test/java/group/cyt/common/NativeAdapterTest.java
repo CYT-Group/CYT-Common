@@ -575,6 +575,60 @@ class NativeAdapterTest {
   }
 
   @Test
+  void csBrandRoutesSendWithBoundOrDedicatedGmailOnly() throws Exception {
+    String sender = "support@example.invalid";
+    var token = mock(GoogleTokenService.class);
+    var mailboxes = mock(GmailOAuthCredentials.class);
+    var bundle = Map.<String, Object>of("refresh_token", "fixture");
+    when(mailboxes.resolve("bound", sender)).thenReturn(bundle);
+    when(token.user("bound", bundle)).thenReturn("bound-token");
+    when(token.user("legacy", "gmail")).thenReturn("legacy-token");
+    var creds = mock(CredentialService.class);
+    when(creds.requiresDedicated("gmail", "legacy")).thenReturn(true);
+    var http = mock(UpstreamHttp.class);
+    var config = new MockEnvironment()
+        .withProperty("ENV", "production")
+        .withProperty("GATEWAY_CS_GMAIL_BRAND_SYSTEMS", "bound,legacy,shared,cs");
+    var adapter = new GoogleAdapter(token, http, creds, new GatewaySettings(config), mailboxes);
+    var registry = registry();
+    var op = registry.get("gmail.messages.send");
+    var addresses = java.util.stream.IntStream.range(0, 49)
+        .mapToObj(i -> "recipient" + i + "@example.invalid").toList();
+    var request = registry.validate(op, Map.of(
+        "account", sender, "to", List.of(sender), "bcc", addresses,
+        "subject", "Fixture", "body_text", "Synthetic body"));
+    for (String caller : List.of("shared", "cs")) {
+      assertEquals(403, assertThrows(GatewayException.class,
+          () -> adapter.invoke(op, request, caller)).status);
+    }
+    verifyNoInteractions(token, http);
+    when(http.object(eq("GET"), endsWith("/profile"), anyMap(), isNull()))
+        .thenReturn(JsonUtils.obj("emailAddress", "other@example.invalid"))
+        .thenReturn(JsonUtils.obj("emailAddress", sender));
+    when(http.object(eq("POST"), endsWith("/messages/send"), anyMap(), anyMap()))
+        .thenAnswer(call -> {
+          Map<String, Object> body = call.getArgument(3);
+          String mime = new String(Base64.getUrlDecoder().decode(JsonUtils.str(body, "raw")),
+              StandardCharsets.UTF_8);
+          assertTrue(mime.contains("to: " + sender + "\r\n"));
+          assertTrue(mime.contains("bcc: " + String.join(", ", addresses) + "\r\n"));
+          return Map.of("id", "fixture");
+        });
+    assertEquals(403, assertThrows(GatewayException.class,
+        () -> adapter.invoke(op, request, "legacy")).status);
+    verify(http, never()).object(eq("POST"), anyString(), anyMap(), anyMap());
+    for (String caller : List.of("legacy", "bound")) {
+      assertEquals(Map.of("id", "fixture"), adapter.invoke(op, request, caller));
+    }
+    verify(token, times(2)).user("legacy", "gmail");
+    verify(token).user("bound", bundle);
+    config.setProperty("ENV", "test");
+    assertEquals(403, assertThrows(GatewayException.class,
+        () -> adapter.invoke(op, request, "legacy")).status);
+    verify(http, times(2)).object(eq("POST"), endsWith("/messages/send"), anyMap(), anyMap());
+  }
+
+  @Test
   void productionCsGmailSendDoesNotOpenOtherSystemsOrSpamRecovery() throws Exception {
     String account = "sender@example.invalid";
     var mailboxes = mock(GmailOAuthCredentials.class);

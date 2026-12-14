@@ -63,6 +63,14 @@ Common 使用自身 Cloud Run 身份读取固定版本，校验引用和密钥�
 CS 需要邮箱 Secret 的创建和版本写入权限，Common 只需要读取权限；不需要赋予运行身份 IAM 修改权限。
 此路径支持同一调用系统接入多个邮箱，生产敏感凭据仍不进入 PostgreSQL。
 
+### CS 正式发信
+
+主动发信、回复和密送群发共用 `gmail.messages.send`。生产网关需要为每个实际调用系统单独授予这项操作，通配授权不生效。默认的 `gmail:*` 路由使用 `cs`，新增邮箱完成独立 OAuth 绑定后共用该授权，无需登记客户收件人。
+
+CS 为部分品牌配置了独立调用系统。现网 `GATEWAY_CS_GMAIL_BRAND_SYSTEMS=cidootech,epomaker` 对应 CS 的 `CS_GATEWAY_ROUTES_JSON` 中两个独立 Gmail 路由。新增独立路由时同步更新系统清单和精确授权。网关优先使用完整邮箱绑定，只有启用 Gmail 严格隔离的品牌系统可使用本系统专属 Google 凭据。所有通道均核对 Google 返回的邮箱与发件地址。
+
+发布后逐个核对启用邮箱的 `gmail.profile.get` 身份和发信授权。测试环境继续执行测试账号及收件人白名单，垃圾邮件恢复另行授权。
+
 ## 同步到本地开发环境
 
 在 `CYT-Common-API` 中用现有的 `gcloud` 登录生成元数据计划，核对后将开发凭据加密写入本机 PostgreSQL。不同的已有值默认保留。生产使用上面的部署模式。

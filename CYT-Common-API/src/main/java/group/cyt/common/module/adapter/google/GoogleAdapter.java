@@ -60,15 +60,22 @@ public class GoogleAdapter implements PlatformAdapter {
     String base = "https://gmail.googleapis.com/gmail/v1/users/me";
     String account = JsonUtils.str(p, "account");
     boolean send = op.key().equals("gmail.messages.send");
-    // Only CS may send to real recipients, using its per-mailbox OAuth binding.
-    boolean productionSend = send && settings.production() && "cs".equals(system);
+    // The authenticated caller can be CS itself or a dedicated CS brand route.
+    // AuthorizationService has already required an exact gmail.messages.send grant.
+    boolean brandRoute =
+        send && settings.production() && !"cs".equals(system)
+            && settings.csv("GATEWAY_CS_GMAIL_BRAND_SYSTEMS", "").contains(system);
+    boolean productionSend = send && settings.production() && ("cs".equals(system) || brandRoute);
     if (productionSend && account.isBlank())
       throw GatewayException.invalid("正式发信须指定已授权的发件邮箱");
     var bundle =
         mailboxCredentials == null
             ? Map.<String, Object>of()
             : mailboxCredentials.resolve(system, account);
-    if (productionSend && bundle.isEmpty())
+    // Some older brand mailboxes have system-specific Google credentials.
+    // Never fall back to a shared credential to send on behalf of CS.
+    if (productionSend && bundle.isEmpty()
+        && !(brandRoute && credentials.requiresDedicated("gmail", system)))
       throw GatewayException.forbidden("当前调用系统未取得此发件邮箱的正式授权");
     Map<String, String> headers =
         Map.of(
