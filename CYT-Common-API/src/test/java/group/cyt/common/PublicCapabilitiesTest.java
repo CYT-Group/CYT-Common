@@ -117,6 +117,7 @@ class PublicCapabilitiesTest {
         "wecom.directory.search_users",
         "wecom.checkin.get_day_data",
         "portal.directory.search_users",
+        "oa.directory.list",
         "wecom.wedrive.file_list",
         "wecom.wedrive.file_download")) {
       assertNotNull(actual.remove(key), key);

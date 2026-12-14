@@ -117,6 +117,7 @@ public final class BuiltinCatalog {
                 new DocusignCatalog(),
                 new WecomCatalog(),
                 new PortalCatalog(),
+                new OaCatalog(),
                 new TencentDocsCatalog(),
                 new ShopifyCatalog(),
                 new GmailCatalog(),

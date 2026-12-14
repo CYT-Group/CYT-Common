@@ -30,6 +30,7 @@ public class DocumentationContracts {
   }
 
   public String direction(OperationDefinition op) {
+    if (internalBuiltin(op)) return "internal";
     var row = custom(op);
     return row != null && "internal".equals(row.get("service_kind")) ? "internal" : "third_party";
   }
@@ -44,8 +45,12 @@ public class DocumentationContracts {
             "SELECT a.key FROM gateway_custom_api a JOIN gateway_module m ON a.module_key=m.key WHERE m.service_kind='internal'"))
       internal.add(JsonUtils.str(row, "key"));
     return operations.stream()
-        .filter(op -> internal.contains(op.key()) == direction.equals("internal"))
+        .filter(op -> (internalBuiltin(op) || internal.contains(op.key())) == direction.equals("internal"))
         .toList();
+  }
+
+  private boolean internalBuiltin(OperationDefinition op) {
+    return registry.builtin(op.key()) && op.tags().contains("internal");
   }
 
   public Object response(OperationDefinition op) {

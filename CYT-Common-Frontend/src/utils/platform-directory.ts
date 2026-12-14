@@ -26,7 +26,7 @@ export function buildPlatformDirectory(
     .filter((p) => !connections.has(p.platform))
     .map((p) => ({
       ...p,
-      kind: 'third_party',
+      kind: p.service_kind ?? 'third_party',
       source: 'builtin',
       state: p.mock ? 'mock' : p.configured ? 'configured' : 'pending',
     }));

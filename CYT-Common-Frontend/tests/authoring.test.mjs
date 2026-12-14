@@ -107,6 +107,23 @@ test('the catalog retains inactive definitions and honors the platform state ove
   assert.equal(gatewayPath('demo.items.get_detail'), '/integrations/demo/items/get-detail');
 });
 
+test('内置 OA 在对外能力下关联组织通讯录，无需可编辑的 HTTP 模块', () => {
+  const [provider] = buildPlatformDirectory(
+    [{ platform: 'oa', service_kind: 'internal', configured: true, display_name: 'OA 办公协同' }],
+    [],
+  );
+  const [operation] = buildCatalog(
+    [{ key: 'oa.directory.list', platform: 'oa', integration_kind: 'internal', sensitive: true }],
+    [],
+    [],
+  );
+  assert.equal(provider.kind, 'internal');
+  assert.equal(provider.source, 'builtin');
+  assert.equal(operation.moduleKey, provider.platform);
+  assert.equal(operation.sensitive, true);
+  assert.equal(operation.configId, undefined);
+});
+
 const thousandPlatforms = buildPlatformDirectory(
   [],
   Array.from({ length: 1000 }, (_, index) => {

@@ -125,6 +125,7 @@ export function buildCatalog(
     .map((o) => ({
       ...o,
       source: 'builtin',
+      moduleKey: o.integration_kind === 'internal' ? o.platform : undefined,
       available: true,
       status: o.deprecated ? '已弃用' : '已注册',
     }));

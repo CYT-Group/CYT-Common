@@ -119,6 +119,7 @@ export interface CustomApiPreflight {
   blocking_reasons: { code: string; message: string }[];
 }
 export interface Platform {
+  service_kind?: 'third_party' | 'internal';
   platform: string;
   display_name: string;
   mock: boolean;

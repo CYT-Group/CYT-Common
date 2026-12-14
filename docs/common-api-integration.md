@@ -114,6 +114,40 @@ const data = await gateway.call("docusign.templates.list", { page_size: 1 });
 
 管理员可从网关“接入文档”选择调用方并导出专属接入包。专属接入包按授权提供调用方可用的内置和自定义接口。
 
+## OA 组织通讯录
+
+新接入系统使用 `POST /integrations/oa/directory/list`。在 Common「对外能力 → OA 办公协同 → 查询 OA 组织通讯录」中为具体调用方精确授权 `oa.directory.list`。通配授权无效。只读查询无需为 OA 创建调用方密钥。
+
+先发布 OA 后端，再发布 Common。复用下文的门户通讯录连接和部门范围。OA 端开启 `CYT_PORTAL_DIRECTORY_ENABLED`，配置 `CYT_PORTAL_DIRECTORY_QUERY_TOKEN` 和 `CYT_PORTAL_DIRECTORY_SCOPES_JSON`，并完成一次全量同步。调用方使用自己的 Common 凭据，不传 caller。
+
+```json
+{"page": 1, "pageSize": 1, "departmentId": 12}
+```
+
+以下是成功响应中的 `data` 示例。
+
+```json
+{
+  "page": 1, "pageSize": 1, "total": 3, "hasMore": true,
+  "version": 5200000000000001, "syncedAt": "2026-12-14T01:00:00Z",
+  "departments": [
+    {"id": 12, "name": "销售部", "leader": {"userId": "WangWu", "name": "王五"}}
+  ],
+  "users": [{
+    "userId": "ZhangSan", "name": "张三",
+    "departments": [
+      {"id": 12, "name": "销售部", "leader": {"userId": "WangWu", "name": "王五"}}
+    ],
+    "directManager": {"userId": "LiSi", "name": "李四"},
+    "directReports": [{"userId": "ZhaoLiu", "name": "赵六"}]
+  }]
+}
+```
+
+- `userId` 是保留大小写的企微 userid。直属上级和下属来自 OA 员工档案，部门负责人由 OA 组织架构独立维护。上级和负责人未指定或不可见时省略，无可见直属下属时返回空数组。
+- 每页默认 50 人，上限 200。可选 `departmentId` 只筛选主名单。关系覆盖授权范围内的可见人员，可跨部门、跨页。按 `hasMore` 翻页，每次带回首页的 `version`，收到 `409 directory_snapshot_changed` 后从第一页重读。版本只作相等比较。`syncedAt` 表示企微名单同步时间，OA 关系在每次查询时读取。
+- 已接入 `POST /integrations/wecom/directory/list` 的系统可发送 `{"snapshot":{"include_organization":true,"page":1,"page_size":50}}`，同时需要原操作授权和 `oa.directory.list` 精确授权。响应保留 `userid`、`page_size`、`has_more`、`synced_at`，附带 `organization_included: true`、`direct_manager`、`direct_reports` 与 `departments[].leader`。续页保留开关和版本。两个入口共用 OA 配额。未开启时原快照、姓名搜索和实时通讯录均不附带 OA 关系。
+
 ## 门户企微通讯录
 
 `POST /integrations/portal/directory/search-users`（`portal.directory.search_users`），请求示例 `{"keyword":"张三"}`。由调用方的 Common API Key 决定系统身份，再在门户配置该系统可见的部门。返回 `users`、`total`、`synced_at` 和 `version`。通过 `userid` 区分同名成员，保留原始大小写。门户首次同步成功后即可查询，后续同步由已有的管理入口和定时任务负责。

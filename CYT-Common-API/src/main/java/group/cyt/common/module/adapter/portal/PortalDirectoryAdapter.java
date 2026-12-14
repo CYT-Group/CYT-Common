@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class PortalDirectoryAdapter implements PlatformAdapter {
   public static final String OPERATION = "portal.directory.search_users";
+  public static final String ORGANIZATION = "oa.directory.list";
   private static final String LIST = "wecom.directory.list";
   private static final String PATH = "/api/portal/internal/wecom-directory/";
   private final GatewaySettings settings;
@@ -30,17 +31,20 @@ public class PortalDirectoryAdapter implements PlatformAdapter {
   }
 
   @Override public boolean supports(String platform) {
-    return platform.equals("portal");
+    return platform.equals("portal") || platform.equals("oa");
   }
 
   @Override public Object invoke(OperationDefinition op, Map<String, Object> params, String system) {
-    boolean list = usesSnapshot(op, params);
-    var snapshot = JsonUtils.map(params.get("snapshot"));
+    boolean oa = ORGANIZATION.equals(op.key());
+    boolean list = oa || usesSnapshot(op, params);
+    boolean organization = oa || requestsOrganization(op, params);
+    var snapshot = oa ? params : JsonUtils.map(params.get("snapshot"));
     Map<String, Object> request = list
         ? JsonUtils.obj("caller", system, "page", JsonUtils.integer(snapshot.get("page"), 1),
-            "page_size", JsonUtils.integer(snapshot.get("page_size"), 50),
-            "department_id", snapshot.get("department_id"), "version", snapshot.get("version"))
+            "page_size", JsonUtils.integer(snapshot.get(oa ? "pageSize" : "page_size"), 50),
+            "department_id", snapshot.get(oa ? "departmentId" : "department_id"), "version", snapshot.get("version"))
         : searchRequest(params, system);
+    if (organization) request.put("include_organization", true);
     var response = http.quietExchange("POST", endpoint(system, list ? "list" : "search"),
         Map.of("Content-Type", "application/json",
             "X-Cyt-Directory-Token", credentials.required("PORTAL_DIRECTORY_QUERY_TOKEN", system)),
@@ -78,7 +82,53 @@ public class PortalDirectoryAdapter implements PlatformAdapter {
     } catch (NumberFormatException e) {
       throw upstream();
     }
-    return data;
+    if (organization != Boolean.TRUE.equals(data.get("organization_included"))) throw upstream();
+    return list ? pageView(data, organization, oa) : data;
+  }
+
+  public static boolean requestsOrganization(OperationDefinition op, Map<String, Object> params) {
+    return usesSnapshot(op, params)
+        && Boolean.TRUE.equals(JsonUtils.map(params.get("snapshot")).get("include_organization"));
+  }
+
+  // 两个入口共享同一份授权快照。显式选择字段，避免上游新增档案字段后被自动透传。
+  private static Map<String, Object> pageView(Map<String, Object> data, boolean organization, boolean oa) {
+    var users = JsonUtils.list(data.get("users")).stream().map(value -> {
+      var member = JsonUtils.map(value);
+      var user = person(member, oa);
+      user.put("departments", departments(member.get("departments"), organization, oa));
+      if (organization) {
+        if (member.get("direct_manager") != null)
+          user.put(oa ? "directManager" : "direct_manager", person(member.get("direct_manager"), oa));
+        if (!(member.get("direct_reports") instanceof java.util.List<?> reports)) throw upstream();
+        user.put(oa ? "directReports" : "direct_reports", reports.stream().map(r -> person(r, oa)).toList());
+      }
+      return user;
+    }).toList();
+    var result = JsonUtils.obj("users", users, "total", data.get("total"), "page", data.get("page"),
+        oa ? "pageSize" : "page_size", data.get("page_size"), oa ? "hasMore" : "has_more", data.get("has_more"),
+        "departments", departments(data.get("departments"), organization, oa), "version", data.get("version"),
+        oa ? "syncedAt" : "synced_at", data.get("synced_at"));
+    if (organization && !oa) result.put("organization_included", true);
+    return result;
+  }
+
+  private static Map<String, Object> person(Object value, boolean oa) {
+    var p = JsonUtils.map(value);
+    if (!(p.get("userid") instanceof String id) || id.isBlank()
+        || !(p.get("name") instanceof String name) || name.isBlank()) throw upstream();
+    return JsonUtils.obj(oa ? "userId" : "userid", id, "name", name);
+  }
+
+  private static Object departments(Object value, boolean organization, boolean oa) {
+    if (!(value instanceof java.util.List<?> rows)) throw upstream();
+    return rows.stream().map(row -> {
+      var d = JsonUtils.map(row);
+      if (!(d.get("id") instanceof Number) || !(d.get("name") instanceof String)) throw upstream();
+      var department = JsonUtils.obj("id", d.get("id"), "name", d.get("name"));
+      if (organization && d.get("leader") != null) department.put("leader", person(d.get("leader"), oa));
+      return department;
+    }).toList();
   }
 
   public static boolean usesSnapshot(OperationDefinition op, Map<String, Object> params) {

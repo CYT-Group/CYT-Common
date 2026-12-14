@@ -5,6 +5,7 @@ import group.cyt.common.core.http.BinaryUpload;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.AdapterDispatcher;
+import group.cyt.common.module.adapter.portal.PortalDirectoryAdapter;
 import group.cyt.common.module.adapter.support.TestWritePolicy;
 import group.cyt.common.module.auth.service.AuthenticationService;
 import group.cyt.common.module.grant.service.*;
@@ -129,10 +130,15 @@ public class GatewayExecutor {
           ? authorization.checkDirectory(system, op, validated, AuthenticationService.authenticatedApiKeyId())
           : authorization.check(system, op);
       quota.consume(system + ":" + key, effectiveQuota);
-      for (var p : registry.contract().path("platforms"))
-        if (p.path("platform").asText().equals(platform) && !p.path("platform_quota").isNull())
-          quota.consume("platform:" + platform, p.path("platform_quota").asText());
+      consumePlatformQuota(platform);
       if (!directory) validated = registry.validate(op, params);
+      // 兼容入口也必须通过 OA 精确授权，并共享该操作配额。
+      if (PortalDirectoryAdapter.requestsOrganization(op, validated)) {
+        var organization = registry.get(PortalDirectoryAdapter.ORGANIZATION);
+        String organizationQuota = authorization.check(system, organization);
+        quota.consume(system + ":" + organization.key(), organizationQuota);
+        consumePlatformQuota(organization.platform());
+      }
       boolean csOrderWriteback = writePolicy.authorizeCsLiveRefund(
               system, key, JsonUtils.str(validated, "store").trim(),
               AuthenticationService.authenticatedApiKeyId())
@@ -290,6 +296,12 @@ public class GatewayExecutor {
           trace, system, key, platform, elapsed(start), params, null, mock, idempotencyKey, ex);
       throw ex;
     }
+  }
+
+  private void consumePlatformQuota(String platform) {
+    for (var p : registry.contract().path("platforms"))
+      if (p.path("platform").asText().equals(platform) && !p.path("platform_quota").isNull())
+        quota.consume("platform:" + platform, p.path("platform_quota").asText());
   }
 
   private Object invokeWithTimeout(

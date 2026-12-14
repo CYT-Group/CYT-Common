@@ -130,6 +130,8 @@ public class MonitoringController {
               platform,
               "display_name",
               p.path("display_name").asText(),
+              "service_kind",
+              platformOps.stream().anyMatch(op -> op.tags().contains("internal")) ? "internal" : "third_party",
               "platform_quota",
               p.path("platform_quota").isNull() ? null : p.path("platform_quota").asText(),
               "mock",

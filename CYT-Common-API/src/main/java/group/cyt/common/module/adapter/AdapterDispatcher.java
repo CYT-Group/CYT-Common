@@ -44,7 +44,7 @@ public class AdapterDispatcher {
     // Upload never inherits the local default MOCK_ALL=true or a resource-level switch.
     if (op.platform().equals("tencentdocs")) return false;
     if (op.rawBinary()) return settings.flag("NAS_MOCK", settings.flag("MOCK_ALL", false));
-    if (op.platform().equals("discord") || op.platform().equals("tiktok") || op.platform().equals("portal")) return false;
+    if (Set.of("discord", "tiktok", "portal", "oa").contains(op.platform())) return false;
     if (!registry.builtin(op.key())) return false;
     for (String flag : mockFlags(op)) if (settings.isSet(flag)) return settings.flag(flag, false);
     return settings.mock();

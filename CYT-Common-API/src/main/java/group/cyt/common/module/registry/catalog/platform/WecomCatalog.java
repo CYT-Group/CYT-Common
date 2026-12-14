@@ -1136,6 +1136,8 @@ public final class WecomCatalog implements PlatformCatalog {
                         "additionalProperties", false,
                         "description", "分页读取门户快照，与实时查询参数互斥",
                         "properties", object(
+                            "include_organization", object("type", "boolean",
+                                "description", "附带 OA 直属上下级和部门负责人，须另有 oa.directory.list 精确授权。默认关闭，续页保持同一模式"),
                             "page", object("type", "integer", "minimum", 1, "maximum", 1_000_000,
                                 "default", 1, "description", "页码，从 1 开始"),
                             "page_size", object("type", "integer", "minimum", 1, "maximum", 200,
@@ -1193,6 +1195,7 @@ public final class WecomCatalog implements PlatformCatalog {
                 "properties",
                 object(
                     "total", object("type", "integer", "description", "快照模式下符合筛选条件的成员总数"),
+                    "organization_included", object("type", "boolean", "description", "已附带 OA 组织关系时为 true"),
                     "page", object("type", "integer", "description", "快照模式下的页码"),
                     "page_size", object("type", "integer", "description", "快照模式下的每页成员数"),
                     "has_more", object("type", "boolean", "description", "快照模式下是否还有下一页"),
@@ -1260,9 +1263,9 @@ public final class WecomCatalog implements PlatformCatalog {
                                 object("type", "string", "description", "企微成员唯一标识"),
                                 "name",
                                 object("type", "string", "description", "成员显示姓名"),
-                                "departments", object("type", "array", "description", "快照模式下可见的所属部门",
-                                    "items", object("type", "object", "properties", object(
-                                        "id", object("type", "integer"), "name", object("type", "string")))),
+                                "departments", OaCatalog.departments("userid"),
+                                "direct_manager", OaCatalog.person("userid", "组织关系模式下可见的直属上级"),
+                                "direct_reports", OaCatalog.reports("userid"),
                                 "alias",
                                 object("type", "string", "description", "成员别名"),
                                 "position",
@@ -1327,6 +1330,7 @@ public final class WecomCatalog implements PlatformCatalog {
                                 object("type", "integer", "description", "部门 ID"),
                                 "name",
                                 object("type", "string", "description", "部门名称"),
+                                "leader", OaCatalog.person("userid", "组织关系模式下可见的部门负责人"),
                                 "parent_id",
                                 object("type", "integer", "description", "上级部门 ID"),
                                 "path",

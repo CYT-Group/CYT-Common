@@ -16,6 +16,7 @@ import type { PlatformModule } from '~/api/types';
 import { useRequest } from '~/composables/useRequest';
 import { buildCatalog, type CatalogOperation } from '~/utils/authoring';
 import { operationDirection } from '~/utils/integration-direction';
+import { buildPlatformDirectory } from '~/utils/platform-directory';
 import ExposedApiDetail from '~/components/ExposedApiDetail.vue';
 import ListFilterBar from '~/components/ListFilterBar.vue';
 import PageHeader from '~/components/PageHeader.vue';
@@ -24,17 +25,32 @@ import PageState from '~/components/PageState.vue';
 const route = useRoute();
 const router = useRouter();
 const { data, loading, error, load } = useRequest(async () => {
-  const [registry, custom, modules, environments] = await Promise.all([
+  const [registry, custom, modules, environments, platforms] = await Promise.all([
     api.registry(),
     api.customApis(),
     api.modules(),
     api.environments(),
+    api.platforms(),
   ]);
   return {
     production:
       ['prod', 'production', 'prd'].includes(environments.current) ||
       environments.items.some((item) => item.key === environments.current && item.is_production),
-    services: modules.items.filter((item) => item.service_kind === 'internal'),
+    services: modules.items
+      .filter((item) => item.service_kind === 'internal')
+      .map((item) => ({ ...item, builtin: false as const })),
+    builtin: buildPlatformDirectory(platforms.platforms, modules.items)
+      .filter((item) => item.source === 'builtin' && item.kind === 'internal')
+      .map((item) => ({
+        builtin: true as const,
+        key: item.platform,
+        name: item.display_name,
+        enabled: item.configured,
+        description: item.note,
+        base_url: '',
+        test_base_url: undefined,
+        production_base_url: undefined,
+      })),
     configs: custom.items,
     operations: buildCatalog(registry.operations, custom.items, modules.items).filter(
       (item) => operationDirection(item, modules.items) === 'internal',
@@ -50,7 +66,8 @@ const category = ref('');
 const page = ref(1);
 const chooseService = ref(false);
 const newService = ref('');
-const services = computed(() => data.value?.services || []);
+const editableServices = computed(() => data.value?.services || []);
+const services = computed(() => [...editableServices.value, ...(data.value?.builtin || [])]);
 const environmentLabel = computed(() => (data.value?.production ? '正式' : '测试'));
 const operations = computed(() => data.value?.operations || []);
 const serviceByKey = computed(() => new Map(services.value.map((item) => [item.key, item])));
@@ -147,6 +164,7 @@ function providerName(op: CatalogOperation) {
 function releaseStatus(op: CatalogOperation) {
   const config = configById.value.get(op.configId || 0);
   const service = serviceByKey.value.get(op.moduleKey || '');
+  if (service?.builtin) return service.enabled ? '已启用' : '待配置凭据';
   if (
     isEnvironmentScoped(service) &&
     !(data.value?.production ? service?.production_base_url : service?.test_base_url)
@@ -161,7 +179,7 @@ function statusTone(op: CatalogOperation) {
   const current = releaseStatus(op);
   return current === '已启用' ? 'success' : current === '未启用' ? 'info' : 'warning';
 }
-function isEnvironmentScoped(service?: PlatformModule) {
+function isEnvironmentScoped(service?: Pick<PlatformModule, 'test_base_url' | 'production_base_url'>) {
   return service?.test_base_url != null || service?.production_base_url != null;
 }
 function serviceCount(key: string) {
@@ -181,6 +199,12 @@ function changeView(value: string | number) {
     });
 }
 function detailLink(op: CatalogOperation, section?: 'access') {
+  if (op.source === 'builtin') {
+    return {
+      path: section === 'access' ? '/grants' : '/docs',
+      query: { operation: op.key, direction: 'internal' },
+    };
+  }
   return {
     path: '/exposed',
     query: { provider: provider.value || undefined, operation: op.key, section },
@@ -209,13 +233,13 @@ function editService(service: PlatformModule) {
   });
 }
 function createApi(service?: string) {
-  if (!services.value.length) {
+  if (!editableServices.value.length) {
     createService();
     return;
   }
-  const target = service || (services.value.length === 1 ? services.value[0]!.key : '');
+  const target = service || (editableServices.value.length === 1 ? editableServices.value[0]!.key : '');
   if (!target) {
-    newService.value = provider.value;
+    newService.value = editableServices.value.some((s) => s.key === provider.value) ? provider.value : '';
     chooseService.value = true;
     return;
   }
@@ -242,7 +266,7 @@ function createApi(service?: string) {
         :key="selected.key"
         :operation="selected"
         :config="selectedConfig"
-        :service="serviceByKey.get(selected.moduleKey || '')"
+        :service="editableServices.find((service) => service.key === selected?.moduleKey)"
         :environment="data?.production ? 'production' : 'test'"
         :section="section"
         @back="goToList"
@@ -265,7 +289,7 @@ function createApi(service?: string) {
             >登记后端服务</el-button
           >
           <el-button v-else type="primary" :icon="Plus" @click="createApi()">{{
-            services.length ? '新增 API' : '登记后端服务'
+            editableServices.length ? '新增 API' : '登记后端服务'
           }}</el-button>
         </PageHeader>
 
@@ -372,7 +396,7 @@ function createApi(service?: string) {
                   <template #default="{ row }">
                     <div class="row-actions">
                       <RouterLink class="catalog-link catalog-action" :to="detailLink(row)"
-                        >发布检查</RouterLink
+                        >{{ row.source === 'builtin' ? '接入文档' : '发布检查' }}</RouterLink
                       >
                       <RouterLink class="catalog-link" :to="detailLink(row, 'access')">
                         {{ row.sensitive ? '精确授权' : '调用方授权' }}
@@ -401,7 +425,7 @@ function createApi(service?: string) {
                   </div>
                   <div class="row-actions">
                     <RouterLink class="catalog-link compact-action" :to="detailLink(item)"
-                      ><el-icon aria-hidden="true"><List /></el-icon>发布检查</RouterLink
+                      ><el-icon aria-hidden="true"><List /></el-icon>{{ item.source === 'builtin' ? '接入文档' : '发布检查' }}</RouterLink
                     >
                     <RouterLink class="catalog-link compact-action" :to="detailLink(item, 'access')"
                       ><el-icon aria-hidden="true"><Key /></el-icon
@@ -414,7 +438,7 @@ function createApi(service?: string) {
             <el-empty v-else :description="operations.length ? '没有匹配的 API' : '暂无对外 API'">
               <el-button v-if="operations.length" @click="resetFilters">清除筛选</el-button>
               <el-button v-else type="primary" @click="createApi()">{{
-                services.length ? '新增 API' : '登记后端服务'
+                editableServices.length ? '新增 API' : '登记后端服务'
               }}</el-button>
             </el-empty>
           </template>
@@ -437,7 +461,8 @@ function createApi(service?: string) {
                 </el-table-column>
                 <el-table-column label="基础地址" min-width="280">
                   <template #default="{ row }">
-                    <div v-if="isEnvironmentScoped(row)" class="environment-addresses">
+                    <span v-if="row.builtin" class="subtext">内置连接，按环境配置凭据</span>
+                    <div v-else-if="isEnvironmentScoped(row)" class="environment-addresses">
                       <span>测试</span><code v-if="row.test_base_url">{{ row.test_base_url }}</code
                       ><span v-else class="subtext">未配置</span> <span>正式</span
                       ><code v-if="row.production_base_url">{{ row.production_base_url }}</code
@@ -460,13 +485,14 @@ function createApi(service?: string) {
                 <el-table-column label="连接状态" width="110">
                   <template #default="{ row }"
                     ><el-tag size="small" effect="light" :type="row.enabled ? 'success' : 'info'">{{
-                      row.enabled ? '已启用' : '未启用'
+                      row.enabled ? '已启用' : row.builtin ? '待配置凭据' : '未启用'
                     }}</el-tag></template
                   >
                 </el-table-column>
                 <el-table-column label="操作" width="216">
                   <template #default="{ row }">
-                    <div class="row-actions service-actions">
+                    <RouterLink v-if="row.builtin" :to="{ path: '/exposed', query: { provider: row.key } }">查看 API</RouterLink>
+                    <div v-else class="row-actions service-actions">
                       <el-button :icon="EditPen" @click="editService(row)">编辑连接</el-button>
                       <el-button text :icon="Plus" @click="createApi(row.key)">新增 API</el-button>
                     </div>
@@ -478,7 +504,7 @@ function createApi(service?: string) {
                   <div class="compact-title">
                     <strong>{{ item.name }}</strong>
                     <el-tag size="small" effect="light" :type="item.enabled ? 'success' : 'info'">{{
-                      item.enabled ? '已启用' : '未启用'
+                      item.enabled ? '已启用' : item.builtin ? '待配置凭据' : '未启用'
                     }}</el-tag>
                   </div>
                   <div class="compact-meta">
@@ -499,10 +525,11 @@ function createApi(service?: string) {
                     </template>
                     <template v-else
                       ><dt>基础地址</dt>
-                      <dd>{{ item.base_url || '未配置' }}</dd></template
+                      <dd>{{ item.builtin ? '内置连接，按环境配置凭据' : item.base_url || '未配置' }}</dd></template
                     >
                   </dl>
-                  <div class="row-actions service-actions">
+                  <RouterLink v-if="item.builtin" :to="{ path: '/exposed', query: { provider: item.key } }">查看 API</RouterLink>
+                  <div v-else class="row-actions service-actions">
                     <el-button :icon="EditPen" @click="editService(item)">编辑连接</el-button>
                     <el-button text :icon="Plus" @click="createApi(item.key)">新增 API</el-button>
                   </div>
@@ -537,7 +564,7 @@ function createApi(service?: string) {
         class="service-select"
       >
         <el-option
-          v-for="service in services"
+          v-for="service in editableServices"
           :key="service.key"
           :value="service.key"
           :label="service.name"
