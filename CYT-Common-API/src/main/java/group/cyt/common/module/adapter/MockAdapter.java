@@ -128,6 +128,10 @@ public class MockAdapter {
             true);
       var row = envelopes.get(system + ":" + JsonUtils.str(p, "envelope_id"));
       if (row == null) throw GatewayException.missing("模拟信封不存在");
+      if (action.equals("download"))
+        return JsonUtils.obj("content_base64", "JVBERi0xLjQKJSVFT0Y=", "mock", true);
+      if (action.equals("recipient_view"))
+        return JsonUtils.obj("url", "https://example.invalid/fixture-sign", "mock", true);
       if (action.equals("void")) {
         row.put("status", "voided");
         row.put("reason", p.get("reason"));

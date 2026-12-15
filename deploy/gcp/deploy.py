@@ -201,6 +201,8 @@ def substitutions(args):
             or bindings.keys() & (extra_env.keys() | extra_secrets.keys())):
         raise ValueError('额外参数不能覆盖部署入口管理的生产、数据库或运行配置')
     environment.update(extra_env)
+    # Pub/Sub 待投递记录必须在没有新 HTTP 请求时仍能重试。
+    background_worker = args.discord_listener or bool(extra_env.get('DOCUSIGN_PUBSUB_TOPIC', '').strip())
     secrets.update(extra_secrets)
     migration_secrets = {'FLYWAY_URL': args.db_url_secret, 'FLYWAY_USER': args.db_user_secret,
                          'FLYWAY_PASSWORD': args.db_password_secret}
@@ -223,8 +225,8 @@ def substitutions(args):
         '_AUTH_FLAG': (
             '--preserve-access' if args.preserve_access
             else '--allow-unauthenticated' if args.public else '--no-allow-unauthenticated'),
-        '_MIN_INSTANCES': '1' if args.discord_listener else '0', '_MAX_INSTANCES': str(args.max_instances),
-        '_CPU_FLAG': '--no-cpu-throttling' if args.discord_listener else '--cpu-throttling',
+        '_MIN_INSTANCES': '1' if background_worker else '0', '_MAX_INSTANCES': str(args.max_instances),
+        '_CPU_FLAG': '--no-cpu-throttling' if background_worker else '--cpu-throttling',
         '_REMOVE_ENV_VARS': ','.join(sorted(STALE_ALIASES | set(secrets) | other_admin | RETIRED_LITERALS)),
         '_REMOVE_SECRET_VARS': ','.join(sorted(STALE_ALIASES | other_admin)),
     }

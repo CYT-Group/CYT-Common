@@ -236,18 +236,18 @@ final class CatalogDocumentation {
                             "public void deliverPending("))),
                 object(
                     "path",
-                    "POST /integrations/docusign/webhooks/{system}/events（兼容 /integrations/docusign/webhooks/events）",
+                    "POST /integrations/docusign/webhooks/events（统一验签、按信封归属投递 Pub/Sub）",
                     "depth",
                     "enhanced",
                     "reason",
-                    "原文验签、事件归一并转发；没有持久去重收件箱和重试作业，失败依赖上游重投。",
+                    "原文验签后持久化，按信封归属分发至 Pub/Sub，失败重试并保留异常记录。",
                     "evidence",
                     array(
                         object(
                             "path",
                             "src/main/java/group/cyt/common/module/callback/controller/CallbackController.java",
                             "line",
-                            82,
+                            86,
                             "anchor",
                             "public Object webhook("))))));
   }

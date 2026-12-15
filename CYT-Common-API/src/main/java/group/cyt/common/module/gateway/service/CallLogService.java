@@ -99,7 +99,8 @@ public class CallLogService {
       String idempotency,
       GatewayException error) {
     try {
-      boolean privateData = "wecom.checkin.get_day_data".equals(operation)
+      boolean privateData = "docusign".equals(platform)
+          || "wecom.checkin.get_day_data".equals(operation)
           || "oa.directory.list".equals(operation)
           || "wecom.directory.list".equals(operation) && Boolean.TRUE.equals(JsonUtils.at(request, "snapshot.include_organization"));
       var fields =

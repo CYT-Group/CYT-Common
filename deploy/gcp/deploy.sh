@@ -35,6 +35,8 @@ args=(
   --region us-central1
   --service cyt-common
   --preserve-access
+  --secret-bindings-file deploy/gcp/docusign-prod-secrets.json
+  --env DOCUSIGN_PUBSUB_TOPIC=projects/cyt-digital/topics/cyt-docusign-events
   --service-account "${COMMON_PROD_RUNTIME_SERVICE_ACCOUNT:?Set the Cloud Run runtime account}"
   --db-url-secret "${COMMON_PROD_DB_URL_SECRET:?Set the JDBC URL Secret reference}"
   --db-user-secret "${COMMON_PROD_DB_USER_SECRET:?Set the database user Secret reference}"

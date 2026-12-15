@@ -39,6 +39,16 @@
     }
   },
   {
+    "operation": "docusign.envelopes.download",
+    "params": {"envelope_id": "fixture-envelope-id"},
+    "normalized": {"envelope_id": "fixture-envelope-id"}
+  },
+  {
+    "operation": "docusign.envelopes.recipient_view",
+    "params": {"envelope_id": "fixture-envelope-id", "return_url": "https://example.invalid/contracts"},
+    "normalized": {"envelope_id": "fixture-envelope-id", "return_url": "https://example.invalid/contracts"}
+  },
+  {
     "operation": "docusign.envelopes.list",
     "params": {},
     "normalized": {

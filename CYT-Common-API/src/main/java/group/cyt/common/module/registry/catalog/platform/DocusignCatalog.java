@@ -21,6 +21,8 @@ public final class DocusignCatalog implements PlatformCatalog {
     catalog.alias("docusign.mock.advance", "docusign.testing.advance");
     catalog.operation(envelopesCreate());
     catalog.operation(envelopesGet());
+    catalog.operation(envelopeAccess(false));
+    catalog.operation(envelopeAccess(true));
     catalog.operation(envelopesList());
     catalog.operation(envelopesVoid());
     catalog.operation(templatesList());
@@ -37,7 +39,7 @@ public final class DocusignCatalog implements PlatformCatalog {
         "https://developers.docusign.com/platform/auth/jwt/",
         "JWT Grant 需要 RSA 私钥；私钥里换行用 \\n 表示",
         "inherit",
-        true,
+        false,
         false,
         "",
         "",
@@ -50,8 +52,8 @@ public final class DocusignCatalog implements PlatformCatalog {
                 true,
                 "JWT 应用的 GUID",
                 "",
-                true,
-                "DOCUSIGN_{SYSTEM}_INTEGRATION_KEY",
+                false,
+                "",
                 false),
             new PlatformCredentials.Variable(
                 "DOCUSIGN_USER_ID",
@@ -60,8 +62,8 @@ public final class DocusignCatalog implements PlatformCatalog {
                 false,
                 "被授权发起调用的 user_id",
                 "",
-                true,
-                "DOCUSIGN_{SYSTEM}_USER_ID",
+                false,
+                "",
                 false),
             new PlatformCredentials.Variable(
                 "DOCUSIGN_ACCOUNT_ID",
@@ -70,8 +72,8 @@ public final class DocusignCatalog implements PlatformCatalog {
                 false,
                 "API Account ID",
                 "",
-                true,
-                "DOCUSIGN_{SYSTEM}_ACCOUNT_ID",
+                false,
+                "",
                 false),
             new PlatformCredentials.Variable(
                 "DOCUSIGN_PRIVATE_KEY",
@@ -80,15 +82,15 @@ public final class DocusignCatalog implements PlatformCatalog {
                 true,
                 "整段 PEM，换行写成 \\n",
                 "",
-                true,
-                "DOCUSIGN_{SYSTEM}_PRIVATE_KEY",
+                false,
+                "",
                 false),
             new PlatformCredentials.Variable(
                 "DOCUSIGN_HMAC_KEY",
                 "Connect HMAC Key",
-                false,
                 true,
-                "回调验签用，不接回调可不填",
+                true,
+                "统一入口验签密钥",
                 "",
                 false,
                 "",
@@ -108,7 +110,7 @@ public final class DocusignCatalog implements PlatformCatalog {
                 "REST Base URI",
                 false,
                 false,
-                "一般留空自动推导",
+                "正式环境填 userinfo 返回的 base_uri",
                 "",
                 false,
                 "",
@@ -119,17 +121,27 @@ public final class DocusignCatalog implements PlatformCatalog {
     return operation("docusign.envelopes.create")
         .requestExample(
             object(
-                "template_id", "84ed6000-6f1b-4b5f-85c8-bb82f4840101",
-                "template_roles", array(
+                "business_type",
+                "contract",
+                "business_id",
+                "42",
+                "request_id",
+                "contract-42-v1",
+                "template_id",
+                "84ed6000-6f1b-4b5f-85c8-bb82f4840101",
+                "template_roles",
+                array(
                     object(
                         "role_name", "signer",
                         "email", "buyer@example.invalid",
                         "name", "Example Buyer")),
-                "email_subject", "请签署订单确认单",
-                "status", "created"))
+                "email_subject",
+                "请签署订单确认单",
+                "status",
+                "created"))
         .summary("创建并发送信封（模板或直接传文件）")
         .description(
-            "用 template_id + template_roles，或 documents + recipients。status=sent 会立即发信给签署人。")
+            "真实发签需 business_type、business_id、request_id（与幂等键一致）。用 template_id + template_roles，或 documents + recipients。status=sent 会立即发信给签署人。")
         .quota("30/min")
         .idempotent(true)
         .since("2026-10")
@@ -155,6 +167,8 @@ public final class DocusignCatalog implements PlatformCatalog {
                                 "Name",
                                 "type",
                                 "string"),
+                            "document_id",
+                            object("type", "string", "pattern", "^[1-9][0-9]{0,7}$"),
                             "document_base64",
                             object(
                                 "description",
@@ -189,6 +203,12 @@ public final class DocusignCatalog implements PlatformCatalog {
                             object("description", "签署人邮箱", "title", "Email", "type", "string"),
                             "name",
                             object("description", "签署人姓名", "title", "Name", "type", "string"),
+                            "tabs",
+                            object("type", "object", "additionalProperties", true),
+                            "role_name",
+                            object("type", "string", "maxLength", 100),
+                            "client_user_id",
+                            object("type", "string", "maxLength", 100),
                             "recipient_id",
                             object(
                                 "default",
@@ -258,7 +278,8 @@ public final class DocusignCatalog implements PlatformCatalog {
                                         "additionalProperties", true,
                                         "description", "模板预填字段；先通过 templates.get 核对角色和标签"),
                                     object("type", "null")),
-                                "default", null)),
+                                "default",
+                                null)),
                         "required",
                         array("role_name", "email", "name"),
                         "title",
@@ -269,6 +290,20 @@ public final class DocusignCatalog implements PlatformCatalog {
                 false,
                 "properties",
                 object(
+                    "expected_environment",
+                    object("type", "string", "enum", array("prod", "demo")),
+                    "business_type",
+                    object("type", "string", "pattern", "^[a-z][a-z0-9_]{0,63}$"),
+                    "business_id",
+                    object("type", "string", "minLength", 1, "maxLength", 100),
+                    "request_id",
+                    object("type", "string", "pattern", "^[A-Za-z0-9_.:-]{1,100}$"),
+                    "carbon_copies",
+                    object("type", "array", "items", object("$ref", "#/$defs/Recipient")),
+                    "reply_to_email",
+                    object("type", "string", "maxLength", 254),
+                    "reply_to_name",
+                    object("type", "string", "maxLength", 100),
                     "template_id",
                     object(
                         "anyOf",
@@ -367,8 +402,56 @@ public final class DocusignCatalog implements PlatformCatalog {
                 List.of(
                     new CapabilityReview.Evidence(
                         "src/main/java/group/cyt/common/module/adapter/docusign/DocusignAdapter.java",
-                        86,
+                        97,
                         "case \"docusign.envelopes.create\""))))
+        .build();
+  }
+
+  private static BuiltinOperation envelopeAccess(boolean view) {
+    String action = view ? "recipient_view" : "download";
+    String source = "src/main/java/group/cyt/common/module/adapter/docusign/DocusignAdapter.java";
+    var properties =
+        object("envelope_id", object("type", "string", "minLength", 1, "maxLength", 128));
+    var required = array("envelope_id");
+    var example = object("envelope_id", "b74c6000-2e42-4cff-9095-9233ea7c0101");
+    if (view) {
+      properties.set("return_url", object("type", "string", "maxLength", 2048));
+      required.add("return_url");
+      example.put("return_url", "https://example.invalid/contracts");
+    }
+    String summary = view ? "生成红人的一次性签署链接" : "下载信封合并 PDF";
+    return operation("docusign.envelopes." + action)
+        .requestExample(example)
+        .summary(summary)
+        .sensitive(true)
+        .category("信封")
+        .tags(view ? "write" : "read")
+        .quota("30/min")
+        .cost("none")
+        .params(
+            object(
+                "type",
+                "object",
+                "additionalProperties",
+                false,
+                "properties",
+                properties,
+                "required",
+                required))
+        .review(
+            new CapabilityReview(
+                source,
+                summary,
+                "仅允许访问调用方自己的信封",
+                "敏感数据禁止记录",
+                "ready",
+                List.of(),
+                CapabilityReview.Depth.ENHANCED,
+                "验证信封归属及操作权限",
+                view ? "仅支持发签登记的红人和登记的返回地址" : "仅支持合并 PDF",
+                List.of(
+                    new CapabilityReview.Evidence(
+                        source, view ? 192 : 177, "case \"docusign.envelopes." + action + "\""))))
         .build();
   }
 
@@ -418,19 +501,19 @@ public final class DocusignCatalog implements PlatformCatalog {
                 List.of(
                     new CapabilityReview.Evidence(
                         "src/main/java/group/cyt/common/module/adapter/docusign/DocusignAdapter.java",
-                        165,
+                        241,
                         "case \"docusign.envelopes.get\""))))
         .build();
   }
 
   private static ObjectNode startPosition() {
     return object(
-            "anyOf",
-            array(
-                object("maximum", 10000000, "minimum", 0, "type", "integer"),
-                object("type", "null")),
-            "default", null,
-            "title", "Start Position");
+        "anyOf",
+        array(object("maximum", 10000000, "minimum", 0, "type", "integer"), object("type", "null")),
+        "default",
+        null,
+        "title",
+        "Start Position");
   }
 
   private static BuiltinOperation envelopesList() {
@@ -525,7 +608,7 @@ public final class DocusignCatalog implements PlatformCatalog {
                 List.of(
                     new CapabilityReview.Evidence(
                         "src/main/java/group/cyt/common/module/adapter/docusign/DocusignAdapter.java",
-                        236,
+                        312,
                         "case \"docusign.envelopes.list\""),
                     new CapabilityReview.Evidence(
                         "src/main/java/group/cyt/common/module/adapter/docusign/DocusignAdapter.java",
@@ -590,7 +673,7 @@ public final class DocusignCatalog implements PlatformCatalog {
                 List.of(
                     new CapabilityReview.Evidence(
                         "src/main/java/group/cyt/common/module/adapter/docusign/DocusignAdapter.java",
-                        286,
+                        365,
                         "case \"docusign.envelopes.void\""))))
         .build();
   }
@@ -642,7 +725,7 @@ public final class DocusignCatalog implements PlatformCatalog {
                 List.of(
                     new CapabilityReview.Evidence(
                         "src/main/java/group/cyt/common/module/adapter/docusign/DocusignAdapter.java",
-                        321,
+                        400,
                         "case \"docusign.templates.list\""))))
         .build();
   }
@@ -740,7 +823,7 @@ public final class DocusignCatalog implements PlatformCatalog {
                 List.of(
                     new CapabilityReview.Evidence(
                         "src/main/java/group/cyt/common/module/adapter/docusign/DocusignAdapter.java",
-                        354,
+                        433,
                         "case \"docusign.templates.get\""))))
         .build();
   }
@@ -815,12 +898,18 @@ public final class DocusignCatalog implements PlatformCatalog {
                 "examples",
                 array(
                     object(
-                        "from_date", "2026-11-01T00:00:00Z",
-                        "to_date", "2026-11-02T00:00:00Z",
-                        "status", "completed",
-                        "page_size", 20,
-                        "max_items", 100,
-                        "max_pages", 5))))
+                        "from_date",
+                        "2026-11-01T00:00:00Z",
+                        "to_date",
+                        "2026-11-02T00:00:00Z",
+                        "status",
+                        "completed",
+                        "page_size",
+                        20,
+                        "max_items",
+                        100,
+                        "max_pages",
+                        5))))
         .review(
             new CapabilityReview(
                 "src/main/java/group/cyt/common/module/adapter/support/BusinessWorkflows.java",

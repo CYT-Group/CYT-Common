@@ -44,6 +44,14 @@ class PublicCapabilitiesTest {
               "path")) assertEquals(item.path(field), row.path(field), key + ":" + field);
       assertEquals(item.path("timeout_s").asDouble(), row.path("timeout_s").asDouble(), key);
       var operationSchema = row.path("schema");
+      if (key.equals("docusign.envelopes.create")) {
+        operationSchema = operationSchema.deepCopy();
+        for (String field : List.of("expected_environment","business_type","business_id","request_id","carbon_copies","reply_to_email","reply_to_name"))
+          assertNotNull(((ObjectNode) operationSchema.path("properties")).remove(field));
+        assertNotNull(((ObjectNode) operationSchema.at("/$defs/InlineDocument/properties")).remove("document_id"));
+        for (String field : List.of("tabs","role_name","client_user_id"))
+          assertNotNull(((ObjectNode) operationSchema.at("/$defs/Recipient/properties")).remove(field));
+      }
       if (key.equals("shopify.orders.update")) {
         // These optional fields belong to the Java runtime outside the shared Python snapshot.
         operationSchema = operationSchema.deepCopy();
@@ -84,6 +92,8 @@ class PublicCapabilitiesTest {
 
   private static void removeJavaOnlyOperations(Map<String, JsonNode> actual) {
     for (String key : List.of(
+        "docusign.envelopes.download",
+        "docusign.envelopes.recipient_view",
         "tiktok.conversations.list",
         "tiktok.messages.list",
         "tiktok.messages.send",

@@ -248,7 +248,7 @@ CS 通过 CYT-Common-API 调用两个 Java 操作。只提供买家评价读取�
 
 以下地址供上游平台配置事件推送，由管理员按系统或账号配置验签凭据。回调使用对应平台的签名协议。
 
-- `POST /integrations/docusign/webhooks/events` 或 `POST /integrations/docusign/webhooks/{system}/events` 接收 DocuSign 事件。传原始请求体及 `X-DocuSign-Signature-1`，响应包含 `ok`、标准化事件 `data` 和转发结果 `forward`。
+- `POST /integrations/docusign/webhooks/events` 统一接收 DocuSign JSON SIM。使用原始请求体及 `X-DocuSign-Signature-1` 验签，事件落库后异步投递。详见[统一发签和 Pub/Sub 接入](docusign.md)。
 - `GET /integrations/wecom/webhooks/{system}/events` 用于企业微信验证地址。Query 包含 `msg_signature`、`timestamp`、`nonce`、`echostr`，返回解密后的挑战文本。
 - `POST /integrations/wecom/webhooks/{system}/events` 接收企业微信事件。Query 包含 `msg_signature`、`timestamp`、`nonce`，请求体为企业微信加密 XML，成功返回文本 `success`。
 - `POST /integrations/stripe/webhooks/{account}/dispute-closed` 接收 Stripe 争议关单事件，使用原始 JSON 和 `Stripe-Signature` 验签。响应 `accepted` 表示事件是否属于接收范围。

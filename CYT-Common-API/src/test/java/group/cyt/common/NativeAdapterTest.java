@@ -14,6 +14,7 @@ import group.cyt.common.module.adapter.PlatformAdapter;
 import group.cyt.common.module.adapter.aliexpress.AliexpressReviewsAdapter;
 import group.cyt.common.module.adapter.discord.*;
 import group.cyt.common.module.adapter.docusign.DocusignAdapter;
+import group.cyt.common.module.adapter.docusign.DocusignDelivery;
 import group.cyt.common.module.adapter.google.*;
 import group.cyt.common.module.adapter.lingxing.LingxingAdapter;
 import group.cyt.common.module.adapter.mabang.MabangAdapter;
@@ -76,7 +77,11 @@ class NativeAdapterTest {
                 List.of(),
                 "nextUri",
                 "https://unexpected.invalid/path?start_position=20"));
-    var adapter = new DocusignAdapter(c, http, new TokenCache());
+    var delivery = mock(DocusignDelivery.class);
+    when(delivery.environment()).thenReturn("demo");
+    when(delivery.account()).thenReturn("fixture-account");
+    when(delivery.owns("demo", "fixture-account", "fixture", "completed-id")).thenReturn(true);
+    var adapter = new DocusignAdapter(c, http, new TokenCache(), delivery);
     var registry = registry();
     var list = registry.get("docusign.envelopes.list");
     var page =
@@ -1415,7 +1420,7 @@ class NativeAdapterTest {
         .thenReturn(JsonUtils.obj());
     var writePolicy = mock(TestWritePolicy.class);
     return List.of(
-        new DocusignAdapter(credentials, http, new TokenCache()),
+        new DocusignAdapter(credentials, http, new TokenCache(), mock(DocusignDelivery.class)),
         new GoogleAdapter(
             mock(GoogleTokenService.class),
             http,

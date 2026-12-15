@@ -190,6 +190,12 @@ class DeploymentArgumentsTests(unittest.TestCase):
         self.assertEqual('REDIS_URL:7', decode_dictionary(values['_RUNTIME_SECRETS'])['REDIS_URL'])
         self.assertEqual('2', values['_MAX_INSTANCES'])
 
+    def test_docusign_queue_keeps_worker_running_without_discord(self):
+        values = MODULE.substitutions(arguments('--env', 'DOCUSIGN_PUBSUB_TOPIC=projects/demo/topics/esign'))
+        self.assertEqual('false', decode_dictionary(values['_RUNTIME_ENV'])['DISCORD_GATEWAY_ENABLED'])
+        self.assertEqual('1', values['_MIN_INSTANCES'])
+        self.assertEqual('--no-cpu-throttling', values['_CPU_FLAG'])
+
     def test_discord_listener_has_an_always_running_instance_and_cpu(self):
         values = MODULE.substitutions(arguments('--discord-listener'))
         self.assertEqual('true', decode_dictionary(values['_RUNTIME_ENV'])['DISCORD_GATEWAY_ENABLED'])

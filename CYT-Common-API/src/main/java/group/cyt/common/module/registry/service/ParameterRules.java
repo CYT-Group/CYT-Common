@@ -102,6 +102,14 @@ public final class ParameterRules {
           throw GatewayException.invalid("文档 Base64 无效");
         }
       if (bytes > 10 * 1024 * 1024) throw GatewayException.invalid("信封附件合计不能超过 10 MB");
+      var recipients = new java.util.HashSet<String>();
+      for (String group : java.util.List.of("recipients", "carbon_copies")) {
+        for (Object person : JsonUtils.list(p.get(group))) {
+          String id = JsonUtils.str(JsonUtils.map(person), "recipient_id", "1");
+          if (!id.matches("[1-9][0-9]{0,7}") || !recipients.add(id))
+            throw GatewayException.invalid("签署人及抄送人的 recipient_id 必须是不同的正整数");
+        }
+      }
     }
     if (key.equals("wecom.schedules.create")
         && (p.get("start_time") == null || p.get("end_time") == null))

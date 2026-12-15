@@ -113,7 +113,12 @@ public class GatewayExecutor {
           attrs.getResponse().setHeader("Cache-Control", "no-store");
       }
       mock = adapters.mock(op, params);
-      if (op.tags() != null && op.tags().contains("idempotency_required")) {
+      if (!mock && key.equals("docusign.envelopes.create")
+          && (params == null || JsonUtils.str(params, "business_type").isBlank()
+              || JsonUtils.str(params, "business_id").isBlank() || JsonUtils.str(params, "request_id").isBlank()))
+        throw GatewayException.invalid("发签需要 business_type、business_id 和 request_id");
+      if ((!mock && key.equals("docusign.envelopes.create"))
+          || (op.tags() != null && op.tags().contains("idempotency_required"))) {
         String requestId = JsonUtils.str(params == null ? Map.of() : params, "request_id");
         if (idempotencyKey == null || idempotencyKey.isBlank()) idempotencyKey = requestId;
         if (idempotencyKey.isBlank() || idempotencyKey.length() > 128)
@@ -164,7 +169,7 @@ public class GatewayExecutor {
         throw GatewayException.invalid("此操作只支持 PUT 原始文件流，不能通过 JSON、批量或管理 JSON 调试调用");
       if (source != null) source.prepare();
       String hash = JsonUtils.sha(JsonUtils.write(JsonUtils.sorted(validated)));
-      if (op.tags() != null && op.tags().contains("business"))
+      if (platform.equals("docusign") || (op.tags() != null && op.tags().contains("business")))
         hash = JsonUtils.sha(hash + ":" + mock + ":" + adapters.environment());
       if (op.idempotent() && idempotencyKey != null && !idempotencyKey.isBlank()) {
         try {

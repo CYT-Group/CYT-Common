@@ -4,6 +4,7 @@ import group.cyt.common.core.config.GatewaySettings;
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.auth.service.AuthenticationService;
+import group.cyt.common.module.adapter.docusign.DocusignDelivery;
 import group.cyt.common.module.callback.service.CallbackService;
 import group.cyt.common.module.credential.service.CredentialService;
 import group.cyt.common.module.custom.service.ConfigurationService;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 public class CallbackController {
   private final ConfigurationService config;
   private final CallbackService service;
+  private final DocusignDelivery delivery;
   private final CredentialService credentials;
   private final GatewaySettings settings;
   private final CallLogService logs;
@@ -25,11 +27,13 @@ public class CallbackController {
   public CallbackController(
       ConfigurationService config,
       CallbackService service,
+      DocusignDelivery delivery,
       CredentialService credentials,
       GatewaySettings settings,
       CallLogService logs) {
     this.config = config;
     this.service = service;
+    this.delivery = delivery;
     this.credentials = credentials;
     this.settings = settings;
     this.logs = logs;
@@ -46,8 +50,8 @@ public class CallbackController {
                     + "/integrations/"
                     + c.get("platform")
                     + "/webhooks/"
-                    + c.get("system")
-                    + "/events"));
+                    + ("docusign".equals(c.get("platform")) ? "" : c.get("system") + "/")
+                    + "events"));
     return JsonUtils.obj("items", items);
   }
 
@@ -85,7 +89,10 @@ public class CallbackController {
       @RequestHeader(value = "X-DocuSign-Signature-1", required = false) String signature) {
     if (raw.length > 2 * 1024 * 1024) throw GatewayException.invalid("回调内容过大");
     String trace = UUID.randomUUID().toString().replace("-", "");
-    String key = credentials.resolve("DOCUSIGN_HMAC_KEY", system == null ? "" : system);
+    // 通用入口仅使用公共密钥，旧的按系统转发入口只保留给本地模拟测试。
+    boolean legacy = system != null && settings.mock() && !settings.production();
+    if (system != null && !legacy) throw GatewayException.missing("请使用统一回调地址");
+    String key = credentials.resolve("DOCUSIGN_HMAC_KEY", "");
     boolean verified = false;
     try {
       if (!key.isBlank()) {
@@ -95,9 +102,15 @@ public class CallbackController {
         if (signature == null || !JsonUtils.equal(expected, signature.trim()))
           throw GatewayException.unauth("DocuSign 回调验签失败");
         verified = true;
-      } else if (settings.production() || !settings.mock())
+      } else if (!legacy)
         throw GatewayException.unauth("缺少 DocuSign 回调验签密钥");
       var payload = JsonUtils.read(new String(raw, StandardCharsets.UTF_8));
+      if (!legacy) {
+        String result = delivery.receive(payload, trace);
+        logs.record(trace, "external", "docusign.webhooks.receive", "docusign", 0,
+            Map.of("result", result), null, false, null, null);
+        return JsonUtils.obj("ok", true, "result", result);
+      }
       var data = JsonUtils.map(payload.get("data"));
       var envelope = JsonUtils.map(data.get("envelopeSummary"));
       if (envelope.isEmpty()) envelope = JsonUtils.map(payload.get("envelopeSummary"));

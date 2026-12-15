@@ -19,8 +19,14 @@ public class DocusignAdapter implements PlatformAdapter {
   private final CredentialService credentials;
   private final UpstreamHttp http;
   private final TokenCache cache;
+  private final DocusignDelivery delivery;
 
-  public DocusignAdapter(CredentialService credentials, UpstreamHttp http, TokenCache cache) {
+  public DocusignAdapter(
+      CredentialService credentials,
+      UpstreamHttp http,
+      TokenCache cache,
+      DocusignDelivery delivery) {
+    this.delivery = delivery;
     this.credentials = credentials;
     this.http = http;
     this.cache = cache;
@@ -33,18 +39,24 @@ public class DocusignAdapter implements PlatformAdapter {
   public Object invoke(OperationDefinition op, Map<String, Object> p, String system) {
     if (op.key().equals("docusign.testing.advance"))
       throw GatewayException.forbidden("testing.advance 仅用于模拟模式");
-    String environment = credentials.resolve("DOCUSIGN_ENV", system),
-        auth =
-            environment.equals("production") || environment.equals("prod")
-                ? "account.docusign.com"
-                : "account-d.docusign.com";
-    String integration = credentials.required("DOCUSIGN_INTEGRATION_KEY", system),
-        user = credentials.required("DOCUSIGN_USER_ID", system),
-        privateKey = credentials.required("DOCUSIGN_PRIVATE_KEY", system),
-        account = credentials.required("DOCUSIGN_ACCOUNT_ID", system);
+    String environment = delivery.environment();
+    if (p.containsKey("expected_environment")
+        && !Objects.equals(p.get("expected_environment"), environment))
+      throw GatewayException.invalid("调用方与 DocuSign 环境不一致");
+    String account = delivery.account();
+    String envelopeId = JsonUtils.str(p, "envelope_id");
+    if (op.key().startsWith("docusign.envelopes.")
+        && !Set.of("docusign.envelopes.list", "docusign.envelopes.create").contains(op.key())
+        && (!envelopeId.matches("[a-zA-Z0-9_-]{1,128}")
+            || !delivery.owns(environment, account, system, envelopeId)))
+      throw GatewayException.missing("信封不存在或不属于调用方");
+    String auth = "prod".equals(environment) ? "account.docusign.com" : "account-d.docusign.com";
+    String integration = credentials.required("DOCUSIGN_INTEGRATION_KEY", ""),
+        user = credentials.required("DOCUSIGN_USER_ID", ""),
+        privateKey = credentials.required("DOCUSIGN_PRIVATE_KEY", "");
     String token =
         cache.get(
-            "docusign:" + system + ":" + integration + ":" + user + ":" + privateKey,
+            "docusign:" + environment + ":" + integration + ":" + user + ":" + privateKey,
             false,
             () -> {
               try {
@@ -73,12 +85,11 @@ public class DocusignAdapter implements PlatformAdapter {
                 throw GatewayException.config("DocuSign JWT 签名失败");
               }
             });
-    String rest = credentials.resolve("DOCUSIGN_BASE_URI", system);
-    if (rest.isBlank())
-      rest =
-          auth.equals("account-d.docusign.com")
-              ? "https://demo.docusign.net"
-              : "https://www.docusign.net";
+    String rest = credentials.resolve("DOCUSIGN_BASE_URI", "").replaceAll("/+$", "");
+    if (environment.equals("demo") && rest.isBlank()) rest = "https://demo.docusign.net";
+    if (!rest.matches("https://[A-Za-z0-9-]+[.]docusign[.]net")
+        || environment.equals("demo") != rest.equalsIgnoreCase("https://demo.docusign.net"))
+      throw GatewayException.config("请配置正式账号匹配的 DOCUSIGN_BASE_URI（仅域名和协议）");
     String base =
         rest.replaceAll("/$", "") + "/restapi/v2.1/accounts/" + UpstreamHttp.segment(account);
     Map<String, String> headers = Map.of("Authorization", "Bearer " + token);
@@ -128,30 +139,31 @@ public class DocusignAdapter implements PlatformAdapter {
                     "documentBase64",
                     doc.get("document_base64"),
                     "documentId",
-                    Integer.toString(++i)));
+                    JsonUtils.str(doc, "document_id", Integer.toString(++i))));
           }
           body.put("documents", documents);
           body.put(
               "recipients",
               JsonUtils.obj(
                   "signers",
-                  JsonUtils.list(p.get("recipients")).stream()
-                      .map(
-                          v -> {
-                            var r = JsonUtils.map(v);
-                            return JsonUtils.obj(
-                                "email",
-                                r.get("email"),
-                                "name",
-                                r.get("name"),
-                                "recipientId",
-                                r.get("recipient_id"),
-                                "routingOrder",
-                                JsonUtils.str(r, "routing_order", "1"));
-                          })
-                      .toList()));
+                  recipients(p, "recipients"),
+                  "carbonCopies",
+                  recipients(p, "carbon_copies")));
         }
+        if (!JsonUtils.str(p, "reply_to_email").isBlank())
+          body.put(
+              "emailSettings",
+              JsonUtils.obj(
+                  "replyEmailAddressOverride",
+                  p.get("reply_to_email"),
+                  "replyEmailNameOverride",
+                  JsonUtils.str(p, "reply_to_name", JsonUtils.str(p, "reply_to_email"))));
+        body.put(
+            "customFields", JsonUtils.obj("textCustomFields", DocusignDelivery.fields(system, p)));
+        long reservation = delivery.reserve(environment, account, system, p);
         var r = http.object("POST", base + "/envelopes", headers, body);
+        delivery.bind(
+            reservation, JsonUtils.str(r, "envelopeId"), JsonUtils.str(r, "status", "sent"));
         yield JsonUtils.obj(
             "envelope_id",
             r.get("envelopeId"),
@@ -161,6 +173,70 @@ public class DocusignAdapter implements PlatformAdapter {
             r.get("statusDateTime"),
             "mock",
             false);
+      }
+      case "docusign.envelopes.download" -> {
+        byte[] pdf =
+            http.raw(
+                "GET",
+                base + "/envelopes/" + envelopeId + "/documents/combined",
+                headers,
+                null,
+                25,
+                null);
+        if (pdf.length < 5
+            || !new String(pdf, 0, 5, java.nio.charset.StandardCharsets.US_ASCII).equals("%PDF-"))
+          throw new GatewayException(502, "invalid_document", "上游未返回 PDF", false);
+        yield JsonUtils.obj(
+            "content_base64", Base64.getEncoder().encodeToString(pdf), "mock", false);
+      }
+      case "docusign.envelopes.recipient_view" -> {
+        String url = base + "/envelopes/" + envelopeId;
+        String returnUrl = JsonUtils.str(p, "return_url");
+        String allowed =
+            credentials.resolve("DOCUSIGN_RETURN_URL_" + system.toUpperCase(Locale.ROOT), "");
+        if (!returnUrl.startsWith("https://") || !returnUrl.equals(allowed))
+          throw GatewayException.invalid("签署返回地址未登记");
+        String recipient = delivery.viewRecipient(environment, account, system, envelopeId);
+        var signers =
+            JsonUtils.list(http.object("GET", url + "/recipients", headers, null).get("signers"));
+        var signer =
+            signers.stream()
+                .map(JsonUtils::map)
+                .filter(r -> recipient.equals(JsonUtils.str(r, "recipientId")))
+                .findFirst()
+                .orElseThrow(() -> GatewayException.invalid("信封缺少主签署人"));
+        Object email = signer.get("email"), name = signer.get("name");
+        String client = JsonUtils.str(signer, "clientUserId");
+        if (client.isBlank()) {
+          client = UUID.randomUUID().toString();
+          var update =
+              JsonUtils.obj(
+                  "recipientId", recipient, "email", email, "name", name, "clientUserId", client);
+          http.object(
+              "PUT",
+              url + "/recipients?resend_envelope=false",
+              headers,
+              JsonUtils.obj("signers", List.of(update)));
+        }
+        var result =
+            http.object(
+                "POST",
+                url + "/views/recipient",
+                headers,
+                JsonUtils.obj(
+                    "email",
+                    email,
+                    "userName",
+                    name,
+                    "recipientId",
+                    recipient,
+                    "returnUrl",
+                    returnUrl,
+                    "clientUserId",
+                    client,
+                    "authenticationMethod",
+                    "none"));
+        yield JsonUtils.obj("url", result.get("url"), "mock", false);
       }
       case "docusign.envelopes.get" -> {
         String url = base + "/envelopes/" + UpstreamHttp.segment(p.get("envelope_id"));
@@ -254,12 +330,13 @@ public class DocusignAdapter implements PlatformAdapter {
                         p.get("start_position"))),
                 headers,
                 null);
+        var upstream = JsonUtils.list(r.get("envelopes"));
+        var owned = delivery.ownedIds(environment, account, system, upstream);
         var result =
             JsonUtils.obj(
-                "total",
-                JsonUtils.integer(r.get("resultSetSize"), 0),
                 "items",
-                JsonUtils.list(r.get("envelopes")).stream()
+                upstream.stream()
+                    .filter(v -> owned.contains(JsonUtils.str(JsonUtils.map(v), "envelopeId")))
                     .map(
                         v -> {
                           var e = JsonUtils.map(v);
@@ -280,7 +357,9 @@ public class DocusignAdapter implements PlatformAdapter {
                     .toList(),
                 "mock",
                 false);
-        result.putAll(page(r, p, JsonUtils.list(result.get("items")).size()));
+        result.putAll(page(r, p, upstream.size()));
+        result.put("total", JsonUtils.list(result.get("items")).size());
+        result.remove("total_available");
         yield result;
       }
       case "docusign.envelopes.void" -> {
@@ -371,6 +450,32 @@ public class DocusignAdapter implements PlatformAdapter {
       }
       default -> throw GatewayException.config("未知 DocuSign 操作");
     };
+  }
+
+  private static List<Map<String, Object>> recipients(Map<String, Object> p, String key) {
+    return JsonUtils.list(p.get(key)).stream()
+        .map(JsonUtils::map)
+        .map(
+            r -> {
+              var result =
+                  JsonUtils.obj(
+                      "email",
+                      r.get("email"),
+                      "name",
+                      r.get("name"),
+                      "recipientId",
+                      r.get("recipient_id"),
+                      "routingOrder",
+                      JsonUtils.str(r, "routing_order", "1"));
+              if (key.equals("recipients")) {
+                if (r.get("tabs") != null) result.put("tabs", r.get("tabs"));
+                if (r.get("client_user_id") != null)
+                  result.put("clientUserId", r.get("client_user_id"));
+                if (r.get("role_name") != null) result.put("roleName", r.get("role_name"));
+              }
+              return result;
+            })
+        .toList();
   }
 
   private static Map<String, Object> page(
