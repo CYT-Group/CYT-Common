@@ -84,6 +84,7 @@ public class ShopifyAdapter implements PlatformAdapter {
     if (!version.matches("[0-9]{4}-[0-9]{2}")) throw GatewayException.config("Shopify API 版本格式无效");
     String key = op.key().substring(8);
     boolean liveRefund = csOrderWriteback && key.equals("refunds.create");
+    boolean verifyShop = liveRefund || (csOrderWriteback && key.equals("orders.update"));
     Client c =
         new Client(
             actual,
@@ -92,7 +93,7 @@ public class ShopifyAdapter implements PlatformAdapter {
                 "X-Shopify-Access-Token",
                 ShopifyStoreAccess.token(
                     credentials, http, credentialSystem, actual,
-                    liveRefund && !credentialSystem.equals(system))));
+                    verifyShop && !credentialSystem.equals(system))));
     boolean draftsOperation = key.startsWith("draft_orders.");
     boolean draftInspection = key.equals("draft_orders.inspect");
     if (!csOrderWriteback && !op.readOnly()) {
@@ -101,12 +102,13 @@ public class ShopifyAdapter implements PlatformAdapter {
         writePolicy.requireTestDraftRecipient(JsonUtils.str(p, "email"));
     }
     if (csOrderWriteback || draftInspection || (draftsOperation && !op.readOnly())) {
-      var access = graphql(c, liveRefund
+      var access = graphql(c, verifyShop
           ? "{ shop { myshopifyDomain } currentAppInstallation { accessScopes { handle } } }"
           : "{ currentAppInstallation { accessScopes { handle } } }", Map.of());
-      if (liveRefund
+      if (verifyShop
           && !c.store().equalsIgnoreCase(JsonUtils.str(JsonUtils.map(access.get("shop")), "myshopifyDomain")))
-        throw GatewayException.forbidden("Shopify 实际授权店铺与申请退款店铺不一致");
+        throw GatewayException.forbidden(liveRefund ? "Shopify 实际授权店铺与申请退款店铺不一致"
+            : "Shopify 实际授权店铺与订单回写店铺不一致");
       var installation = JsonUtils.map(access.get("currentAppInstallation"));
       String scope = draftInspection ? "read_draft_orders"
           : (draftsOperation ? "write_draft_orders" : "write_orders");

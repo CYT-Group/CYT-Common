@@ -237,6 +237,42 @@ class ShopifyRefundDispatchTest {
   }
 
   @Test
+  void productionOrderUpdateNeedsBothTheExactGrantAndTheCsKey() {
+    jdbc.execute("CREATE TABLE gateway_grant (system VARCHAR(32), operation_pattern VARCHAR(128), effect VARCHAR(8))");
+    var env = new MockEnvironment()
+        .withProperty("ENV", "production")
+        .withProperty("GATEWAY_CS_SHOPIFY_ORDER_WRITEBACK_KEY_ID", "12");
+    gateway.close();
+    authorization = new AuthorizationService(store, registry);
+    gateway = newGateway(new TestWritePolicy(new GatewaySettings(env)));
+    String operation = "shopify.orders.update";
+    var params = Map.<String, Object>of("store", "fixture.myshopify.com",
+        "order_id", "gid://shopify/Order/1", "note", "fixture");
+    var request = new MockHttpServletRequest();
+    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    try {
+      var attribute = AuthenticationService.class.getName() + ".apiKeyId";
+      request.setAttribute(attribute, 12L);
+      assertEquals(403, assertThrows(GatewayException.class,
+          () -> gateway.execute("cs", operation, params, "note-1", null)).status);
+      jdbc.update("INSERT INTO gateway_grant VALUES ('cs', ?, 'allow')", operation);
+      request.setAttribute(attribute, 13L);
+      assertEquals(403, assertThrows(GatewayException.class,
+          () -> gateway.execute("cs", operation, params, "note-1", null)).status);
+      verify(adapters, never()).invokeCsOrderWriteback(any(), anyMap(), anyString());
+      request.setAttribute(attribute, 12L);
+      when(adapters.invokeCsOrderWriteback(any(), anyMap(), eq("cs")))
+          .thenReturn(Map.of("mock", false, "order", Map.of("id", params.get("order_id"), "note", "fixture")));
+      var result = gateway.execute("cs", operation, params, "note-1", null);
+      assertEquals("fixture", JsonUtils.at(result, "data.order.note"));
+      verify(adapters).invokeCsOrderWriteback(any(), anyMap(), eq("cs"));
+      verify(adapters, never()).invoke(any(), anyMap(), eq("cs"));
+    } finally {
+      RequestContextHolder.resetRequestAttributes();
+    }
+  }
+
+  @Test
   void liveRefundRejectsOtherKeysStoresAndOperationsBeforeAnyDispatch() {
     var system = TestWritePolicy.CS_LIVE_REFUND_SYSTEM;
     var operation = TestWritePolicy.SHOPIFY_REFUND_CREATE;

@@ -15,7 +15,6 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.env.MockEnvironment;
 
 class ShopifyOrderWritebackPolicyTest {
@@ -39,6 +38,23 @@ class ShopifyOrderWritebackPolicyTest {
   }
 
   @Test
+  void productionUpdatesUseTheCsWritebackKeyAndManagedStoreCredentials() {
+    var env = new MockEnvironment()
+        .withProperty("ENV", "production")
+        .withProperty("GATEWAY_CS_SHOPIFY_ORDER_WRITEBACK_KEY_ID", "12");
+    var policy = new TestWritePolicy(new GatewaySettings(env));
+    assertTrue(policy.authorizeCsOrderUpdate("cs", STORE, "12"));
+    assertTrue(policy.authorizeCsOrderUpdate("cs", "another-store.myshopify.com", "12"));
+    assertFalse(policy.authorizeCsOrderUpdate("sales", STORE, "12"));
+    assertThrows(GatewayException.class, () -> policy.authorizeCsOrderUpdate("cs", STORE, ""));
+    assertThrows(GatewayException.class, () -> policy.authorizeCsOrderUpdate("cs", STORE, "13"));
+    for (String invalid : List.of("", "not-a-store", STORE + ".invalid", "https://" + STORE))
+      assertThrows(GatewayException.class, () -> policy.authorizeCsOrderUpdate("cs", invalid, "12"));
+    assertThrows(GatewayException.class, () -> policy.authorizeCsOrderCancel("cs", STORE, "12"));
+    assertFalse(policy.authorizeCsDraftOrder("cs", STORE, "12"));
+  }
+
+  @Test
   void requiresProductionAndAnExactStoreAndKeyForCancellation() {
     var env = new MockEnvironment()
         .withProperty("ENV", "production")
@@ -46,7 +62,7 @@ class ShopifyOrderWritebackPolicyTest {
         .withProperty("GATEWAY_CS_SHOPIFY_ORDER_CANCEL_KEY_ID", "12");
     var policy = new TestWritePolicy(new GatewaySettings(env));
     assertTrue(policy.authorizeCsOrderCancel("cs", STORE.toUpperCase(java.util.Locale.ROOT), "12"));
-    assertFalse(policy.authorizeCsOrderUpdate("cs", STORE, "12"));
+    assertThrows(GatewayException.class, () -> policy.authorizeCsOrderUpdate("cs", STORE, "12"));
     assertThrows(GatewayException.class, () -> policy.authorizeCsOrderCancel("cs", "other.myshopify.com", "12"));
     assertThrows(GatewayException.class, () -> policy.authorizeCsOrderCancel("cs", STORE, ""));
     assertThrows(GatewayException.class, () -> policy.authorizeCsOrderCancel("cs", STORE, "13"));
@@ -107,8 +123,8 @@ class ShopifyOrderWritebackPolicyTest {
   }
 
   @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void requiresTheWriteScopeBeforeSendingAnOrderMutation(boolean writeScope) {
+  @CsvSource({"true,true", "false,true", "true,false"})
+  void checksShopIdentityAndWriteScopeBeforeSendingAnOrderMutation(boolean writeScope, boolean sameShop) {
     var credentials = mock(CredentialService.class);
     var http = mock(UpstreamHttp.class);
     when(credentials.resolve("SHOPIFY_STORE", "cs")).thenReturn(STORE);
@@ -116,7 +132,8 @@ class ShopifyOrderWritebackPolicyTest {
     when(credentials.required("SHOPIFY_STORE", "cs")).thenReturn(STORE);
     when(credentials.required("SHOPIFY_ACCESS_TOKEN", "cs")).thenReturn("fixture");
     when(http.object(eq("POST"), anyString(), anyMap(), anyMap()))
-        .thenReturn(Map.of("data", Map.of("currentAppInstallation", Map.of("accessScopes",
+        .thenReturn(Map.of("data", Map.of("shop", Map.of("myshopifyDomain", sameShop ? STORE : "other.myshopify.com"),
+            "currentAppInstallation", Map.of("accessScopes",
             List.of(Map.of("handle", writeScope ? "write_orders" : "read_orders"))))))
         .thenReturn(Map.of("data", Map.of("orderUpdate", Map.of(
             "order", Map.of("note", "test"), "userErrors", List.of()))));
@@ -124,18 +141,19 @@ class ShopifyOrderWritebackPolicyTest {
         30, 0, "", false, List.of("write"), "", 0, "", null);
     var shopify = new ShopifyAdapter(credentials, http, mock(TestWritePolicy.class));
     var params = Map.<String, Object>of("store", STORE, "order_id", "gid://shopify/Order/1", "note", "test");
-    if (writeScope) {
+    if (writeScope && sameShop) {
       shopify.invokeCsOrderWriteback(op, params, "cs");
     } else {
       var error = assertThrows(GatewayException.class,
           () -> shopify.invokeCsOrderWriteback(op, params, "cs"));
       assertEquals(403, error.status);
-      assertTrue(error.getMessage().contains("write_orders"));
+      assertTrue(error.getMessage().contains(sameShop ? "write_orders" : "店铺不一致"));
     }
     var calls = inOrder(http);
     calls.verify(http).object(eq("POST"), anyString(), anyMap(),
-        argThat(body -> body.toString().contains("currentAppInstallation")));
-    if (writeScope) calls.verify(http).object(eq("POST"), anyString(), anyMap(),
+        argThat(body -> body.toString().contains("currentAppInstallation")
+            && body.toString().contains("myshopifyDomain")));
+    if (writeScope && sameShop) calls.verify(http).object(eq("POST"), anyString(), anyMap(),
         argThat(body -> body.toString().contains("orderUpdate")));
     verifyNoMoreInteractions(http);
   }

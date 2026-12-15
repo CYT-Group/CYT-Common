@@ -33,6 +33,16 @@ public class TestWritePolicy {
   }
 
   public boolean authorizeCsOrderUpdate(String system, String store, String apiKeyId) {
+    // The executor checks the operation grant first. The adapter then verifies the
+    // credential, actual shop domain and write_orders scope for this specific store.
+    if (GatewaySettings.isProductionName(settings.current()) && "cs".equals(system)) {
+      if (apiKeyId.isBlank()
+          || !apiKeyId.equals(settings.get("GATEWAY_CS_SHOPIFY_ORDER_WRITEBACK_KEY_ID")))
+        throw GatewayException.forbidden("正式店铺订单回写需要 CS 专用调用密钥");
+      if (!store.toLowerCase(Locale.ROOT).matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.myshopify\\.com"))
+        throw GatewayException.forbidden("订单回写需指定已授权的 Shopify 店铺域名");
+      return true;
+    }
     if (!settings.current().equals("test")
         || settings.production()
         || settings.csv("GATEWAY_CS_SHOPIFY_ORDER_WRITEBACK_STORES", "").stream()
