@@ -20,6 +20,7 @@ public final class LingxingCatalog implements PlatformCatalog {
     catalog.operation(messagesList());
     catalog.operation(mpordersList());
     catalog.operation(ordersDetail());
+    catalog.operation(fulfillmentOrigin());
     catalog.operation(ordersList());
     catalog.operation(productList());
     catalog.operation(refundCreate());
@@ -844,6 +845,32 @@ public final class LingxingCatalog implements PlatformCatalog {
                         "src/main/java/group/cyt/common/module/adapter/lingxing/LingxingAdapter.java",
                         891,
                         "private Object mpordersList("))))
+        .build();
+  }
+
+  private static BuiltinOperation fulfillmentOrigin() {
+    String source = "src/main/java/group/cyt/common/module/adapter/lingxing/LingxingShipmentOrigin.java";
+    return operation("lingxing.orders.fulfillment_origin")
+        .summary("核对亚马逊原单发货仓")
+        .description("按卖家、原单及商品核对 Amazon Fulfilled Shipments，仅返回发货仓及核实状态。")
+        .category("订单").order(11).tags("read", "order").sensitive(true)
+        .quota("30/min").timeout(40).retries(0).cost("none").since("2026-12")
+        .officialDocs("https://apidoc.lingxing.com/api-docs/SourceData/v1getAmazonFulfilledShipmentsList/")
+        .requestExample(object("account", "default", "sid", 123, "store", "Demo-US",
+            "order_id", "123-1234567-1234567", "sku", "DEMO-A"))
+        .params(object("title", "FulfillmentOriginParams", "type", "object",
+            "additionalProperties", false, "properties", object(
+                "account", object("type", "string", "maxLength", 100, "default", ""),
+                "sid", object("type", "integer", "minimum", 1),
+                "store", object("type", "string", "minLength", 1, "maxLength", 200),
+                "order_id", object("type", "string", "pattern", "^[0-9]{3}-[0-9]{7}-[0-9]{7}$"),
+                "sku", object("type", "string", "minLength", 1, "maxLength", 200)),
+            "required", array("sid", "store", "order_id", "sku")))
+        .review(new CapabilityReview(source, "核对同一卖家、订单、商品的实际发货记录。",
+            "只读接口，不提供原始报表。", "依赖领星报表权限与历史覆盖。", "ready", List.of(),
+            CapabilityReview.Depth.BASIC, "发货日期限定窗口，核对完整性和配送中心。",
+            "不从收件国、店铺名或配送渠道推断仓库。",
+            List.of(new CapabilityReview.Evidence(source, 1, "class LingxingShipmentOrigin"))))
         .build();
   }
 

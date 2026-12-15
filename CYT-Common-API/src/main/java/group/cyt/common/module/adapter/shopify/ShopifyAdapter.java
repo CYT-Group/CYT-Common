@@ -280,6 +280,42 @@ public class ShopifyAdapter implements PlatformAdapter {
 
   private Object getOrder(Client c, Map<String, Object> p) {
     var variables = JsonUtils.obj("id", p.get("order_id"));
+    if (Boolean.TRUE.equals(p.get("fulfillment_origin_only"))) {
+      // Read a shipped SKU's location without invoking full order enrichment.
+      String document = """
+          query FulfillmentOrigin($id: ID!) {
+            order(id: $id) {
+              id name
+              fulfillments(first: 10) {
+                status
+                location { id name address { countryCode } }
+                fulfillmentLineItems(first: 30) {
+                  nodes { quantity lineItem { sku } }
+                  pageInfo { hasNextPage }
+                }
+              }
+            }
+          }
+          """;
+      var response = request(c, document, variables);
+      var errors = JsonUtils.list(response.get("errors"));
+      if (!errors.isEmpty()) {
+        for (var item : errors) {
+          var error = JsonUtils.map(item);
+          if ("ACCESS_DENIED".equals(JsonUtils.str(JsonUtils.map(error.get("extensions")), "code"))) {
+            var path = JsonUtils.list(error.get("path"));
+            String reason = path.contains("location") ? "location_access" : "fulfillment_access";
+            // Never expose a partial set of shipments, upstream messages or customer data.
+            return JsonUtils.obj("store", c.store(), "mock", false, "fulfillment_origin_only", true,
+                "origin_unavailable", reason);
+          }
+        }
+        throw new GatewayException(502, "upstream_error", "Shopify 发货记录读取失败", false);
+      }
+      var order = JsonUtils.map(response.get("data")).get("order");
+      return JsonUtils.obj("order", order, "store", c.store(), "mock", false,
+          "fulfillment_origin_only", true);
+    }
     if (Boolean.TRUE.equals(p.get("include_fulfillment_origin"))) variables.put("withOrigin", true);
     var value = query(c, ORDER, variables).get("order");
     return decorateOrderRead(JsonUtils.obj("order", value, "mock", false), c, "orders.get", p);

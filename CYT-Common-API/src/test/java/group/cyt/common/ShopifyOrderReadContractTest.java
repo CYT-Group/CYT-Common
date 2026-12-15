@@ -71,6 +71,40 @@ class ShopifyOrderReadContractTest {
   }
 
   @Test
+  void originOnlyUsesOneNarrowDocument() {
+    var http = mock(UpstreamHttp.class);
+    var data = JsonUtils.obj("id", ID, "name", "TEST-1", "fulfillments", List.of());
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(response(data));
+    var request = JsonUtils.obj("store", STORE, "order_id", ID, "fulfillment_origin_only", true);
+    var answer = JsonUtils.map(adapter(http).invoke(operation("orders.get"), request, "fixture"));
+    var captor = ArgumentCaptor.forClass(Map.class);
+    verify(http, only()).object(anyString(), anyString(), anyMap(), captor.capture());
+    var document = captor.getValue().get("query").toString().replaceAll("\\s+", " ").trim();
+    assertEquals("query FulfillmentOrigin($id: ID!) { order(id: $id) { id name "
+        + "fulfillments(first: 10) { status location { id name address { countryCode } } "
+        + "fulfillmentLineItems(first: 30) { nodes { quantity lineItem { sku } } "
+        + "pageInfo { hasNextPage } } } } }", document);
+    assertEquals(Map.of("id", ID), captor.getValue().get("variables"));
+    assertEquals(data, answer.get("order"));
+    assertEquals(STORE, answer.get("store"));
+    assertEquals(true, answer.get("fulfillment_origin_only"));
+  }
+
+  @Test
+  void originOnlyDiscardsPartialDataWhenShopifyDeniesLocation() {
+    var http = mock(UpstreamHttp.class);
+    var result = response(JsonUtils.obj("id", ID, "name", "TEST-1", "fulfillments", List.of()));
+    result.put("errors", List.of(JsonUtils.obj("path", List.of("order", "fulfillments", 0, "location"),
+        "extensions", JsonUtils.obj("code", "ACCESS_DENIED"), "message", "untrusted")));
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(result);
+    var request = JsonUtils.obj("store", STORE, "order_id", ID, "fulfillment_origin_only", true);
+    var answer = JsonUtils.map(adapter(http).invoke(operation("orders.get"), request, "fixture"));
+    assertEquals(Map.of("store", STORE, "mock", false, "fulfillment_origin_only", true,
+        "origin_unavailable", "location_access"), answer);
+    verify(http, only()).object(anyString(), anyString(), anyMap(), any());
+  }
+
+  @Test
   void fulfillmentLocationAndShippedSkusAreOptionalOnSingleOrderReads() {
     var http = mock(UpstreamHttp.class);
     var data = order(List.of(line(1)), false, null);

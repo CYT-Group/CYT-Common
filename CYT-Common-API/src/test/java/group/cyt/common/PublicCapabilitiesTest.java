@@ -66,6 +66,8 @@ class PublicCapabilitiesTest {
       if (key.equals("shopify.orders.get")) {
         operationSchema = operationSchema.deepCopy();
         var origin = ((ObjectNode) operationSchema.path("properties")).remove("include_fulfillment_origin");
+        var only = ((ObjectNode) operationSchema.path("properties")).remove("fulfillment_origin_only");
+        assertEquals("boolean", only.path("type").asText());
         assertNotNull(origin);
         assertEquals("boolean", origin.path("type").asText());
         assertEquals(BooleanNode.FALSE, origin.path("default"));
@@ -103,6 +105,7 @@ class PublicCapabilitiesTest {
         "shopify.disputes.list",
         "shopify.orders.tags",
         "lingxing.product_reviews.list",
+        "lingxing.orders.fulfillment_origin",
         "aliexpress.reviews.list",
         "stripe.disputes.closures",
         "stripe.disputes.closure_history",

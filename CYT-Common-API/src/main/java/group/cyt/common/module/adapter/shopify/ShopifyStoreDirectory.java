@@ -155,6 +155,7 @@ public class ShopifyStoreDirectory {
       result.put("currency", metadata.currency());
       result.put("timezone", metadata.timezone());
       result.put("historical_orders", handles.contains("read_all_orders"));
+      result.put("read_locations", handles.contains("read_locations") || handles.contains("write_locations"));
       result.put("write_orders", ShopifyStoreAccess.hasOrderWriteScope(installation));
       result.put("read_draft_orders", handles.contains("read_draft_orders") || handles.contains("write_draft_orders"));
       result.put("write_draft_orders", handles.contains("write_draft_orders"));

@@ -186,6 +186,7 @@ class OperationContractTest {
             || operation.key().equals("shopify.disputes.list")
             || operation.key().equals("shopify.orders.tags")
             || operation.key().equals("lingxing.product_reviews.list")
+            || operation.key().equals("lingxing.orders.fulfillment_origin")
             || operation.key().equals("aliexpress.reviews.list")
             || operation.key().equals("wecom.directory.search_users")
             || operation.key().equals("wecom.checkin.get_day_data")

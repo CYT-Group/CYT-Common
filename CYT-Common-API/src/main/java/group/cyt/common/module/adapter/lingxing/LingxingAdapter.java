@@ -417,6 +417,8 @@ public class LingxingAdapter implements PlatformAdapter {
       case "seller.list" -> sellerList(account, system);
       case "orders.list" -> ordersList(account, p, system);
       case "orders.detail" -> ordersDetail(account, p, system);
+      case "orders.fulfillment_origin" -> LingxingShipmentOrigin.read(
+          system, p, (path, body) -> post(account, path, body, system));
       case "refund.create" -> refundCreate(account, p, system);
       case "inventory.list" ->
           rawAndTotal(
