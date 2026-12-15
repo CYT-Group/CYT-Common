@@ -71,6 +71,21 @@ class PublicCapabilitiesTest {
         operationSchema = operationSchema.deepCopy();
         assertNotNull(((ObjectNode) operationSchema.path("properties")).remove("snapshot"));
       }
+      if (key.equals("shopify.refunds.list")) {
+        // The Java gateway also accepts batches of Shopify order IDs for CS reconciliation.
+        operationSchema = operationSchema.deepCopy();
+        var ids = ((ObjectNode) operationSchema.path("properties")).remove("order_ids");
+        assertNotNull(ids);
+        assertEquals(
+            JsonUtils.tree(
+                Map.of(
+                    "type", "array",
+                    "minItems", 1,
+                    "maxItems", 25,
+                    "uniqueItems", true,
+                    "items", Map.of("type", "string", "pattern", "^gid://shopify/Order/[1-9][0-9]*$"))),
+            normalize(ids, ids));
+      }
       if (key.equals("shopify.orders.get")) {
         operationSchema = operationSchema.deepCopy();
         var origin = ((ObjectNode) operationSchema.path("properties")).remove("include_fulfillment_origin");
