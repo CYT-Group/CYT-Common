@@ -45,7 +45,7 @@ class ShopifyDraftOrdersTest {
   }
 
   @Test
-  void lookupReturnsOnlyExactEmailAndActiveExactSku() {
+  void lookupReturnsOnlyExactEmailAndSelectableExactSku() {
     var customer = Map.of("id","gid://shopify/Customer/7","email",EMAIL,"defaultAddress",Map.of("city","Fixture"));
     var good = Map.of("id","gid://shopify/ProductVariant/3","sku","KB-1","product",Map.of("status","ACTIVE"));
     var service = new ShopifyDraftOrders(STORE,(document,variables)-> {
@@ -61,6 +61,48 @@ class ShopifyDraftOrdersTest {
     var result=service.lookup(Map.of("email",EMAIL,"sku","KB-1"));
     assertEquals(customer,JsonUtils.at(result,"customer"));
     assertEquals(List.of(good),JsonUtils.at(result,"variants"));
+  }
+
+  @Test
+  void lookupFindsUnlistedServiceSkuButRejectsDraftArchivedAndPartialMatches() {
+    var good = Map.of("sku", "After-Sale-Only", "product", Map.of("status", "UNLISTED"));
+    var service = new ShopifyDraftOrders(STORE, (document, variables) -> {
+      assertTrue(document.contains("query DraftLookup"));
+      assertEquals(false, variables.get("customer"));
+      assertEquals("sku:\"after-sale-only\"", variables.get("sku"));
+      return Map.of("productVariants", Map.of("nodes", List.of(good,
+          Map.of("sku", "After-Sale-Only-2", "product", Map.of("status", "UNLISTED")),
+          Map.of("sku", "After-Sale-Only", "product", Map.of("status", "DRAFT")),
+          Map.of("sku", "After-Sale-Only", "product", Map.of("status", "ARCHIVED")),
+          Map.of("sku", "After-Sale-Only"))));
+    });
+    assertEquals(List.of(good), JsonUtils.at(service.lookup(Map.of("sku", "after-sale-only")), "variants"));
+  }
+
+  @Test
+  void catalogFindsUnlistedServiceByNameAndOpensOnlyItsOwnVariants() {
+    String id = "gid://shopify/Product/91";
+    var serviceProduct = Map.of("id", id, "title", "After Sale Service", "status", "UNLISTED");
+    var option = Map.of("sku", "After-Sale-Only", "product", serviceProduct);
+    var service = new ShopifyDraftOrders(STORE, (document, variables) -> {
+      String filter = variables.get("query").toString();
+      if (document.contains("query DraftCatalogProducts")) {
+        assertTrue(filter.startsWith("status:active,unlisted AND ("));
+        assertTrue(filter.contains("title:after* AND title:sale*"));
+        return Map.of("products", Map.of("nodes", List.of(serviceProduct, Map.of("status", "DRAFT"),
+            Map.of("status", "ARCHIVED"), Map.of("status", "UNKNOWN"), Map.of())));
+      }
+      assertTrue(document.contains("query DraftCatalogVariants"));
+      assertEquals("product_id:91", filter);
+      return Map.of("productVariants", Map.of("nodes", List.of(option,
+          Map.of("product", Map.of("status", "UNLISTED", "id", "gid://shopify/Product/92")),
+          Map.of("product", Map.of("status", "DRAFT", "id", id)),
+          Map.of("product", Map.of("status", "ARCHIVED", "id", id)))));
+    });
+    assertEquals(List.of(serviceProduct), JsonUtils.at(
+        service.lookup(Map.of("catalog_term", "after sale")), "products"));
+    assertEquals(List.of(option), JsonUtils.at(
+        service.lookup(Map.of("catalog_term", "", "catalog_product", id)), "catalog_variants"));
   }
 
   @Test
@@ -80,7 +122,7 @@ class ShopifyDraftOrdersTest {
         return Map.of("products",Map.of("nodes",List.of(active,Map.of("status","ARCHIVED")),
             "pageInfo",Map.of("hasNextPage",true,"endCursor","next-product")));
       }
-      assertTrue(filter.startsWith("product_status:active AND product_id:8"));
+      assertTrue(filter.startsWith("product_id:8 AND ("));
       assertTrue(filter.contains("sku:KB-1*"));
       assertEquals("cursor",variables.get("after"));
       return Map.of("shop",Map.of("currencyCode","USD"),

@@ -15,6 +15,11 @@ final class ShopifyDraftOrders {
       order { id name displayFinancialStatus }
       """;
   private static final int MAX_EDIT_LINES = 100;
+  // Check the actual parent status on both variant paths. Shopify can return an
+  // empty page for product_status:ACTIVE,UNLISTED even for an active product.
+  private static boolean selectable(Object status) {
+    return "ACTIVE".equals(status) || "UNLISTED".equals(status);
+  }
 
   private final String store;
   private final BiFunction<String, Map<String, Object>, Map<String, Object>> query;
@@ -45,7 +50,7 @@ final class ShopifyDraftOrders {
       throw GatewayException.invalid("邮箱匹配到多个客户，请先在 Shopify 核对客户资料");
     var variants = nodes(data, "productVariants").stream()
         .filter(row -> sku.equalsIgnoreCase(JsonUtils.str(row, "sku"))
-            && "ACTIVE".equals(JsonUtils.at(row, "product.status"))).toList();
+            && selectable(JsonUtils.at(row, "product.status"))).toList();
     if (Boolean.TRUE.equals(JsonUtils.at(data, "productVariants.pageInfo.hasNextPage")))
       throw GatewayException.invalid("SKU 匹配结果过多，请先核对店铺商品");
     return result("customer", customers.isEmpty() ? null : customers.getFirst(),
@@ -58,7 +63,7 @@ final class ShopifyDraftOrders {
     String after = JsonUtils.str(p, "catalog_after");
     Object cursor = after.isBlank() ? null : after;
     if (product.isBlank()) {
-      String filter = "status:active";
+      String filter = "status:active,unlisted";
       if (!term.isBlank())
         filter += " AND (" + matches("title", term) + " OR " + matches("sku", term)
             + " OR " + matches("variant_title", term) + ")";
@@ -71,12 +76,12 @@ final class ShopifyDraftOrders {
           }
           """, JsonUtils.obj("query", filter, "after", cursor));
       return result("products", nodes(data, "products").stream()
-          .filter(row -> "ACTIVE".equals(row.get("status"))).toList(),
+          .filter(row -> selectable(row.get("status"))).toList(),
           "next_cursor", nextCursor(data, "products"));
     }
     if (!product.matches("gid://shopify/Product/[0-9]+"))
       throw GatewayException.invalid("商品编号无效");
-    String filter = "product_status:active AND product_id:" + product.substring(product.lastIndexOf('/') + 1);
+    String filter = "product_id:" + product.substring(product.lastIndexOf('/') + 1);
     if (!term.isBlank()) filter += " AND (" + matches("sku", term) + " OR " + matches("title", term) + ")";
     var data = query.apply("""
         query DraftCatalogVariants($query: String!, $after: String) {
@@ -89,7 +94,7 @@ final class ShopifyDraftOrders {
         """, JsonUtils.obj("query", filter, "after", cursor));
     return result("catalog_variants", nodes(data, "productVariants").stream()
         .filter(row -> product.equals(JsonUtils.at(row, "product.id"))
-            && "ACTIVE".equals(JsonUtils.at(row, "product.status"))).toList(),
+            && selectable(JsonUtils.at(row, "product.status"))).toList(),
         "currency", JsonUtils.at(data, "shop.currencyCode"),
         "next_cursor", nextCursor(data, "productVariants"));
   }
