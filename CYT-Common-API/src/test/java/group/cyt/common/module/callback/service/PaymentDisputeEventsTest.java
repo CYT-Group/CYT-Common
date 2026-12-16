@@ -21,6 +21,29 @@ import org.springframework.mock.web.MockHttpServletRequest;
 
 class PaymentDisputeEventsTest {
   @Test
+  void paymentReadsAreRegisteredInTheVersionedGatewayContract() throws Exception {
+    var registry = new group.cyt.common.module.registry.service.OperationRegistry(mock(GatewayStore.class));
+    for (String provider : List.of("stripe", "paypal")) {
+      for (String action : List.of("closures", "closure_history")) {
+        var op = registry.get(provider + ".disputes." + action);
+        assertTrue(op.readOnly());
+        assertTrue(op.schema().path("properties").has("account"));
+        var params = JsonUtils.obj("account", "fixture", "limit", 20, "cursor", Map.of("after", 12));
+        if (action.equals("closure_history")) {
+          params.put("from", "2026-11-01T00:00:00Z");
+          params.put("to", "2026-11-02T00:00:00Z");
+          params.put("cursor", Map.of("after", provider.equals("stripe") ? "evt_Fixture" : ""));
+        }
+        assertEquals(params, registry.validate(op, params));
+      }
+    }
+    var reference = registry.get("stripe.disputes.order_reference");
+    assertTrue(reference.readOnly());
+    assertEquals("pi_Fixture", registry.validate(reference,
+        Map.of("payment_id", "pi_Fixture", "account", "fixture")).get("payment_id"));
+  }
+
+  @Test
   void stripeSignatureBindsTheOriginalBytesAndRejectsOldDelivery() {
     Instant now = Instant.parse("2026-11-18T02:00:00Z");
     byte[] raw = "{ \"type\" : \"charge.dispute.closed\" }".getBytes(StandardCharsets.UTF_8);
