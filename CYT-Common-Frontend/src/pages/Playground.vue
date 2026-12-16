@@ -112,6 +112,7 @@ const snapshotRejected = computed(() => snapshotCall.value && result.value?.erro
 const executionBlocker = computed(() => {
   if (!selected.value) return '请选择要调试的接口';
   if (selected.value.transport === 'raw_binary') return '原始文件上传需从接入地址发送 PUT 请求';
+  if (selected.value.transport === 'binary_response') return '请从接入地址发送 POST 请求下载原件';
   if (accessFailed.value) return '调用方状态检查失败，请刷新状态';
   if (checkingAccess.value) return '正在检查授权、API Key 和上游配置';
   if (selectedCaller.value) return selectedCaller.value.reason;
@@ -126,6 +127,8 @@ const invocationMode = computed(() => {
       tone: 'info' as const,
       detail: '从业务后端发送 PUT 请求，附上原始文件和准确的 Content-Length。',
     };
+  if (selected.value?.transport === 'binary_response')
+    return { label: '文件下载', tone: 'info' as const, detail: '从业务后端发送 JSON 请求，接收原始文件流。' };
   if (accessFailed.value)
     return { label: '待确认', tone: 'info' as const, detail: '刷新状态后查看调用方式。' };
   if (!readiness.value || checkingAccess.value)

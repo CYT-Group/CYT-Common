@@ -137,6 +137,22 @@ public class UpstreamHttp {
     }
   }
 
+  /** Opens a form response without buffering its file content. The caller owns the response. */
+  public Response openForm(String url, Map<String, String> headers, byte[] form, double timeout) {
+    var request = new Request.Builder().url(url).headers(Headers.of(headers))
+        .post(RequestBody.create(form, MediaType.get(headers.get("Content-Type")))).build();
+    var upstream = client.newBuilder()
+        .callTimeout(Duration.ofMillis((long) (Math.max(1, Math.min(120, timeout)) * 1000)))
+        .build();
+    try {
+      return upstream.newCall(request).execute();
+    } catch (InterruptedIOException e) {
+      throw new GatewayException(504, "upstream_timeout", "上游调用超时", true);
+    } catch (IOException e) {
+      throw new GatewayException(502, "upstream_error", "上游连接失败", true);
+    }
+  }
+
   public ResponseData exchange(
       String method,
       String url,

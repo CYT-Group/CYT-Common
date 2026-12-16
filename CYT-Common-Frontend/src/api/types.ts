@@ -47,7 +47,7 @@ export interface CapabilityItem {
 }
 export interface Operation {
   http_method?: 'POST' | 'PUT';
-  transport?: 'json' | 'raw_binary';
+  transport?: 'json' | 'raw_binary' | 'binary_response';
   key: string;
   platform: string;
   path: string;

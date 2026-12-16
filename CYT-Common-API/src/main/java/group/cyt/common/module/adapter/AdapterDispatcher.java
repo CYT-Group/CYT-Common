@@ -106,6 +106,13 @@ public class AdapterDispatcher {
         .invokeCsOrderWriteback(op, params, system);
   }
 
+  public Object downloadShare(OperationDefinition op, Map<String, Object> params, String system,
+      jakarta.servlet.http.HttpServletResponse output) {
+    if (mock(op)) throw GatewayException.config("下载群晖原件需要实际连接");
+    return ((group.cyt.common.module.adapter.nas.NasAdapter) adapter(op, params))
+        .downloadShare(params, system, output);
+  }
+
   public Object upload(
       OperationDefinition op,
       Map<String, Object> params,

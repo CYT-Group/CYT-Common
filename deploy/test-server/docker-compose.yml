@@ -53,6 +53,7 @@ services:
       # ── 测试服行为：模拟上游，空库可初始化演示数据 ──
       # 两个开关都由 .env 决定：切到真上游时 MOCK_ALL=false，调用方沿用 X-System-Id 免密钥时 GATEWAY_DEV_MODE=true
       MOCK_ALL: ${MOCK_ALL:-true}
+      NAS_SHARES_MOCK: ${NAS_SHARES_MOCK:-${MOCK_ALL:-true}}
       GATEWAY_DEV_MODE: ${GATEWAY_DEV_MODE:-false}
       GATEWAY_CS_SHOPIFY_ORDER_WRITEBACK_STORES: ${GATEWAY_CS_SHOPIFY_ORDER_WRITEBACK_STORES:-}
       GATEWAY_CS_SHOPIFY_ORDER_WRITEBACK_KEY_ID: ${GATEWAY_CS_SHOPIFY_ORDER_WRITEBACK_KEY_ID:-}

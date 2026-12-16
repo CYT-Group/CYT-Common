@@ -35,7 +35,13 @@ public record OperationDefinition(
 
   @JsonProperty("transport")
   public String transport() {
-    return rawBinary() ? "raw_binary" : "json";
+    if (rawBinary()) return "raw_binary";
+    return binaryResponse() ? "binary_response" : "json";
+  }
+
+  @com.fasterxml.jackson.annotation.JsonIgnore
+  public boolean binaryResponse() {
+    return tags != null && tags.contains("binary_response");
   }
 
   public boolean readOnly() {

@@ -12,6 +12,7 @@ import group.cyt.common.module.grant.service.*;
 import group.cyt.common.module.registry.model.OperationDefinition;
 import group.cyt.common.module.registry.service.OperationRegistry;
 import jakarta.annotation.PreDestroy;
+import jakarta.servlet.http.HttpServletResponse;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
@@ -54,12 +55,17 @@ public class GatewayExecutor {
       Map<String, Object> params,
       String idempotencyKey,
       String traceId) {
-    return execute(system, key, params, idempotencyKey, traceId, null);
+    return execute(system, key, params, idempotencyKey, traceId, null, null);
   }
 
   public Map<String, Object> executeUpload(
       String system, Map<String, Object> params, BinaryUpload source, String traceId) {
-    return execute(system, "nas.objects.upload", params, null, traceId, source);
+    return execute(system, "nas.objects.upload", params, null, traceId, source, null);
+  }
+
+  public void executeShareDownload(
+      String system, Map<String, Object> params, String traceId, HttpServletResponse output) {
+    execute(system, "nas.shares.download", params, null, traceId, null, output);
   }
 
   public Object simulationReadiness(String key, boolean portalSnapshot) {
@@ -94,7 +100,7 @@ public class GatewayExecutor {
       Map<String, Object> params,
       String idempotencyKey,
       String traceId,
-      BinaryUpload source) {
+      BinaryUpload source, HttpServletResponse download) {
     String trace =
         traceId == null || traceId.isBlank()
             ? UUID.randomUUID().toString().replace("-", "")
@@ -186,6 +192,8 @@ public class GatewayExecutor {
       }
       if (op.rawBinary() && source == null)
         throw GatewayException.invalid("此操作只支持 PUT 原始文件流，不能通过 JSON、批量或管理 JSON 调试调用");
+      if (op.binaryResponse() && download == null)
+        throw GatewayException.invalid("群晖原件下载须通过专用 HTTP 入口调用");
       if (source != null) source.prepare();
       String hash = JsonUtils.sha(JsonUtils.write(JsonUtils.sorted(validated)));
       if (platform.equals("docusign") || (op.tags() != null && op.tags().contains("business")))
@@ -257,7 +265,12 @@ public class GatewayExecutor {
       if (!op.readOnly()) attempts = 1;
       for (int attempt = 0; attempt < attempts; attempt++) {
         try {
-          data = invokeWithTimeout(op, validated, system, source, csOrderWriteback);
+          if (download == null) {
+            data = invokeWithTimeout(op, validated, system, source, csOrderWriteback);
+          } else {
+            download.setHeader("X-Trace-Id", trace);
+            data = adapters.downloadShare(op, validated, system, download);
+          }
           break;
         } catch (GatewayException e) {
           if (!e.retryable || attempt == attempts - 1) throw e;

@@ -230,6 +230,15 @@ public class RegistryController {
                       JsonUtils.obj("description", "配额耗尽")))));
     }
     for (var op : operations) {
+      if (op.binaryResponse()) {
+        var method = JsonUtils.map(JsonUtils.map(paths.get(op.path())).get("post"));
+        method.put("x-cyt-transport", op.transport());
+        var responses = JsonUtils.map(method.get("responses"));
+        responses.put("200", JsonUtils.obj("description", "群晖原始文件流", "content",
+            JsonUtils.obj("application/octet-stream",
+                JsonUtils.obj("schema", JsonUtils.obj("type", "string", "format", "binary")))));
+        responses.put("404", JsonUtils.obj("description", "文件不存在"));
+      }
       if (!op.rawBinary()) continue;
       var item = JsonUtils.map(paths.get(op.path()));
       var upload = JsonUtils.map(item.get("put"));

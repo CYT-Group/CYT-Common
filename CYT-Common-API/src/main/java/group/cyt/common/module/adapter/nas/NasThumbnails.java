@@ -168,7 +168,7 @@ final class NasThumbnails {
     return Math.min(5, remaining);
   }
 
-  private static String kind(String key, String contentType) {
+  static String kind(String key, String contentType) {
     String type = contentType.toLowerCase(Locale.ROOT);
     String extension = key.substring(key.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
     if (type.startsWith("video/") || VIDEOS.contains(extension)) return "video";
@@ -211,7 +211,7 @@ final class NasThumbnails {
         "thumbnail_url", null, "reason", reason, "retryable", retryable, "source_etag", null);
   }
 
-  private static NasThumbnailRenderer.Preview mockPreview(int edge) {
+  static NasThumbnailRenderer.Preview mockPreview(int edge) {
     try {
       return NasThumbnailRenderer.resize(new BufferedImage(48, 32, BufferedImage.TYPE_INT_RGB), edge, 48, 32);
     } catch (IOException | NasThumbnailRenderer.Unavailable e) {

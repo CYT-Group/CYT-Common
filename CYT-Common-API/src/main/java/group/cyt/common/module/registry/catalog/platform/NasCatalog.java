@@ -28,6 +28,9 @@ public final class NasCatalog implements PlatformCatalog {
     catalog.operation(objectsStat());
     catalog.operation(objectsCollect());
     catalog.operation(foldersCreateBatch());
+    catalog.operation(sharesList());
+    catalog.operation(sharesThumbnails());
+    catalog.operation(sharesDownload());
   }
 
   private static PlatformCredentials credentials() {
@@ -102,7 +105,103 @@ public final class NasCatalog implements PlatformCatalog {
                 "",
                 true,
                 "NAS_FILESTATION_{SYSTEM}_THUMBNAILS",
-                false)));
+                false),
+            new PlatformCredentials.Variable(
+                "NAS_FILESTATION_SHARES", "File Station 共享目录配置", false, true,
+                "调用方专属 JSON，包含 endpoint、account、password、shares（目录标识到共享根路径的映射）",
+                "", true, "NAS_FILESTATION_{SYSTEM}_SHARES", false)));
+  }
+
+  private static final String SHARE_ADAPTER =
+      "src/main/java/group/cyt/common/module/adapter/nas/NasShares.java";
+
+  private static BuiltinOperation sharesList() {
+    return operation("nas.shares.list")
+        .summary("实时查询群晖共享目录")
+        .description("实时列出指定共享目录的一层内容，含文件和空目录。传入上一页的 next_offset 继续浏览。")
+        .category("共享目录").order(1).quota("60/min").timeout(15).retries(2).tags("read")
+        .requestExample(object("share", "rd-materials", "path", "产品素材", "offset", 0, "page_size", 50))
+        .params(shareParams(array("share"),
+            "path", object("type", "string", "maxLength", 4096, "default", "",
+                "description", "相对目录路径。空字符串列出授权根目录"),
+            "offset", object("type", "integer", "minimum", 0, "maximum", Integer.MAX_VALUE, "default", 0,
+                "description", "分页偏移，首次传 0"),
+            "page_size", object("type", "integer", "minimum", 1, "maximum", 100, "default", 50)))
+        .response(shareResponse("path", object("type", "string"),
+            "items", object("type", "array", "items", object("type", "object", "properties", object(
+                "name", object("type", "string"), "path", relativePath(),
+                "type", object("type", "string", "enum", array("directory", "file")),
+                "size_bytes", object("type", array("integer", "null")),
+                "last_modified", object("type", array("string", "null"), "format", "date-time")))),
+            "page", object("type", "object", "properties", object(
+                "offset", object("type", "integer"), "total", object("type", "integer"),
+                "has_more", object("type", "boolean"),
+                "next_offset", object("type", array("integer", "null"))))))
+        .review(shareReview("实时读取当前目录并分页返回。", "仅列当前层。", "Object list(", 70))
+        .build();
+  }
+
+  private static BuiltinOperation sharesThumbnails() {
+    return operation("nas.shares.thumbnails")
+        .summary("批量获取群晖共享目录缩略图")
+        .description("按请求顺序批量返回图片缩略图和视频首帧。成功项的 source_version 是参与生成的原件 SHA-256。")
+        .category("共享目录").order(2).quota("60/min").timeout(30).retries(0).tags("read")
+        .requestExample(object("share", "rd-materials",
+            "paths", array("产品素材/图片.png", "产品素材/示例视频.mp4"), "size", 160))
+        .params(shareParams(array("share", "paths"),
+            "paths", object("type", "array", "minItems", 1, "maxItems", 20, "items", relativePath(),
+                "description", "群晖文件相对路径，最多 20 个"),
+            "size", object("type", "integer", "minimum", 64, "maximum", 320, "default", 160,
+                "description", "缩略图长边上限（像素）")))
+        .response(shareResponse("size", object("type", "integer"),
+            "items", object("type", "array", "items", object("type", "object", "properties", object(
+                "path", relativePath(), "status", object("type", "string",
+                    "enum", array("ready", "unsupported", "too_large", "not_found", "forbidden", "failed")),
+                "thumbnail_url", object("type", array("string", "null"), "description", "JPEG data URL"),
+                "source_version", object("type", array("string", "null"), "description", "sha256: 加原件摘要"),
+                "width", object("type", "integer"), "height", object("type", "integer"),
+                "reason", object("type", "string"), "retryable", object("type", "boolean"))))))
+        .review(shareReview("以共享目录原件生成图片缩略图或视频首帧。", "图片最大 12 MiB，视频最大 64 MiB。", "Object thumbnails(", 120))
+        .build();
+  }
+
+  private static BuiltinOperation sharesDownload() {
+    return operation("nas.shares.download")
+        .summary("下载群晖共享目录原件")
+        .description("以 JSON 指定共享目录和文件路径，成功时以附件形式流式返回原始文件。")
+        .category("共享目录").order(3).quota("60/min").timeout(120).retries(0)
+        .tags("read", "binary_response")
+        .requestExample(object("share", "rd-materials", "path", "产品素材/图片.png"))
+        .params(shareParams(array("share", "path"), "path", relativePath()))
+        .response(object("type", "string", "format", "binary", "description", "群晖原始文件流"))
+        .review(shareReview("按同一共享目录标识读取原件。", "单次下载上游时限 120 秒。", "Map<String, Object> download(", 198))
+        .build();
+  }
+
+  private static com.fasterxml.jackson.databind.node.ObjectNode shareParams(
+      com.fasterxml.jackson.databind.JsonNode required, Object... fields) {
+    var properties = object(fields);
+    properties.set("share", object("type", "string", "pattern", "^[a-z][a-z0-9_-]{0,63}$",
+        "description", "Common 为该调用方配置的共享目录标识"));
+    return object("type", "object", "additionalProperties", false, "required", required, "properties", properties);
+  }
+
+  private static com.fasterxml.jackson.databind.node.ObjectNode shareResponse(Object... fields) {
+    var properties = object(fields);
+    properties.set("share", object("type", "string"));
+    return object("type", "object", "properties", properties);
+  }
+
+  private static com.fasterxml.jackson.databind.node.ObjectNode relativePath() {
+    return object("type", "string", "minLength", 1, "maxLength", 4096,
+        "description", "共享目录内的相对文件或目录路径");
+  }
+
+  private static CapabilityReview shareReview(String current, String limit, String anchor, int line) {
+    return new CapabilityReview(SHARE_ADAPTER, current, "RD 可直接通过网关接入。",
+        limit, "recommended", List.of(), CapabilityReview.Depth.ENHANCED,
+        "按调用方的共享目录授权访问群晖原件。", limit, List.of(
+            new CapabilityReview.Evidence(SHARE_ADAPTER, line, anchor)));
   }
 
   private static BuiltinOperation bucketsCreate() {

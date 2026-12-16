@@ -10,6 +10,8 @@ import group.cyt.common.module.auth.service.AuthenticationService;
 import group.cyt.common.module.gateway.service.GatewayExecutor;
 import group.cyt.common.module.registry.service.OperationRegistry;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.util.*;
 import org.springframework.web.bind.annotation.*;
 
@@ -68,6 +70,21 @@ public class IntegrationController {
             contentType,
             settings),
         request.getHeader("X-Trace-Id"));
+  }
+
+  @PostMapping("/integrations/nas/shares/download")
+  public void downloadShare(@RequestBody Map<String, Object> params, HttpServletRequest request,
+      HttpServletResponse response) throws IOException {
+    try {
+      executor.executeShareDownload(authentication.system(request), params, request.getHeader("X-Trace-Id"), response);
+    } catch (GatewayException e) {
+      if (response.isCommitted()) throw new IOException("群晖文件传输中断", e);
+      response.resetBuffer();
+      response.setHeader("Content-Disposition", null);
+      response.setHeader("Content-Length", null);
+      response.setContentType(null);
+      throw e;
+    }
   }
 
   @PostMapping("/integrations/{platform}/{resource}/{action}")

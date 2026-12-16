@@ -293,6 +293,7 @@ public class MockAdapter {
     if (op.platform().equals("nas")) {
       if (key.equals("nas.folders.create_batch")) return NasAdapter.mockCreateFolders(p);
       if (key.equals("nas.objects.thumbnails")) return NasAdapter.mockThumbnails(p);
+      if (key.startsWith("nas.shares.")) return NasAdapter.mockShares(key, p);
       if (action.equals("presign_get"))
         return JsonUtils.obj(
             "items",

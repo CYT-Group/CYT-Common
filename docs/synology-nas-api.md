@@ -61,6 +61,24 @@ curl --fail-with-body --request POST \
 - 请求示例 `{"bucket":"example-empty"}`。
 - `data` 返回 `bucket`、`deleted`。
 
+## 实时浏览 File Station 共享目录
+
+适用于同事通过 DSM 或 SMB 直接维护的共享目录。Common 每次请求都向 File Station 读取当前数据。三个操作都使用调用方专属的共享目录标识和相对路径。
+
+在 Common 中为调用方配置 `NAS_FILESTATION_<SYSTEM>_SHARES`，RD 示例使用 `NAS_FILESTATION_RD_SHARES`。请使用能读取指定目录的专用账号，通过凭据管理填写用户名和密码。
+
+```json
+{"endpoint":"https://dsm-test.example.com","account":"rd-reader","password":"<由凭据管理提供>","shares":{"rd-materials":"/photo/rd-materials"}}
+```
+
+给调用方授权下列操作。测试服连接真实群晖时设置 `NAS_SHARES_MOCK=false`。
+
+- `POST /integrations/nas/shares/list`。传 `{"share":"rd-materials","path":"SKU-001","page_size":50}`。根目录的 `path` 传空字符串，或者省略。读取 `data.items`，其中每项含 `name`、`path`、`type`、`size_bytes` 和 `last_modified`。进入子目录时使用该项的 `path`，继续翻页时使用 `data.page.next_offset` 作为 `offset`。目录和文件均占用分页条数。
+- `POST /integrations/nas/shares/thumbnails`。列表先展示，再传 `{"share":"rd-materials","paths":["SKU-001/主图.png","SKU-001/视频.mp4"],"size":160}`。每批最多 20 个，只请求当前页可见的文件。`status=ready` 时用 `thumbnail_url` 展示 JPEG，`source_version` 是用于生成该缩略图的原件 SHA-256，格式为 `sha256:<hex>`。同名覆盖后重新取图可得到新版本。失败时查看各项 `reason` 与 `retryable`。图片源文件上限 12 MiB，视频上限 64 MiB。超限时可直接下载原件。
+- `POST /integrations/nas/shares/download`。传 `{"share":"rd-materials","path":"SKU-001/主图.png"}`，成功响应是原件字节流并带附件文件名。由业务后端带 API Key 调用。下载上游时限 120 秒。
+
+File Station 账号和 Common 的目录映射都参与访问控制。调用方只能使用其配置中的共享目录标识，路径必须相对于该目录，拒绝空路径段、`.`、`..`、反斜杠、百分号和控制字符。上传、覆盖和删除继续使用原有 DSM 或 SMB 流程。
+
 ## 对象与目录查询
 
 ### 列目录或对象

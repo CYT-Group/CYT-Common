@@ -29,10 +29,25 @@ public class NasAdapter implements PlatformAdapter {
   private final CredentialService credentials;
   private final UpstreamHttp http;
   private final NasThumbnails thumbnails = new NasThumbnails();
+  private final NasShares shares;
 
   public NasAdapter(CredentialService credentials, UpstreamHttp http) {
     this.credentials = credentials;
     this.http = http;
+    this.shares = new NasShares(http, credentials);
+  }
+
+  @Override
+  public void checkSimulationConfiguration(OperationDefinition op, String system) {
+    if (op.key().startsWith("nas.shares.")) shares.checkConfiguration(system);
+  }
+
+  public Object downloadShare(Map<String, Object> params, String system, jakarta.servlet.http.HttpServletResponse output) {
+    return shares.download(params, system, output);
+  }
+
+  public static Object mockShares(String key, Map<String, Object> params) {
+    return NasShares.mock(key, params);
   }
 
   public boolean supports(String platform) {
@@ -41,6 +56,8 @@ public class NasAdapter implements PlatformAdapter {
 
   public Object invoke(OperationDefinition op, Map<String, Object> p, String system) {
     if (op.rawBinary()) throw GatewayException.invalid("此操作需要 PUT 原始文件流");
+    if (op.key().equals("nas.shares.list")) return shares.list(p, system);
+    if (op.key().equals("nas.shares.thumbnails")) return shares.thumbnails(p, system);
     Config cfg = config(p, system);
     String key = op.key().substring(4), bucket = cfg.bucket();
     return switch (key) {

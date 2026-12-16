@@ -86,10 +86,27 @@ final class NasThumbnailRenderer {
       throws IOException, Unavailable, InterruptedException {
     if (!videoContainer(bytes)) throw new Unavailable("unsupported_format");
     Path input = Files.createTempFile("common-nas-video-", ".mp4");
+    try {
+      Files.write(input, bytes);
+      return renderVideo(input, edge, deadline);
+    } finally {
+      remove(input);
+    }
+  }
+
+  static Preview video(Path input, int edge, long deadline)
+      throws IOException, Unavailable, InterruptedException {
+    try (var source = Files.newInputStream(input)) {
+      if (!videoContainer(source.readNBytes(12))) throw new Unavailable("unsupported_format");
+    }
+    return renderVideo(input, edge, deadline);
+  }
+
+  private static Preview renderVideo(Path input, int edge, long deadline)
+      throws IOException, Unavailable, InterruptedException {
     Path output = null;
     Process process = null;
     try {
-      Files.write(input, bytes);
       output = Files.createTempFile("common-nas-preview-", ".jpg");
       String scale = "scale=w=min(" + edge + "\\,iw):h=min(" + edge
           + "\\,ih):force_original_aspect_ratio=decrease:flags=area,setsar=1";
@@ -135,13 +152,12 @@ final class NasThumbnailRenderer {
           remove(partial);
         });
       } else {
-        remove(input);
         remove(output);
       }
     }
   }
 
-  private static void remove(Path file) {
+  static void remove(Path file) {
     if (file == null) return;
     try {
       Files.deleteIfExists(file);
