@@ -72,6 +72,33 @@ public final class WecomCatalog implements PlatformCatalog {
     catalog.operation(checkinDaily());
     catalog.operation(wedriveFileList());
     catalog.operation(wedriveFileDownload());
+    catalog.operation(wedocCreateDoc());
+  }
+
+  private static BuiltinOperation wedocCreateDoc() {
+    String source = "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java";
+    return operation("wecom.wedoc.create_doc")
+        .summary("用门户应用创建企微文档或表格")
+        .description("仅供门户及畅韵云文档服务调用。管理员取自已认证员工的企微 UserID，重试时沿用 request_id。")
+        .quota("60/min").timeout(30).retries(0).idempotent(true).sensitive(true)
+        .category("文档").order(-57)
+        .officialDocs("https://developer.work.weixin.qq.com/document/path/97392")
+        .tags("write", "business", "wedoc", "idempotency_required")
+        .params(object("type", "object", "additionalProperties", false,
+            "properties", object(
+                "doc_name", object("type", "string", "minLength", 1, "maxLength", 200, "description", "文档标题"),
+                "doc_type", object("type", "integer", "enum", array(3, 4), "description", "3 文档，4 表格"),
+                "admin_userid", object("type", "string", "minLength", 1, "maxLength", 128, "description", "当前员工企微 UserID"),
+                "request_id", object("type", "string", "minLength", 1, "maxLength", 128, "description", "本次创建的幂等键")),
+            "required", array("doc_name", "doc_type", "admin_userid", "request_id"),
+            "examples", array(object("doc_name", "项目计划", "doc_type", 3,
+                "admin_userid", "Employee1", "request_id", "cloud-wedoc-1"))))
+        .review(new CapabilityReview(source, "通过门户应用创建企微文档和表格。",
+            "调用方从已登录员工获取管理员身份。", "门户应用需开通文档 API。",
+            "recommended", List.of(), CapabilityReview.Depth.BASIC,
+            "仅允许一个管理员，复用企业微信令牌管理。", "不修改文档分享范围。",
+            List.of(new CapabilityReview.Evidence(source, 1, "private Object createDocument("))))
+        .build();
   }
 
   private static PlatformCredentials credentials() {

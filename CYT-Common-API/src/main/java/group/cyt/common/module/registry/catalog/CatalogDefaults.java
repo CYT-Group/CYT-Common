@@ -28,6 +28,7 @@ final class CatalogDefaults {
     return List.of(
         new Grant("portal", "wecom.users.get", "300/min", "SSO 换用户信息"),
         new Grant("portal", "wecom.users.resolve_code", "120/min", ""),
+        new Grant("portal", "wecom.wedoc.create_doc", "60/min", "畅韵云创建企微文档和表格"),
         new Grant("portal", "wecom.messages.send_markdown", "60/min", "审批/提醒通知"),
         new Grant("portal", "gdrive.files.list", "60/min", ""),
         new Grant("portal", "gdrive.files.get", "60/min", ""),

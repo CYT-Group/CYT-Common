@@ -149,6 +149,7 @@ class PublicCapabilitiesTest {
         "portal.directory.search_users",
         "oa.directory.list",
         "wecom.wedrive.file_list",
+        "wecom.wedoc.create_doc",
         "wecom.wedrive.file_download")) {
       assertNotNull(actual.remove(key), key);
     }

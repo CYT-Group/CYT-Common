@@ -101,6 +101,7 @@ public class CallLogService {
     try {
       boolean privateData = "docusign".equals(platform)
           || "wecom.checkin.get_day_data".equals(operation)
+          || "wecom.wedoc.create_doc".equals(operation)
           || "oa.directory.list".equals(operation)
           || "wecom.directory.list".equals(operation) && Boolean.TRUE.equals(JsonUtils.at(request, "snapshot.include_organization"));
       var fields =

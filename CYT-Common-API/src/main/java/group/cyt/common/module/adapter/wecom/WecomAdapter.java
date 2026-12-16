@@ -112,6 +112,12 @@ public class WecomAdapter implements PlatformAdapter {
   }
 
   public Object invoke(OperationDefinition op, Map<String, Object> p, String system) {
+    if (op.key().equals("wecom.wedoc.create_doc")) {
+      if (!"portal".equals(system) && !"cyt_cloud_tencent_prod".equals(system))
+        throw GatewayException.forbidden("需要门户或畅韵云文档专用身份");
+      // 文档操作使用门户网站的应用授权，调用记录及配额仍归属实际调用方。
+      return createDocument(context(Map.of(), "portal"), p);
+    }
     Context c = context(p, system);
     String key = op.key().substring(6);
     if (key.equals("checkin.get_day_data")) {
@@ -329,6 +335,20 @@ public class WecomAdapter implements PlatformAdapter {
           JsonUtils.obj("schedule_id", p.get("schedule_id"), "attendees", p.get("attendees")),
           false);
     throw GatewayException.config("未知企微操作: " + key);
+  }
+
+  private Object createDocument(Context c, Map<String, Object> p) {
+    String user = JsonUtils.str(p, "admin_userid");
+    String title = JsonUtils.str(p, "doc_name").strip();
+    int type = JsonUtils.integer(p.get("doc_type"), 0);
+    if (user.isBlank() || !user.equals(user.strip()) || title.isEmpty() || (type != 3 && type != 4))
+      throw GatewayException.invalid("企微文档标题、类型或管理员无效");
+    var result = call(c, "POST", "/wedoc/create_doc", Map.of(),
+        JsonUtils.obj("doc_name", title, "doc_type", type, "admin_users", List.of(user)), false, 25);
+    String id = JsonUtils.str(result, "docid"), url = JsonUtils.str(result, "url");
+    if (!"0".equals(JsonUtils.str(result, "errcode")) || id.isBlank() || url.isBlank())
+      throw new GatewayException(502, "upstream_error", "企微未返回有效的文档信息", false);
+    return JsonUtils.obj("errcode", 0, "docid", id, "url", url);
   }
 
   /**
