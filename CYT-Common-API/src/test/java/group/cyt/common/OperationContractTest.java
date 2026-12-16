@@ -39,6 +39,8 @@ class OperationContractTest {
     var normalized = registry.validate(op, params);
     if (key.equals("shopify.orders.get") && !params.containsKey("include_fulfillment_origin"))
       assertEquals(false, normalized.remove("include_fulfillment_origin"));
+    if (key.equals("shopify.orders.list") && !params.containsKey("confirmations_only"))
+      assertEquals(false, normalized.remove("confirmations_only"));
     assertEquals(
         JsonUtils.write(JsonUtils.sorted(item.get("normalized"))),
         JsonUtils.write(JsonUtils.sorted(normalized)),

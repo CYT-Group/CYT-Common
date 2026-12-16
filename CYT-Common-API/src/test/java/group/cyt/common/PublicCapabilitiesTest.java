@@ -86,6 +86,12 @@ class PublicCapabilitiesTest {
                     "items", Map.of("type", "string", "pattern", "^gid://shopify/Order/[1-9][0-9]*$"))),
             normalize(ids, ids));
       }
+      if (key.equals("shopify.orders.list")) {
+        operationSchema = operationSchema.deepCopy();
+        var only = ((ObjectNode) operationSchema.path("properties")).remove("confirmations_only");
+        assertNotNull(only);
+        assertEquals(JsonUtils.tree(Map.of("type", "boolean", "default", false)), normalize(only, only));
+      }
       if (key.equals("shopify.orders.get")) {
         operationSchema = operationSchema.deepCopy();
         var origin = ((ObjectNode) operationSchema.path("properties")).remove("include_fulfillment_origin");
