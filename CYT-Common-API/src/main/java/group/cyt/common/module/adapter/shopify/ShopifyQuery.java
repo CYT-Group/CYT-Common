@@ -30,6 +30,7 @@ query Order($id: ID!, $withOrigin: Boolean! = false, $withArn: Boolean! = true) 
     lineItems(first: 50) { edges { node {
       id title quantity sku
       originalUnitPriceSet { shopMoney { amount currencyCode } }
+      discountAllocations { allocatedAmountSet { shopMoney { amount currencyCode } } }
       variant { title }
     } } pageInfo { hasNextPage hasPreviousPage endCursor } }
     transactionsCount { count precision }
@@ -76,6 +77,7 @@ query Orders($first: Int!, $query: String, $after: String, $sortKey: OrderSortKe
       lineItems(first: 50) { edges { node {
         id title quantity sku
         originalUnitPriceSet { shopMoney { amount currencyCode } }
+        discountAllocations { allocatedAmountSet { shopMoney { amount currencyCode } } }
         variant { title }
       } } pageInfo { hasNextPage hasPreviousPage endCursor } }
       transactions(first: 20) { id kind status gateway processedAt paymentId
@@ -119,6 +121,7 @@ query OrderLines($id: ID!, $after: String!) {
     lineItems(first: 50, after: $after) {
       edges { node { id title quantity sku
         originalUnitPriceSet { shopMoney { amount currencyCode } }
+        discountAllocations { allocatedAmountSet { shopMoney { amount currencyCode } } }
         variant { title }
       } }
       pageInfo { hasNextPage hasPreviousPage endCursor }
