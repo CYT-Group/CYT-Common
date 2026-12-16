@@ -103,6 +103,8 @@ public class CallLogService {
           || "wecom.checkin.get_day_data".equals(operation)
           || "wecom.wedoc.create_doc".equals(operation)
           || "wecom.wedoc.read_content".equals(operation)
+          || "portal.directory.department_leaders".equals(operation)
+          || operation != null && operation.startsWith("wecom.portal_bot.")
           || "oa.directory.list".equals(operation)
           || "wecom.directory.list".equals(operation) && Boolean.TRUE.equals(JsonUtils.at(request, "snapshot.include_organization"));
       var fields =

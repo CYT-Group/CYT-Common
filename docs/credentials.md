@@ -37,6 +37,8 @@
 - Shopify 严格模式以系统对应的店铺为边界。Gmail、Drive 严格模式需要系统专属的 Google OAuth 客户端和对应刷新令牌，GCS 需要专属服务账号凭据。自定义 HTTP 严格模式将 `CUSTOM_VENDOR_TOKEN` 映射为 `CUSTOM_<SYSTEM>_VENDOR_TOKEN`。
 - Secret Manager 的 IAM 约束 Cloud Run 的运行身份。单个 Common 实例可以读取它绑定的各系统密钥，各业务系统之间的边界由 Common 的授权和凭据策略执行。
 
+门户与 OA 共用企业微信会议室应用和企业 ID。若自建 OA 应用已在企微会议室的「可调用接口的应用」中授权，可直接使用该应用。也可在 Common 配置同企业的 WEWORK_MEETING_ROOM_SECRET，供两端共用。企微预约按半小时向外取整，需审批的会议室通过企微审批流程处理。
+
 ## 绑定与上线
 
 1. 先按环境、平台和系统核对现有生产凭据。在 `gateway_secret` 按环境盘点 `name`，给生产服务账号逐项授予所需的 Secret 读取权限。
