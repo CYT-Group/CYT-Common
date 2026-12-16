@@ -539,7 +539,7 @@ public final class ShopifyCatalog implements PlatformCatalog {
                 "reverse", true,
                 "limit", 20))
         .summary("按更新时间增量拉订单列表（含明细/支付流水/客户/地址）")
-        .description("用 query 传 updated_at:>=时间 做增量；翻页用返回的 page_info.endCursor 传 after。")
+        .description("用 query 传 updated_at:>=时间 做增量，翻页用返回的 page_info.endCursor 传 after。可按需仅读取订单 ID 和确认单号。")
         .quota("120/min")
         .retries(3)
         .since("2026-10")
@@ -553,6 +553,9 @@ public final class ShopifyCatalog implements PlatformCatalog {
                 false,
                 "properties",
                 object(
+                    "confirmations_only",
+                    object("type", "boolean", "default", false,
+                        "description", "仅返回 id 和 confirmationNumber，用于回填历史订单确认单号"),
                     "store",
                     object(
                         "anyOf",

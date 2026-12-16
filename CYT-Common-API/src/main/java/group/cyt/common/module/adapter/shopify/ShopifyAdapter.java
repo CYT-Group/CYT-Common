@@ -269,7 +269,10 @@ public class ShopifyAdapter implements PlatformAdapter {
   }
 
   private Map<String, Object> graphql(Client c, String query, Map<String, Object> variables) {
-    var result = request(c, query, variables);
+    return graphqlData(request(c, query, variables));
+  }
+
+  private static Map<String, Object> graphqlData(Map<String, Object> result) {
     if (!JsonUtils.list(result.get("errors")).isEmpty())
       throw new GatewayException(502, "upstream_error", "Shopify GraphQL 调用失败，请核对应用权限与参数", false);
     return JsonUtils.map(result.get("data"));
@@ -319,7 +322,17 @@ public class ShopifyAdapter implements PlatformAdapter {
           "fulfillment_origin_only", true);
     }
     if (Boolean.TRUE.equals(p.get("include_fulfillment_origin"))) variables.put("withOrigin", true);
-    var value = query(c, ORDER, variables).get("order");
+    var response = request(c, ORDER.document(), variables);
+    // The reference number is optional on non-Plus stores. Never accept partial
+    // results or suppress errors for unrelated order or fulfillment fields.
+    var errors = JsonUtils.list(response.get("errors"));
+    if (!errors.isEmpty() && errors.stream().map(JsonUtils::map).allMatch(e ->
+        "ACCESS_DENIED".equals(JsonUtils.at(e, "extensions.code"))
+            && JsonUtils.list(e.get("path")).contains("shopifyPaymentsSet"))) {
+      variables.put("withArn", false);
+      response = request(c, ORDER.document(), variables);
+    }
+    var value = graphqlData(response).get("order");
     return decorateOrderRead(JsonUtils.obj("order", value, "mock", false), c, "orders.get", p);
   }
 
@@ -419,7 +432,7 @@ public class ShopifyAdapter implements PlatformAdapter {
     }
     ShopifyQuery template =
         switch (key) {
-          case "orders.list" -> ORDERS;
+          case "orders.list" -> Boolean.TRUE.equals(p.get("confirmations_only")) ? ORDER_CONFIRMATIONS : ORDERS;
           case "products.list" -> PRODUCTS;
           case "returns.list" -> RETURNS;
           default -> REFUNDS;
@@ -456,7 +469,8 @@ public class ShopifyAdapter implements PlatformAdapter {
     int[] lineBudget = {20};
     for (Object edge : edges) {
       var node = JsonUtils.map(JsonUtils.map(edge).get("node"));
-      if (resource.equals("orders")) items.add(completeOrderLines(c, node, lineBudget));
+      if (template == ORDER_CONFIRMATIONS) items.add(node);
+      else if (resource.equals("orders")) items.add(completeOrderLines(c, node, lineBudget));
       else if (resource.equals("products")) items.add(productListNode(node));
       else if (!resource.equals("refunds")) items.add(node);
       else
@@ -489,6 +503,7 @@ public class ShopifyAdapter implements PlatformAdapter {
     }
     var response = JsonUtils.obj(
         "items", items, "page_info", connection.get("pageInfo"), "store", c.store(), "mock", false);
+    if (template == ORDER_CONFIRMATIONS) response.put("confirmations_only", true);
     if (exactRefundRead) response.put("complete_order_id", expectedOrderId);
     return response;
   }

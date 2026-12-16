@@ -124,6 +124,7 @@ class ShopifyOrderReadContractTest {
     assertEquals(true, JsonUtils.map(captor.getAllValues().getLast().get("variables")).get("withOrigin"));
     String query = captor.getValue().get("query").toString();
     assertTrue(query.contains("location @include(if: $withOrigin)"));
+    assertTrue(query.contains("confirmationNumber"));
     assertTrue(query.contains("fulfillmentLineItems(first: 30) @include(if: $withOrigin)"));
     assertEquals(data.get("fulfillments"), JsonUtils.map(answer.get("order")).get("fulfillments"));
   }
@@ -225,10 +226,49 @@ class ShopifyOrderReadContractTest {
       verify(http).object(anyString(), anyString(), anyMap(), body.capture());
       String document = Objects.toString(body.getValue().get("query"));
       for (String field : List.of("updatedAt", "originalUnitPriceSet", "variant", "id title quantity sku",
-          "hasNextPage", "hasPreviousPage", "endCursor", "shippingAddress", "transactions", "totalRefundedSet"))
+          "hasNextPage", "hasPreviousPage", "endCursor", "shippingAddress", "transactions", "totalRefundedSet",
+          "totalTaxSet", "totalDiscountsSet", "discountCodes", "paymentDetails", "parentTransaction",
+          "acquirerReferenceNumber", "presentmentMoney", "transactionsCount"))
         assertTrue(document.contains(field), field);
       assertFalse(document.contains("mutation"));
     }
+  }
+
+  @Test
+  void orderWithoutPaymentsAccessCanStillReturnItsRefundAndTax() {
+    var http = mock(UpstreamHttp.class);
+    var denied = JsonUtils.obj("errors", List.of(JsonUtils.obj(
+        "path", List.of("order", "transactions", 0, "shopifyPaymentsSet"),
+        "extensions", JsonUtils.obj("code", "ACCESS_DENIED"))));
+    when(http.object(anyString(), anyString(), anyMap(), any()))
+        .thenReturn(denied, response(order(List.of(line(1)), false, "end")));
+    assertEquals(true, diagnostic(get(adapter(http))).get("complete"));
+    var body = ArgumentCaptor.forClass(Map.class);
+    verify(http, times(2)).object(anyString(), anyString(), anyMap(), body.capture());
+    assertEquals(false, JsonUtils.at(body.getValue(), "variables.withArn"));
+  }
+
+  @Test
+  void confirmationsOnlyKeepsPaginationAndDoesNotLoadCustomerOrLineData() {
+    var http = mock(UpstreamHttp.class);
+    var page = JsonUtils.obj("hasNextPage", true, "endCursor", "next");
+    var item = JsonUtils.obj("id", ID, "confirmationNumber", "U48FM07XQ");
+    when(http.object(anyString(), anyString(), anyMap(), any()))
+        .thenReturn(JsonUtils.obj("data", JsonUtils.obj("orders", JsonUtils.obj("edges",
+            List.of(JsonUtils.obj("node", item)), "pageInfo", page))));
+    var request = JsonUtils.obj("store", STORE, "confirmations_only", true, "after", "previous",
+        "limit", 250, "sort_key", "ID", "reverse", true);
+    var result = JsonUtils.map(adapter(http).invoke(operation("orders.list"), request, "fixture"));
+    assertEquals(true, result.get("confirmations_only"));
+    assertEquals(page, result.get("page_info"));
+    assertEquals(STORE, result.get("store"));
+    assertEquals(List.of(item), result.get("items"));
+    var body = ArgumentCaptor.forClass(Map.class);
+    verify(http).object(eq("POST"), contains(STORE), anyMap(), body.capture());
+    String document = body.getValue().get("query").toString();
+    assertTrue(document.contains("id confirmationNumber"));
+    assertFalse(document.contains("customer") || document.contains("lineItems") || document.contains("transactions"));
+    assertEquals("previous", JsonUtils.at(body.getValue(), "variables.after"));
   }
 
   @Test
@@ -249,6 +289,7 @@ class ShopifyOrderReadContractTest {
     var body = ArgumentCaptor.forClass(Map.class);
     verify(http, times(2)).object(eq("POST"), contains(STORE), anyMap(), body.capture());
     assertEquals(JsonUtils.obj("id", ID, "after", "line-1"), body.getAllValues().get(1).get("variables"));
+    assertTrue(body.getAllValues().getFirst().get("query").toString().contains("confirmationNumber"));
     for (Map request : body.getAllValues()) {
       String document = Objects.toString(request.get("query"));
       assertTrue(document.contains("id title quantity sku"));

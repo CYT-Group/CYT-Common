@@ -5,12 +5,17 @@ enum ShopifyQuery {
   ORDER(
 """
 
-query Order($id: ID!, $withOrigin: Boolean! = false) {
+query Order($id: ID!, $withOrigin: Boolean! = false, $withArn: Boolean! = true) {
   order(id: $id) {
-    id name createdAt updatedAt note tags email
+    id name confirmationNumber createdAt updatedAt note tags email
     displayFinancialStatus displayFulfillmentStatus cancelReason cancelledAt
-    totalPriceSet { shopMoney { amount currencyCode } }
-    totalShippingPriceSet { shopMoney { amount currencyCode } }
+    discountCodes taxesIncluded
+    subtotalPriceSet { presentmentMoney { amount currencyCode } }
+    totalTipReceivedSet { presentmentMoney { amount currencyCode } }
+    totalPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+    totalDiscountsSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+    totalTaxSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+    totalShippingPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
     totalReceivedSet { presentmentMoney { amount currencyCode } }
     totalRefundedSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
     customer { id displayName email }
@@ -27,8 +32,27 @@ query Order($id: ID!, $withOrigin: Boolean! = false) {
       originalUnitPriceSet { shopMoney { amount currencyCode } }
       variant { title }
     } } pageInfo { hasNextPage hasPreviousPage endCursor } }
-    transactions(first: 20) { id kind status gateway processedAt paymentId
-      amountSet { shopMoney { amount currencyCode } } }
+    transactionsCount { count precision }
+    transactions(first: 250) {
+      id kind status gateway formattedGateway createdAt processedAt paymentId
+      parentTransaction { id }
+      paymentDetails { ... on CardPaymentDetails { company number wallet paymentMethodName } }
+      shopifyPaymentsSet @include(if: $withArn) { refundSet { acquirerReferenceNumber } }
+      amountSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+    }
+    refunds {
+      id createdAt
+      transactions(first: 20) { nodes { id } pageInfo { hasNextPage } }
+    }
+  }
+}
+"""),
+  ORDER_CONFIRMATIONS(
+"""
+query OrderConfirmations($first: Int!, $query: String, $after: String, $sortKey: OrderSortKeys, $reverse: Boolean) {
+  orders(first: $first, query: $query, after: $after, sortKey: $sortKey, reverse: $reverse) {
+    edges { node { id confirmationNumber } }
+    pageInfo { hasNextPage endCursor }
   }
 }
 """),
@@ -38,9 +62,11 @@ query Order($id: ID!, $withOrigin: Boolean! = false) {
 query Orders($first: Int!, $query: String, $after: String, $sortKey: OrderSortKeys, $reverse: Boolean) {
   orders(first: $first, query: $query, after: $after, sortKey: $sortKey, reverse: $reverse) {
     edges { node {
-      id name createdAt updatedAt note tags email
+      id name confirmationNumber createdAt updatedAt note tags email
       displayFinancialStatus displayFulfillmentStatus
-      cancelReason cancelledAt
+      cancelReason cancelledAt discountCodes taxesIncluded
+      totalDiscountsSet { shopMoney { amount currencyCode } }
+      totalTaxSet { shopMoney { amount currencyCode } }
       totalPriceSet { shopMoney { amount currencyCode } }
       totalShippingPriceSet { shopMoney { amount currencyCode } }
       totalRefundedSet { shopMoney { amount currencyCode } }
