@@ -50,7 +50,7 @@ public class DirectoryRefreshController {
   public Object refresh(HttpServletRequest request) {
     String system = refreshSystem(request);
     return executor.execute(
-        system, "wecom.directory.list", Map.of(), null, request.getHeader("X-Trace-Id"));
+        system, "wecom.directory.list", Map.of("include_department_leaders", true), null, request.getHeader("X-Trace-Id"));
   }
 
   @PostMapping("/integrations/internal/wecom/directory-search-refresh")

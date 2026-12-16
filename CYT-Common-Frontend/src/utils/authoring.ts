@@ -112,6 +112,24 @@ export interface CatalogOperation extends Operation {
   upstreamPath?: string;
 }
 
+export function matchesCatalogQuery(
+  operation: Pick<Operation, 'key' | 'path' | 'summary' | 'description' | 'category'>,
+  query: string,
+  platformName = '',
+): boolean {
+  return [
+    operation.key,
+    operation.summary,
+    operation.description,
+    operation.category,
+    platformName,
+    operation.path,
+  ]
+    .join(' ')
+    .toLowerCase()
+    .includes(query.trim().toLowerCase());
+}
+
 export function buildCatalog(
   operations: Operation[],
   custom: CustomApi[],

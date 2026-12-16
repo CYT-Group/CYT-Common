@@ -405,7 +405,10 @@ public class WecomApprovalService {
             throw GatewayException.invalid("apply_data 包含重复控件");
         }
       }
-      var data = ApprovalFormCodec.encode(template, values, aliases);
+      var vacationConfig = new HashMap<String, List<Object>>();
+      var data = ApprovalFormCodec.encode(template, values, aliases,
+          () -> vacationConfig.computeIfAbsent("lists", key -> JsonUtils.list(
+              post("/oa/vacation/getcorpconf", Map.of(), system, mock).get(key))));
       String applicant = JsonUtils.str(p, "applicant");
       if (applicant.isBlank()) throw GatewayException.invalid("需要申请人 applicant（成员 userid）");
       var body =

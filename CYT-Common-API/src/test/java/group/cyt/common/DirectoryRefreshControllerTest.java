@@ -30,7 +30,8 @@ class DirectoryRefreshControllerTest {
     when(auth.system(any())).thenReturn("oa", "cs", "oa");
     when(credentials.raw("PORTAL_DIRECTORY_REFRESH_TOKEN_OA")).thenReturn("refresh-oa");
     when(credentials.raw("PORTAL_DIRECTORY_REFRESH_TOKEN_CS")).thenReturn("");
-    when(executor.execute("oa", "wecom.directory.list", Map.of(), null, "sync-test"))
+    var refreshParams = Map.<String, Object>of("include_department_leaders", true);
+    when(executor.execute("oa", "wecom.directory.list", refreshParams, null, "sync-test"))
         .thenReturn(Map.of("ok", true));
     var mvc = MockMvcBuilders.standaloneSetup(
             new DirectoryRefreshController(settings, auth, credentials, executor,
@@ -48,7 +49,7 @@ class DirectoryRefreshControllerTest {
             .header("X-Trace-Id", "sync-test").contentType("application/json")
             .content("{\"snapshot\":{}}"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.ok").value(true));
-    verify(executor).execute("oa", "wecom.directory.list", Map.of(), null, "sync-test");
+    verify(executor).execute("oa", "wecom.directory.list", refreshParams, null, "sync-test");
   }
 
   @Test

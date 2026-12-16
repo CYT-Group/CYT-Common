@@ -69,7 +69,11 @@ class PublicCapabilitiesTest {
       }
       if (key.equals("wecom.directory.list")) {
         operationSchema = operationSchema.deepCopy();
-        assertNotNull(((ObjectNode) operationSchema.path("properties")).remove("snapshot"));
+        var properties = (ObjectNode) operationSchema.path("properties");
+        assertNotNull(properties.remove("snapshot"));
+        var leaderFlag = properties.remove("include_department_leaders");
+        assertNotNull(leaderFlag);
+        assertEquals("boolean", leaderFlag.path("type").asText());
       }
       if (key.equals("shopify.refunds.list")) {
         // The Java gateway also accepts batches of Shopify order IDs for CS reconciliation.
@@ -154,6 +158,7 @@ class PublicCapabilitiesTest {
         "wecom.checkin.get_day_data",
         "portal.directory.search_users",
         "oa.directory.list",
+        "portal.directory.department_leaders",
         "wecom.wedrive.file_list",
         "wecom.wedoc.create_doc",
         "wecom.wedoc.read_content",

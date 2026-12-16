@@ -46,13 +46,23 @@ const result = ref<Awaited<ReturnType<typeof api.simulateForPlayground>>>();
 const active = ref('parameters');
 const idempotency = ref('');
 const selected = computed(() => data.value?.operations.find((o) => o.key === operation.value));
+const portalSnapshot = computed(() => {
+  if (selected.value?.key !== 'wecom.directory.list') return false;
+  try {
+    const snapshot = JSON.parse(params.value)?.snapshot;
+    return !!snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot);
+  } catch {
+    return false;
+  }
+});
 const readinessRequest = useRequest(async () => {
   const key = operation.value;
-  return { key, ...(await api.simulationReadiness(key)) };
+  const snapshot = portalSnapshot.value;
+  return { key, snapshot, ...(await api.simulationReadiness(key, snapshot)) };
 });
 const readiness = computed(() => {
   const response = readinessRequest.data.value;
-  return response?.key === selected.value?.key ? response : undefined;
+  return response?.key === selected.value?.key && response?.snapshot === portalSnapshot.value ? response : undefined;
 });
 const accessFailed = computed(() => accessError.value || readinessRequest.error.value);
 const checkingAccess = computed(
@@ -90,13 +100,15 @@ const callerOptions = computed(() =>
 );
 const callerGroups = computed(() =>
   [
-    { label: '可执行', callers: callerOptions.value.filter((caller) => !caller.reason) },
-    { label: '不可执行', callers: callerOptions.value.filter((caller) => caller.reason) },
+    { label: '网关预检通过', callers: callerOptions.value.filter((caller) => !caller.reason) },
+    { label: '网关预检未通过', callers: callerOptions.value.filter((caller) => caller.reason) },
   ].filter((group) => group.callers.length),
 );
 const selectedCaller = computed(() =>
   callerOptions.value.find((caller) => caller.key === system.value),
 );
+const snapshotCall = computed(() => readiness.value?.snapshot_callers?.includes(system.value) ?? false);
+const snapshotRejected = computed(() => snapshotCall.value && result.value?.error?.type === 'forbidden');
 const executionBlocker = computed(() => {
   if (!selected.value) return '请选择要调试的接口';
   if (selected.value.transport === 'raw_binary') return '原始文件上传需从接入地址发送 PUT 请求';
@@ -118,6 +130,12 @@ const invocationMode = computed(() => {
     return { label: '待确认', tone: 'info' as const, detail: '刷新状态后查看调用方式。' };
   if (!readiness.value || checkingAccess.value)
     return { label: '待检查', tone: 'info' as const, detail: '正在确认接口的调用方式和前置条件。' };
+  if (snapshotCall.value)
+    return {
+      label: '门户快照',
+      tone: 'info' as const,
+      detail: 'OA 会按调用方系统标识和所选部门校验通讯录可见范围。',
+    };
   if (readiness.value.mock)
     return {
       label: '模拟调用',
@@ -149,6 +167,8 @@ watch(system, () => {
 });
 watch(params, () => {
   paramsError.value = '';
+  result.value = undefined;
+  if (active.value === 'result') active.value = 'parameters';
 });
 
 function refreshAccess() {
@@ -169,8 +189,8 @@ function reset() {
   paramsError.value = '';
   active.value = 'parameters';
 }
-watch(selected, (target) => {
-  reset();
+watch(selected, reset);
+watch([selected, portalSnapshot], ([target]) => {
   if (target) void readinessRequest.load();
 });
 onMounted(async () => {
@@ -187,11 +207,12 @@ onUnmounted(() => window.removeEventListener('focus', refreshAccess));
 async function execute() {
   const target = selected.value;
   const caller = system.value;
+  const requestParams = params.value;
   const requestId = idempotency.value || undefined;
   if (!target || executionBlocker.value || busy.value) return;
   let body: unknown;
   try {
-    body = JSON.parse(params.value);
+    body = JSON.parse(requestParams);
     if (!body || Array.isArray(body) || typeof body !== 'object') throw new Error();
   } catch {
     active.value = 'parameters';
@@ -207,7 +228,7 @@ async function execute() {
       ))
     )
       return;
-    if (executionBlocker.value || selected.value !== target || system.value !== caller) return;
+    if (executionBlocker.value || selected.value !== target || system.value !== caller || params.value !== requestParams) return;
     return api.simulateForPlayground({
       system: caller,
       operation: target.key,
@@ -215,7 +236,7 @@ async function execute() {
       idempotency_key: requestId,
     });
   });
-  if (response && selected.value === target && system.value === caller) {
+  if (response && selected.value === target && system.value === caller && params.value === requestParams) {
     result.value = response;
     active.value = 'result';
     if (['not_configured', 'forbidden'].includes(response.error?.type || '')) refreshAccess();
@@ -269,14 +290,14 @@ async function execute() {
                       v-for="caller in group.callers"
                       :key="caller.key"
                       :value="caller.key"
-                      :label="caller.display_name"
+                      :label="`${caller.display_name} · ${caller.key}`"
                       :disabled="checkingAccess || Boolean(caller.reason)"
                     >
                       <div
                         class="playground-caller-option"
                         :title="caller.reason || caller.display_name"
                       >
-                        <span class="playground-caller-name">{{ caller.display_name }}</span>
+                        <span class="playground-caller-name">{{ caller.display_name }} · {{ caller.key }}</span>
                         <span v-if="caller.labels.length" class="playground-caller-badges">
                           <span
                             v-for="label in caller.labels"
@@ -290,14 +311,20 @@ async function execute() {
                     </el-option>
                   </el-option-group>
                 </el-select>
-                <div class="playground-access" :class="{ 'is-ready': !executionBlocker }">
+                <div class="playground-access" :class="{ 'is-ready': !executionBlocker && !snapshotRejected }">
                   <div class="playground-access-status">
                     <el-icon aria-hidden="true">
-                      <InfoFilled v-if="executionBlocker" />
+                      <InfoFilled v-if="executionBlocker || snapshotRejected" />
                       <CircleCheck v-else />
                     </el-icon>
                     <span id="playground-access-status" role="status">
-                      {{ executionBlocker || '可执行 · 授权和配置检查通过' }}
+                      {{
+                        executionBlocker || (snapshotRejected
+                          ? '上次通讯录查询被拒绝，请核对调用方标识和部门范围'
+                          : snapshotCall
+                            ? '网关预检通过 · OA 在执行时校验部门可见范围'
+                            : '可执行 · 授权和配置检查通过')
+                      }}
                     </span>
                   </div>
                   <div class="playground-access-actions">

@@ -12,6 +12,7 @@ import {
   templateParameters,
   buildCatalog,
   gatewayPath,
+  matchesCatalogQuery,
 } from '../src/utils/authoring.ts';
 
 test('editing parameter definitions preserves false, zero and existing metadata', () => {
@@ -138,6 +139,24 @@ test('draft custom APIs document the configured response shape', () => {
   const [wrapped] = buildCatalog([], [row], []);
   assert.deepEqual(direct.response_schema, businessResponse);
   assert.deepEqual(wrapped.response_schema.properties.data, businessResponse);
+});
+
+test('catalog search matches gateway path fragments as well as operation identifiers', () => {
+  const operation = {
+    key: 'wecom.directory.list',
+    path: '/integrations/wecom/directory/list',
+    summary: '拉取企微通讯录',
+    description: '返回通讯录成员',
+    category: '通讯录',
+  };
+  for (const query of [
+    '/directory/list',
+    ' /INTEGRATIONS/WECOM/DIRECTORY/LIST ',
+    'wecom.directory.list',
+  ]) {
+    assert.equal(matchesCatalogQuery(operation, query, '企业微信'), true, query);
+  }
+  assert.equal(matchesCatalogQuery(operation, '/directory/get'), false);
 });
 
 const thousandPlatforms = buildPlatformDirectory(

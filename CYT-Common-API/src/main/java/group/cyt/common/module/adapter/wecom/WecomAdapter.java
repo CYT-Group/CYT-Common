@@ -876,23 +876,16 @@ public class WecomAdapter implements PlatformAdapter {
       names.put(id, JsonUtils.str(d, "name"));
       paths.put(id, departmentPath(id, byId, new HashSet<>()));
     }
-    List<Object> deptViews =
-        rawDepartments.stream()
-            .map(
-                d ->
-                    (Object)
-                        JsonUtils.obj(
-                            "id",
-                            d.get("id"),
-                            "name",
-                            d.get("name"),
-                            "parent_id",
-                            d.get("parentid"),
-                            "path",
-                            paths.get(JsonUtils.integer(d.get("id"), 0)),
-                            "order",
-                            d.getOrDefault("order", 0)))
-            .toList();
+    Map<Integer, List<String>> leaders = snapshot
+        ? departmentLeaders(c, byId, JsonUtils.bool(p.get("include_department_leaders")))
+        : Map.of();
+    List<Object> deptViews = rawDepartments.stream().map(d -> {
+      int id = JsonUtils.integer(d.get("id"), 0);
+      var department = JsonUtils.obj("id", d.get("id"), "name", d.get("name"), "parent_id", d.get("parentid"),
+          "path", paths.get(id), "order", d.getOrDefault("order", 0));
+      if (leaders.containsKey(id)) department.put("leader_userids", leaders.get(id));
+      return (Object) department;
+    }).toList();
     Set<Integer> wanted = new LinkedHashSet<>();
     for (Object id : JsonUtils.list(p.get("department_ids"))) wanted.add(JsonUtils.integer(id, 0));
     List<Object> missingPaths = new ArrayList<>(), resolved = new ArrayList<>();
@@ -1021,9 +1014,39 @@ public class WecomAdapter implements PlatformAdapter {
           && missing.isEmpty() && missingPaths.isEmpty() && users.keySet().equals(requestedIds);
       result.put("completeness", JsonUtils.obj("departments", !deptViews.isEmpty() && byId.size() == deptViews.size(),
           "users", complete, "requested_users", requestedIds.size(), "returned_users", views.size(),
-          "failed_userids", failed));
+          "failed_userids", failed, "department_leaders", leaders.size() == byId.size()));
     }
     return result;
+  }
+
+  private Map<Integer, List<String>> departmentLeaders(Context c, Map<Integer, Map<String, Object>> departments,
+      boolean fetchMissing) {
+    Map<Integer, List<String>> known = new HashMap<>();
+    departments.forEach((id, row) -> {
+      var userids = leaderUserids(row.get("department_leader"));
+      if (userids != null) known.put(id, userids);
+    });
+    if (!fetchMissing) return known;
+
+    var missing = departments.keySet().stream().filter(id -> !known.containsKey(id)).toList();
+    readDirectoryBatch(missing, memberSearchPool, id -> {
+      try {
+        var detail = JsonUtils.map(memberSearchGet(c, "/department/get", Map.of("id", id), 10).get("department"));
+        return JsonUtils.integer(detail.get("id"), 0) == id ? leaderUserids(detail.get("department_leader")) : null;
+      } catch (GatewayException error) {
+        // 缺少权限或上游异常时保持未知，OA 继续保留上一份负责人名单。
+        return null;
+      }
+    }).forEach((id, userids) -> {
+      if (userids != null) known.put(id, userids);
+    });
+    return known;
+  }
+
+  private static List<String> leaderUserids(Object value) {
+    if (!(value instanceof List<?> userids) || userids.stream().anyMatch(
+        userid -> !(userid instanceof String id) || id.isBlank() || id.length() > 128)) return null;
+    return userids.stream().map(String.class::cast).distinct().toList();
   }
 
   private static List<Object> directoryRows(Object value, boolean expectArray) {
