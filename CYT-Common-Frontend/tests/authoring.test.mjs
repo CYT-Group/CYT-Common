@@ -124,6 +124,22 @@ test('内置 OA 在对外能力下关联组织通讯录，无需可编辑的 HTT
   assert.equal(operation.configId, undefined);
 });
 
+test('draft custom APIs document the configured response shape', () => {
+  const businessResponse = { type: 'object', properties: { items: { type: 'array' } } };
+  const row = {
+    id: 1,
+    key: 'cs.rma.list',
+    method: 'POST',
+    params_schema_json: '[]',
+    response_schema_json: JSON.stringify(businessResponse),
+    enabled: false,
+  };
+  const [direct] = buildCatalog([], [{ ...row, unwrap_response: true }], []);
+  const [wrapped] = buildCatalog([], [row], []);
+  assert.deepEqual(direct.response_schema, businessResponse);
+  assert.deepEqual(wrapped.response_schema.properties.data, businessResponse);
+});
+
 const thousandPlatforms = buildPlatformDirectory(
   [],
   Array.from({ length: 1000 }, (_, index) => {
