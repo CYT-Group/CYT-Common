@@ -159,7 +159,7 @@ const data = await gateway.call("docusign.templates.list", { page_size: 1 });
 
 ## 门户企微文档
 
-畅韵云后端用 `portal` 或正式文档专用身份 `cyt_cloud_tencent_prod` 的服务端 API Key 调用 `POST /integrations/wecom/wedoc/create-doc`。迁移 `V20261214_002` 仅给已有的正式文档身份增加 `wecom.wedoc.create_doc`。两种调用均由 Common 使用门户的企微应用授权，不向调用方返回企微应用密钥或令牌。门户网站应用需在企业微信管理后台的文档 API 可调用应用名单中，员工需在应用可见范围内。
+畅韵云后端用 `portal` 或正式文档专用身份 `cyt_cloud_tencent_prod` 的服务端 API Key 调用 `POST /integrations/wecom/wedoc/create-doc`。迁移 `V20261216_002` 仅给已有的正式文档身份增加 `wecom.wedoc.create_doc`。两种调用均由 Common 使用门户的企微应用授权，不向调用方返回企微应用密钥或令牌。门户网站应用需在企业微信管理后台的文档 API 可调用应用名单中，员工需在应用可见范围内。
 
 ```json
 {"doc_type":3,"doc_name":"项目计划","admin_userid":"Employee1","request_id":"cloud-wedoc-31-0123456789abcdef0123456789abcdef"}
@@ -167,11 +167,11 @@ const data = await gateway.call("docusign.templates.list", { page_size: 1 });
 
 `doc_type` 为 3（文档）或 4（表格）。管理员来自 Cloud 服务端已登录员工的企微 UserID。返回 `data.errcode`、`data.docid`、`data.url`。重复提交沿用同一 `request_id`。收到 409 时先核实上游创建结果，避免重复建档。接口不调整公开分享规则，不代替浏览器登录。
 
-迁移 `V20261214_001` 为已有的 portal 系统增加精确授权，保留现有同名策略。模拟模式不会创建真实文档，Cloud 拒绝保存模拟结果。
+迁移 `V20261216_001` 为已有的 portal 系统增加精确授权，保留现有同名策略。模拟模式不会创建真实文档，Cloud 拒绝保存模拟结果。
 
 ### 读取已获授权的文档内容
 
-畅韵云在员工明确开启同步后调用 `POST /integrations/wecom/wedoc/read-content`。迁移 `V20261214_003` 为已存在的 `portal` 和 `cyt_cloud_tencent_prod` 增加 `wecom.wedoc.read_content`，保留现有同名授权。使用服务端 API Key，禁止传入幂等键。调用方须根据已登录账号确定员工身份并校验本地文件权限。
+畅韵云在员工明确开启同步后调用 `POST /integrations/wecom/wedoc/read-content`。迁移 `V20261216_003` 为已存在的 `portal` 和 `cyt_cloud_tencent_prod` 增加 `wecom.wedoc.read_content`，保留现有同名授权。使用服务端 API Key，禁止传入幂等键。调用方须根据已登录账号确定员工身份并校验本地文件权限。
 
 ```json
 {"part":"range","docid":"exampleDoc","userid":"Employee1","sheet_id":"s1","range":"A1:C30"}

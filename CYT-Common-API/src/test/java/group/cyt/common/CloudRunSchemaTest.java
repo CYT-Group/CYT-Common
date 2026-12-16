@@ -33,6 +33,27 @@ class CloudRunSchemaTest {
           setup.execute("CREATE TABLE cyt_portal.gateway_environment (sentinel TEXT)");
           setup.execute("INSERT INTO cyt_portal.gateway_environment VALUES ('portal')");
         }
+        // Upgrade a database at the last published migration with explicit access policies.
+        var previous = Flyway.configure()
+            .dataSource(jdbcUrl, user, password)
+            .locations("classpath:db/migration", "filesystem:../deploy/gcp/flyway")
+            .defaultSchema("cyt_common")
+            .schemas("cyt_common")
+            .target("20261215.001")
+            .load();
+        assertTrue(previous.migrate().migrationsExecuted > 0);
+        try (var existing = DriverManager.getConnection(jdbcUrl, user, password);
+            var setup = existing.createStatement()) {
+          setup.execute("""
+              INSERT INTO cyt_common.gateway_system (key, display_name)
+              VALUES ('oa', 'OA'), ('portal', 'Portal'), ('cyt_cloud_tencent_prod', 'Cloud')
+              ON CONFLICT (key) DO NOTHING
+              """);
+          setup.execute("""
+              INSERT INTO cyt_common.gateway_grant (system, operation_pattern, effect)
+              VALUES ('portal', 'wecom.wedoc.read_content', 'deny')
+              """);
+        }
         var flyway = Flyway.configure()
             .dataSource(jdbcUrl, user, password)
             .locations("classpath:db/migration", "filesystem:../deploy/gcp/flyway")
@@ -56,6 +77,21 @@ class CloudRunSchemaTest {
             assertTrue(rows.next());
             assertEquals("cyt_common", rows.getString(1));
             assertTrue(rows.getBoolean(2));
+          }
+          try (var rows = verify.executeQuery("""
+              SELECT COUNT(*),
+                  COUNT(*) FILTER (WHERE system='portal' AND operation_pattern='wecom.wedoc.read_content'
+                      AND effect='deny')
+              FROM gateway_grant
+              WHERE (system IN ('oa','portal') AND operation_pattern IN
+                  ('wecom.portal_bot.rooms_list','wecom.portal_bot.room_bookings',
+                   'wecom.portal_bot.room_book','wecom.portal_bot.room_cancel'))
+                 OR (system IN ('portal','cyt_cloud_tencent_prod') AND operation_pattern IN
+                  ('wecom.wedoc.create_doc','wecom.wedoc.read_content'))
+              """)) {
+            assertTrue(rows.next());
+            assertEquals(12, rows.getInt(1));
+            assertEquals(1, rows.getInt(2));
           }
           try (var rows = verify.executeQuery("SELECT sentinel FROM cyt_portal.gateway_environment")) {
             assertTrue(rows.next());
