@@ -45,6 +45,32 @@ class WecomDocumentTest {
     verify(http, times(2)).object(eq("GET"), anyString(), anyMap(), isNull());
   }
 
+  @Test void checksMemberOnEachPageAndDoesNotExposeOtherMembers() {
+    var op = registry.get("wecom.wedoc.read_content");
+    var req = registry.validate(op, Map.of("userid", "A", "docid", "doc1", "part", "range",
+        "sheet_id", "abc", "range", "A1:C2"));
+    assertTrue(op.sensitive());
+    assertEquals(403, assertThrows(GatewayException.class, () -> adapter.invoke(op, req, "oa")).status);
+    when(credentials.resolve(anyString(), eq("portal"))).thenReturn("");
+    when(credentials.resolve("WEWORK_APP_PORTAL_SECRET", "portal")).thenReturn("portal-secret");
+    when(credentials.resolve("WEWORK_APP_PORTAL_CORP_ID", "portal")).thenReturn("corp");
+    when(http.object(eq("GET"), contains("corpsecret=portal-secret"), anyMap(), isNull()))
+        .thenReturn(JsonUtils.obj("errcode", 0, "access_token", "fixture"));
+    var readers = List.of(Map.of("userid","A","auth",1),Map.of("userid","B","auth",7));
+    when(http.json(eq("POST"), contains("/wedoc/doc_get_auth?"), anyMap(), eq(Map.of("docid","doc1")), anyDouble()))
+        .thenReturn(Map.of("errcode",0,"doc_member_list",readers))
+        .thenReturn(Map.of("errcode",0,"doc_member_list",readers,"secure_setting",Map.of("enable_readonly_copy",true)))
+        .thenReturn(Map.of("errcode",0,"doc_member_list",List.of()));
+    var range = Map.of("docid","doc1","sheet_id","abc","range","A1:C2");
+    when(http.json(eq("POST"), contains("/wedoc/spreadsheet/get_sheet_range_data?"), anyMap(), eq(range), anyDouble()))
+        .thenReturn(Map.of("errcode",0,"grid_data",List.of("sample"),"other","private"));
+    assertEquals(Map.of("allowed",false),adapter.invoke(op,req,"portal"));
+    assertEquals(Map.of("allowed",true,"errcode",0,"grid_data",List.of("sample")),
+        adapter.invoke(op,req,"cyt_cloud_tencent_prod"));
+    assertEquals(Map.of("allowed",false),adapter.invoke(op,req,"portal"));
+    verify(http,times(1)).json(eq("POST"),contains("/get_sheet_range_data?"),anyMap(),any(),anyDouble());
+  }
+
   @Test void rejectsOtherCallersAndArbitraryPayloads() {
     var op = registry.get("wecom.wedoc.create_doc");
     var request = JsonUtils.obj("doc_type", 3, "doc_name", "计划", "admin_userid", "user", "request_id", "one");

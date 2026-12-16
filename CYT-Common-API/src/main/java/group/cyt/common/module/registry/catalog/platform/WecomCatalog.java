@@ -73,6 +73,33 @@ public final class WecomCatalog implements PlatformCatalog {
     catalog.operation(wedriveFileList());
     catalog.operation(wedriveFileDownload());
     catalog.operation(wedocCreateDoc());
+    catalog.operation(wedocReadContent());
+  }
+
+  private static BuiltinOperation wedocReadContent() {
+    String source = "src/main/java/group/cyt/common/module/adapter/wecom/WecomAdapter.java";
+    return operation("wecom.wedoc.read_content")
+        .summary("按员工的企微文档权限读取正文或表格")
+        .description("仅供门户及畅韵云文档服务在用户选择同步时调用。每次读取先校验指定成员的复制权限。")
+        .quota("120/min").timeout(30).retries(0).sensitive(true)
+        .category("文档").order(-56)
+        .officialDocs("https://developer.work.weixin.qq.com/document/path/97392")
+        .tags("read", "business", "wedoc")
+        .params(object("type", "object", "additionalProperties", false,
+            "properties", object(
+                "userid", object("type", "string", "minLength", 1, "maxLength", 128, "description", "当前员工企微 UserID"),
+                "docid", object("type", "string", "minLength", 1, "maxLength", 191, "description", "企微文档 ID"),
+                "part", object("type", "string", "enum", array("permission", "document", "sheets", "range"), "description", "读取内容"),
+                "cursor", object("type", "string", "maxLength", 2048, "description", "文档分页游标"),
+                "sheet_id", object("type", "string", "maxLength", 128, "description", "工作表 ID"),
+                "range", object("type", "string", "maxLength", 24, "description", "单元格范围")),
+            "required", array("userid", "docid", "part"),
+            "examples", array(object("userid", "Employee1", "docid", "doc123", "part", "permission"))))
+        .review(new CapabilityReview(source, "校验复制权限后读取指定文档。", "员工身份来自 Cloud 登录信息。",
+            "门户应用需具有读取文档权限。", "recommended", List.of(), CapabilityReview.Depth.BASIC,
+            "不返回成员清单或令牌。", "权限不明确时拒绝同步。",
+            List.of(new CapabilityReview.Evidence(source, 1, "private Object readDocument("))))
+        .build();
   }
 
   private static BuiltinOperation wedocCreateDoc() {

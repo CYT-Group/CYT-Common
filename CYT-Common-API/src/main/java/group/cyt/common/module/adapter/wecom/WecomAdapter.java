@@ -112,10 +112,11 @@ public class WecomAdapter implements PlatformAdapter {
   }
 
   public Object invoke(OperationDefinition op, Map<String, Object> p, String system) {
-    if (op.key().equals("wecom.wedoc.create_doc")) {
+    if (op.key().equals("wecom.wedoc.create_doc") || op.key().equals("wecom.wedoc.read_content")) {
       if (!"portal".equals(system) && !"cyt_cloud_tencent_prod".equals(system))
         throw GatewayException.forbidden("需要门户或畅韵云文档专用身份");
       // 文档操作使用门户网站的应用授权，调用记录及配额仍归属实际调用方。
+      if (op.key().equals("wecom.wedoc.read_content")) return readDocument(context(Map.of(), "portal"), p);
       return createDocument(context(Map.of(), "portal"), p);
     }
     Context c = context(p, system);
@@ -335,6 +336,57 @@ public class WecomAdapter implements PlatformAdapter {
           JsonUtils.obj("schedule_id", p.get("schedule_id"), "attendees", p.get("attendees")),
           false);
     throw GatewayException.config("未知企微操作: " + key);
+  }
+
+  private Object readDocument(Context c, Map<String, Object> p) {
+    String id = JsonUtils.str(p, "docid"), user = JsonUtils.str(p, "userid");
+    String part = JsonUtils.str(p, "part");
+    if (!id.matches("[a-zA-Z0-9_$-]{1,191}") || user.isBlank() || !user.equals(user.strip()))
+      throw GatewayException.invalid("无效的文档或员工标识");
+    var body = JsonUtils.obj("docid", id);
+    String path = switch (part) {
+      case "permission" -> "";
+      case "document" -> {
+        if (p.containsKey("cursor")) body.put("cursor", JsonUtils.str(p, "cursor"));
+        yield "/wedoc/document/get";
+      }
+      case "sheets" -> "/wedoc/spreadsheet/get_sheet_properties";
+      case "range" -> {
+        String sheet = JsonUtils.str(p, "sheet_id"), range = JsonUtils.str(p, "range");
+        if (!sheet.matches("[A-Za-z0-9_-]{1,128}") || !range.matches("A[1-9][0-9]{0,6}:[A-Z]{1,3}[1-9][0-9]{0,6}"))
+          throw GatewayException.invalid("工作表或单元格范围无效");
+        body.put("sheet_id", sheet);
+        body.put("range", range);
+        yield "/wedoc/spreadsheet/get_sheet_range_data";
+      }
+      default -> throw GatewayException.invalid("不支持该读取方式");
+    };
+    // The application has broader privileges than the employee. Check every page, not just the first.
+    var auth = call(c, "POST", "/wedoc/doc_get_auth", Map.of(), Map.of("docid", id), false, 10);
+    if (!"0".equals(JsonUtils.str(auth, "errcode")) || !mayCopy(auth, user))
+      return JsonUtils.obj("allowed", false);
+    if (path.isEmpty()) return JsonUtils.obj("allowed", true);
+    var reply = call(c, "POST", path, Map.of(), body, false, 15);
+    if (!"0".equals(JsonUtils.str(reply, "errcode")))
+      throw new GatewayException(502, "upstream_error", "企微文档返回格式异常", false);
+    var result = JsonUtils.obj("allowed", true, "errcode", 0);
+    for (String key : List.of("data", "properties", "grid_data", "content", "document", "doc_content", "has_more", "next_cursor")) {
+      if (reply.containsKey(key)) result.put(key, reply.get(key));
+    }
+    return result;
+  }
+
+  private static boolean mayCopy(Map<String, Object> auth, String user) {
+    boolean copy = Boolean.TRUE.equals(JsonUtils.map(auth.get("secure_setting")).get("enable_readonly_copy"));
+    for (var key : List.of("doc_member_list", "co_auth_list")) {
+      for (Object entry : JsonUtils.list(auth.get(key))) {
+        var member = JsonUtils.map(entry);
+        if (!user.equals(member.get("userid")) || JsonUtils.integer(member.get("type"), 1) != 1) continue;
+        int role = JsonUtils.integer(member.get("auth"), 0);
+        return role == 7 || role == 2 || (role == 1 && copy);
+      }
+    }
+    return false;
   }
 
   private Object createDocument(Context c, Map<String, Object> p) {

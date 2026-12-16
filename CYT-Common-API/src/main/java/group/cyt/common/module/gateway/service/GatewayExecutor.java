@@ -106,6 +106,8 @@ public class GatewayExecutor {
       platform = op.platform();
       if (key.startsWith("wecom.wedoc.") && AuthenticationService.authenticatedApiKeyId().isBlank())
         throw GatewayException.forbidden("企微文档需要服务端 API Key");
+      if (key.equals("wecom.wedoc.read_content") && idempotencyKey != null)
+        throw GatewayException.invalid("正文读取不接受幂等键");
       if (platform.equals("tencentdocs")) {
         if (!system.equals("cyt_cloud_tencent_prod") || AuthenticationService.authenticatedApiKeyId().isBlank())
           throw GatewayException.forbidden("需要畅韵云正式服务的专用凭据");

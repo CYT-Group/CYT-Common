@@ -169,6 +169,16 @@ const data = await gateway.call("docusign.templates.list", { page_size: 1 });
 
 迁移 `V20261214_001` 为已有的 portal 系统增加精确授权，保留现有同名策略。模拟模式不会创建真实文档，Cloud 拒绝保存模拟结果。
 
+### 读取已获授权的文档内容
+
+畅韵云在员工明确开启同步后调用 `POST /integrations/wecom/wedoc/read-content`。迁移 `V20261214_003` 为已存在的 `portal` 和 `cyt_cloud_tencent_prod` 增加 `wecom.wedoc.read_content`，保留现有同名授权。使用服务端 API Key，禁止传入幂等键。调用方须根据已登录账号确定员工身份并校验本地文件权限。
+
+```json
+{"part":"range","docid":"exampleDoc","userid":"Employee1","sheet_id":"s1","range":"A1:C30"}
+```
+
+`part` 可选 `permission`（仅核权）、`document`（读取普通文档，可传 `cursor`）、`sheets`（读取工作表属性）和 `range`（读取指定工作表范围）。Common 每次请求均用门户应用查询该员工的成员权限。仅允许管理员、编辑者及明确允许复制的只读成员。无法确认成员权限时不返回文档内容。调用方必须同时检查网关成功状态和 `data.allowed`。读取操作的请求参数和响应内容在调用日志中脱敏。
+
 ## 门户企微通讯录
 
 `POST /integrations/portal/directory/search-users`（`portal.directory.search_users`），请求示例 `{"keyword":"张三"}`。由调用方的 Common API Key 决定系统身份，再在门户配置该系统可见的部门。返回 `users`、`total`、`synced_at` 和 `version`。通过 `userid` 区分同名成员，保留原始大小写。门户首次同步成功后即可查询，后续同步由已有的管理入口和定时任务负责。
