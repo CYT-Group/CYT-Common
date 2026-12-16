@@ -158,6 +158,38 @@ class ShopifyOrderWritebackPolicyTest {
     verifyNoMoreInteractions(http);
   }
 
+  @Test
+  void draftInputErrorsIdentifyTheFieldWithoutEchoingPrivateDataOrRetryingPartialWrites() {
+    var credentials = mock(CredentialService.class);
+    var http = mock(UpstreamHttp.class);
+    when(credentials.resolve("SHOPIFY_STORE", "cs")).thenReturn(STORE);
+    when(credentials.resolve("SHOPIFY_API_VERSION", "cs")).thenReturn("2026-07");
+    when(credentials.required("SHOPIFY_STORE", "cs")).thenReturn(STORE);
+    when(credentials.required("SHOPIFY_ACCESS_TOKEN", "cs")).thenReturn("fixture");
+    var errors = List.of(Map.of(
+        "message", "Variable $input of type DraftOrderInput! was provided invalid value for shippingAddress.countryCode",
+        "extensions", Map.of("value", Map.of("email", "private@example.invalid"),
+            "problems", List.of(Map.of("path", List.of("shippingAddress", "countryCode"))))));
+    Map<String, Object> scope = Map.of("data", Map.of("currentAppInstallation", Map.of(
+        "accessScopes", List.of(Map.of("handle", "write_draft_orders")))));
+    when(http.object(eq("POST"), anyString(), anyMap(), anyMap()))
+        .thenReturn(scope).thenReturn(Map.of("errors", errors))
+        .thenReturn(scope).thenReturn(Map.of("errors", errors, "data", Map.of("draftOrderCreate", Map.of())))
+        .thenReturn(scope).thenReturn(Map.of("errors", List.of(Map.of("message", "internal error"))));
+    var op = new OperationDefinition("shopify.draft_orders.create", "shopify", "", "", "", true,
+        true, 30, 0, "", false, List.of("write"), "", 0, "", null);
+    var adapter = new ShopifyAdapter(credentials, http, mock(TestWritePolicy.class));
+    var input = Map.<String, Object>of("store", STORE, "address", Map.of("countryCodeV2", "UK"));
+    var rejection = assertThrows(GatewayException.class, () -> adapter.invokeCsOrderWriteback(op, input, "cs"));
+    assertEquals("invalid_params", rejection.type);
+    assertTrue(rejection.getMessage().contains("GB"));
+    assertFalse(rejection.payload().toString().contains("private@example.invalid"));
+    for (int i = 0; i < 2; ++i) {
+      var unknown = assertThrows(GatewayException.class, () -> adapter.invokeCsOrderWriteback(op, input, "cs"));
+      assertEquals("upstream_error", unknown.type);
+    }
+  }
+
   @ParameterizedTest
   @CsvSource({"create, false, write_draft_orders", "update_items, false, write_draft_orders",
       "invoice, false, write_draft_orders",

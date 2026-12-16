@@ -117,7 +117,11 @@ public class ShopifyAdapter implements PlatformAdapter {
         throw GatewayException.forbidden("Shopify 应用缺少权限（" + scope + "）");
     }
     if (draftsOperation) {
-      var drafts = new ShopifyDraftOrders(c.store(), (q, v) -> graphql(c, q, v));
+      var drafts = new ShopifyDraftOrders(c.store(), (q, v) -> {
+        var result = request(c, q, v);
+        if (key.equals("draft_orders.create")) ShopifyDraftOrders.checkCreateErrors(result);
+        return graphqlData(result);
+      });
       return switch (key) {
         case "draft_orders.lookup" -> drafts.lookup(p);
         case "draft_orders.copy_source" -> drafts.source(p);

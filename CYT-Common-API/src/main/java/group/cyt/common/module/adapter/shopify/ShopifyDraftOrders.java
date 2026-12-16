@@ -312,6 +312,45 @@ final class ShopifyDraftOrders {
     return input;
   }
 
+  // Only classify pre-execution errors. A partial GraphQL response can include a
+  // committed draft. Never forward extensions.value (the full customer input).
+  static void checkCreateErrors(Map<String, Object> result) {
+    if (result.get("data") != null) return;
+    for (var error : JsonUtils.list(result.get("errors"))) {
+      var problems = JsonUtils.list(JsonUtils.at(error, "extensions.problems"));
+      if (problems.isEmpty() || !JsonUtils.str(JsonUtils.map(error), "message")
+          .startsWith("Variable $input of type DraftOrderInput")) continue;
+      var path = JsonUtils.list(JsonUtils.at(problems.getFirst(), "path"));
+      if (path.contains("countryCode"))
+        throw GatewayException.invalid("收货国家代码无效，请填写两位国家代码，英国请使用 GB");
+      throw GatewayException.invalid(createField(path) + "未通过 Shopify 校验，请修改后重新保存");
+    }
+  }
+
+  private static String createField(List<Object> path) {
+    if (path.contains("shippingAddress")) {
+      if (path.contains("countryCode")) return "收货国家代码";
+      if (path.contains("provinceCode")) return "州 / 省代码";
+      if (path.contains("zip")) return "收货邮编";
+      if (path.contains("phone")) return "收货电话";
+      if (path.contains("city")) return "收货城市";
+      return "收货地址";
+    }
+    if (path.contains("lineItems")) {
+      String field = path.contains("quantity") ? "数量" : path.contains("variantId") ? "规格"
+          : path.contains("priceOverride") || path.contains("originalUnitPriceWithCurrency") ? "单价" : "";
+      int index = path.indexOf("lineItems") + 1;
+      if (index < path.size() && String.valueOf(path.get(index)).matches("[0-9]{1,2}"))
+        return "第 " + (Integer.parseInt(path.get(index).toString()) + 1) + " 行商品" + field;
+      return "商品" + field;
+    }
+    if (path.contains("shippingLine")) return "运费";
+    if (path.contains("presentmentCurrencyCode")) return "结算币种";
+    if (path.contains("email")) return "客户邮箱";
+    if (path.contains("purchasingEntity")) return "客户资料";
+    return "草稿";
+  }
+
   Object create(Map<String, Object> p) {
     String currency = JsonUtils.str(p, "currency");
     var lineItems = new ArrayList<Map<String, Object>>();
@@ -416,8 +455,15 @@ final class ShopifyDraftOrders {
   private Map<String, Object> mutation(String field, String document, Map<String, Object> variables) {
     var payload = JsonUtils.map(query.apply(document, variables).get(field));
     var errors = JsonUtils.list(payload.get("userErrors"));
-    if (!errors.isEmpty())
-      throw GatewayException.invalid(JsonUtils.str(JsonUtils.map(errors.getFirst()), "message"));
+    if (!errors.isEmpty()) {
+      var first = JsonUtils.map(errors.getFirst());
+      String message = JsonUtils.str(first, "message");
+      if (field.equals("draftOrderCreate")) {
+        String label = createField(JsonUtils.list(first.get("field")));
+        message = label + (message.isBlank() ? "未通过 Shopify 校验" : " · " + message);
+      }
+      throw GatewayException.invalid(message);
+    }
     var draft = JsonUtils.map(payload.get("draftOrder"));
     if (JsonUtils.str(draft, "id").isBlank())
       throw new GatewayException(502, "upstream_error", "Shopify 未返回草稿回执", false);

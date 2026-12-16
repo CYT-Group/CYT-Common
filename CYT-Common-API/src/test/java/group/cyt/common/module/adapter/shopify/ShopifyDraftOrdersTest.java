@@ -45,6 +45,16 @@ class ShopifyDraftOrdersTest {
   }
 
   @Test
+  void createIdentifiesTheRejectedItemAndPreservesTheShopifyReason() {
+    var service = new ShopifyDraftOrders(STORE, (document, variables) -> Map.of(
+        "draftOrderCreate", Map.of("userErrors", List.of(Map.of(
+            "field", List.of("input", "lineItems", "1", "quantity"), "message", "must be positive")))));
+    var error = assertThrows(GatewayException.class, () -> service.create(Map.of("reference", REFERENCE)));
+    assertEquals("invalid_params", error.type);
+    assertEquals("第 2 行商品数量 · must be positive", error.getMessage());
+  }
+
+  @Test
   void lookupReturnsOnlyExactEmailAndSelectableExactSku() {
     var customer = Map.of("id","gid://shopify/Customer/7","email",EMAIL,"defaultAddress",Map.of("city","Fixture"));
     var good = Map.of("id","gid://shopify/ProductVariant/3","sku","KB-1","product",Map.of("status","ACTIVE"));
