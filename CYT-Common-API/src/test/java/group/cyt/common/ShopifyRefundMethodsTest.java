@@ -241,7 +241,8 @@ class ShopifyRefundMethodsTest {
   }
 
   private static Map<String, Object> refundTransaction(String gateway, String parent, Object money) {
-    return JsonUtils.obj("gateway", gateway, "kind", "REFUND", "status", "SUCCESS",
+    return JsonUtils.obj("id", "gid://shopify/OrderTransaction/" + (parent.endsWith("/2") ? "12" : "11"),
+        "gateway", gateway, "kind", "REFUND", "status", "SUCCESS",
         "parentTransaction", parent.isEmpty() ? null : Map.of("id", parent), "amountSet", money);
   }
 
@@ -407,7 +408,9 @@ class ShopifyRefundMethodsTest {
   @CsvSource({
       "54.48, shopify_store_credit, SUCCESS, 54.48, true",
       "93.97, shopify_store_credit, SUCCESS, 93.97, true",
-      "54.48, shopify_store_credit, PENDING, 54.48, false",
+      "54.48, shopify_store_credit, PENDING, 54.48, true",
+      "54.48, shopify_store_credit, PENDING, 54.47, false",
+      "54.48, shopify_store_credit, FAILURE, 54.48, false",
       "54.48, shopify_payments, SUCCESS, 54.48, false",
       "54.48, shopify_store_credit, SUCCESS, 54.47, false"
   })
@@ -431,6 +434,7 @@ class ShopifyRefundMethodsTest {
       var result = JsonUtils.map(shopify.invokeCsOrderWriteback(
           op, params, TestWritePolicy.CS_LIVE_REFUND_SYSTEM));
       assertEquals("store_credit", result.get("refund_target"));
+      assertEquals(status, result.get("refund_status"));
       assertEquals("gid://shopify/Refund/8", JsonUtils.at(result, "refund.id"));
     } else {
       assertEquals(502, assertThrows(GatewayException.class, () -> shopify.invokeCsOrderWriteback(

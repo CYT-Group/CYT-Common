@@ -66,6 +66,14 @@ public final class ShopifyRefundMethods {
     return result;
   }
 
+  static void checkPendingRefunds(List<Map<String, Object>> transactions) {
+    for (var transaction : transactions) {
+      if ("REFUND".equals(transaction.get("kind"))
+          && !Set.of("SUCCESS", "FAILURE", "ERROR").contains(JsonUtils.str(transaction, "status")))
+        throw GatewayException.invalid("Shopify 有退款正在处理或结果待核对，请勿重复退款");
+    }
+  }
+
   public Map<String, Object> execute(Map<String, Object> p) {
     confirm(p);
     var current = quote(p);
@@ -231,6 +239,7 @@ public final class ShopifyRefundMethods {
         || money(JsonUtils.at(order, "transactionsCount.count"))
                 .compareTo(BigDecimal.valueOf(transactions.size()))
             != 0) throw GatewayException.invalid("支付流水未完整获取，不能安全分配退款");
+    checkPendingRefunds(transactions);
     var payments = new ArrayList<Map<String, Object>>();
     for (var tx : transactions) {
       if (Set.of("SALE", "CAPTURE").contains(JsonUtils.str(tx, "kind"))
