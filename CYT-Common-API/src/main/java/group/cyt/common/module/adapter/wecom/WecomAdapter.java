@@ -107,7 +107,7 @@ public class WecomAdapter implements PlatformAdapter {
 
   @Override
   public void checkSimulationConfiguration(OperationDefinition op, String system) {
-    if (meetingRoomOperation(op.key().substring(6))) {
+    if (meetingRoomAction(op.key().substring(6)) != null) {
       meetingRoomContext(system);
       return;
     }
@@ -124,12 +124,112 @@ public class WecomAdapter implements PlatformAdapter {
       return createDocument(context(Map.of(), "portal"), p);
     }
     String key = op.key().substring(6);
-    if (meetingRoomOperation(key)) {
+    String roomAction = meetingRoomAction(key);
+    if (roomAction != null) {
+      if (p.containsKey("app") && !system.equals(p.get("app")))
+        throw GatewayException.forbidden("不能指定其他系统的企业微信应用");
       Context room = meetingRoomContext(system);
-      return WecomMeetingRooms.invoke(key.substring(11), p,
-          (path, body) -> call(room, "POST", path, Map.of(), body, false));
+      return WecomMeetingRooms.invoke(
+          roomAction, p, (path, body) -> call(room, "POST", path, Map.of(), body, false));
     }
     Context c = context(p, system);
+    if (key.equals("journals.list")
+        && ParameterRules.epoch(p.get("endtime")) <= ParameterRules.epoch(p.get("starttime")))
+      throw GatewayException.invalid("汇报结束时间须晚于开始时间");
+    if (key.equals("journals.list"))
+      return call(
+          c,
+          "POST",
+          "/oa/journal/get_record_list",
+          Map.of(),
+          JsonUtils.obj(
+              "starttime",
+              p.get("starttime"),
+              "endtime",
+              p.get("endtime"),
+              "cursor",
+              p.get("cursor"),
+              "limit",
+              p.get("limit"),
+              "filters",
+              List.of(JsonUtils.obj("key", "template_id", "value", p.get("template_id")))),
+          false);
+    if (key.equals("journals.get"))
+      return call(
+          c,
+          "POST",
+          "/oa/journal/get_record_detail",
+          Map.of(),
+          JsonUtils.obj("journaluuid", p.get("journaluuid")),
+          false);
+    if (key.equals("agents.list")) {
+      var result = call(c, "GET", "/agent/list", Map.of(), null, false);
+      result.put("current_app", JsonUtils.obj("corpid", c.corp(), "agentid", c.agent()));
+      return result;
+    }
+    if (key.equals("js_sdk.signature")) {
+      String url = JsonUtils.str(p, "url");
+      try {
+        var uri = java.net.URI.create(url);
+        if (uri.getHost() == null
+            || uri.getRawFragment() != null
+            || uri.getRawUserInfo() != null
+            || !Set.of("http", "https").contains(uri.getScheme()))
+          throw new IllegalArgumentException();
+      } catch (Exception error) {
+        throw GatewayException.invalid("JS-SDK签名URL无效");
+      }
+      if (c.agent() <= 0) throw GatewayException.config("请配置企微应用 AgentId");
+      Context ticketContext = c;
+      String ticket =
+          cache.get(
+              "wecom-agent-ticket:" + c.corp() + ":" + c.secret(),
+              false,
+              () -> {
+                var response =
+                    call(
+                        ticketContext,
+                        "GET",
+                        "/ticket/get",
+                        JsonUtils.obj("type", "agent_config"),
+                        null,
+                        false);
+                return JsonUtils.obj(
+                    "access_token",
+                    response.get("ticket"),
+                    "expires_in",
+                    response.get("expires_in"));
+              });
+      long timestamp = Instant.now().getEpochSecond();
+      String nonce = UUID.randomUUID().toString().replace("-", "");
+      String raw =
+          "jsapi_ticket="
+              + ticket
+              + "&noncestr="
+              + nonce
+              + "&timestamp="
+              + timestamp
+              + "&url="
+              + url;
+      try {
+        return JsonUtils.obj(
+            "corpid",
+            c.corp(),
+            "agentid",
+            c.agent(),
+            "timestamp",
+            timestamp,
+            "nonceStr",
+            nonce,
+            "signature",
+            java.util.HexFormat.of()
+                .formatHex(
+                    java.security.MessageDigest.getInstance("SHA-1")
+                        .digest(raw.getBytes(StandardCharsets.UTF_8))));
+      } catch (java.security.NoSuchAlgorithmException error) {
+        throw new IllegalStateException(error);
+      }
+    }
     if (key.equals("checkin.get_day_data")) {
       long start = Long.parseLong(JsonUtils.str(p, "starttime"));
       long end = Long.parseLong(JsonUtils.str(p, "endtime"));
@@ -181,7 +281,19 @@ public class WecomAdapter implements PlatformAdapter {
       return call(c, "GET", "/user/get", JsonUtils.obj("userid", p.get("userid")), null, false);
     if (key.equals("users.resolve_code"))
       return call(c, "GET", "/auth/getuserinfo", JsonUtils.obj("code", p.get("code")), null, false);
+    if (key.equals("media.upload_image")) return uploadMessageImage(c, p);
     if (key.startsWith("messages.")) {
+      if (WecomMessagePayloads.supports(key)) {
+        var body = WecomMessagePayloads.body(key, p, c.agent());
+        var result = call(c, "POST", "/message/send", Map.of(), body, false);
+        if (!result.containsKey("errcode"))
+          throw new GatewayException(502, "upstream_error", "企微消息响应缺少确认结果", false);
+        result.put("app", c.app());
+        result.put("agentid", c.agent());
+        return result;
+      }
+      if (!Set.of("messages.send_text", "messages.send_markdown").contains(key))
+        throw GatewayException.invalid("未知应用消息类型");
       String type = key.endsWith("markdown") ? "markdown" : "text";
       Map<String, Object> body =
           JsonUtils.obj(
@@ -438,10 +550,13 @@ public class WecomAdapter implements PlatformAdapter {
     throw GatewayException.config("未知微盘操作: " + action);
   }
 
-  private static boolean meetingRoomOperation(String key) {
+  private static String meetingRoomAction(String key) {
     return switch (key) {
-      case "portal_bot.rooms_list", "portal_bot.room_bookings", "portal_bot.room_book", "portal_bot.room_cancel" -> true;
-      default -> false;
+      case "portal_bot.rooms_list", "meeting_rooms.list" -> "rooms_list";
+      case "portal_bot.room_bookings", "meeting_rooms.bookings" -> "room_bookings";
+      case "portal_bot.room_book", "meeting_rooms.book" -> "room_book";
+      case "portal_bot.room_cancel", "meeting_rooms.cancel" -> "room_cancel";
+      default -> null;
     };
   }
 
@@ -489,6 +604,51 @@ public class WecomAdapter implements PlatformAdapter {
         agent,
         base,
         proxy.isBlank() ? Map.of() : Map.of("X-Proxy-Token", proxy));
+  }
+
+  private Map<String, Object> uploadMessageImage(Context c, Map<String, Object> p) {
+    var image = WecomMessagePayloads.image(p);
+    String boundary = "cyt-image-" + UUID.randomUUID().toString().replace("-", "");
+    byte[] head =
+        ("--"
+                + boundary
+                + "\r\nContent-Disposition: form-data; name=\"media\"; filename=\""
+                + image.filename()
+                + "\"\r\nContent-Type: "
+                + image.contentType()
+                + "\r\n\r\n")
+            .getBytes(StandardCharsets.UTF_8);
+    byte[] tail = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+    byte[] body = new byte[head.length + image.bytes().length + tail.length];
+    System.arraycopy(head, 0, body, 0, head.length);
+    System.arraycopy(image.bytes(), 0, body, head.length, image.bytes().length);
+    System.arraycopy(tail, 0, body, head.length + image.bytes().length, tail.length);
+    var headers = new LinkedHashMap<>(c.headers());
+    headers.put("Content-Type", "multipart/form-data; boundary=" + boundary);
+    for (int attempt = 0; attempt < 2; attempt++) {
+      var response =
+          JsonUtils.map(
+              JsonUtils.parse(
+                  new String(
+                      http.raw(
+                          "POST",
+                          UpstreamHttp.query(
+                              c.base() + "/media/upload",
+                              JsonUtils.obj(
+                                  "access_token", token(c, false, attempt > 0), "type", "image")),
+                          headers,
+                          body,
+                          30,
+                          null),
+                      StandardCharsets.UTF_8)));
+      if (attempt == 0 && Set.of("40014", "42001").contains(JsonUtils.str(response, "errcode")))
+        continue;
+      var checked = check(response);
+      if (JsonUtils.str(checked, "media_id").isBlank())
+        throw new GatewayException(502, "upstream_error", "企微素材响应缺少media_id", false);
+      return checked;
+    }
+    throw GatewayException.config("企微素材令牌刷新失败");
   }
 
   private String token(Context c, boolean contact, boolean refresh) {

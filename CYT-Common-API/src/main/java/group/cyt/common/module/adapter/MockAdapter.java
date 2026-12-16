@@ -140,6 +140,74 @@ public class MockAdapter {
       return new LinkedHashMap<>(row);
     }
     if (op.platform().equals("wecom")) {
+      if (key.equals("wecom.journals.list"))
+        return JsonUtils.obj(
+            "errcode",
+            0,
+            "journaluuid_list",
+            List.of("mock-journal-1"),
+            "next_cursor",
+            0,
+            "mock",
+            true);
+      if (key.equals("wecom.journals.get"))
+        return JsonUtils.obj(
+            "errcode",
+            0,
+            "info",
+            JsonUtils.obj(
+                "reporter",
+                JsonUtils.obj("name", "演示员工"),
+                "apply_data",
+                JsonUtils.obj("contents", List.of())),
+            "mock",
+            true);
+      if (key.equals("wecom.meeting_rooms.list") || key.equals("wecom.portal_bot.rooms_list"))
+        return JsonUtils.obj(
+            "errcode",
+            0,
+            "meetingroom_list",
+            List.of(JsonUtils.obj("meetingroom_id", 1, "name", "演示会议室", "capacity", 12)),
+            "mock",
+            true);
+      if (key.equals("wecom.meeting_rooms.bookings")
+          || key.equals("wecom.portal_bot.room_bookings"))
+        return JsonUtils.obj("errcode", 0, "booking_list", List.of(), "mock", true);
+      if (key.equals("wecom.meeting_rooms.book") || key.equals("wecom.portal_bot.room_book"))
+        return JsonUtils.obj(
+            "errcode",
+            0,
+            "meeting_id",
+            "mock-meeting-" + JsonUtils.sha(JsonUtils.str(p, "request_id")).substring(0, 16),
+            "mock",
+            true);
+      if (key.equals("wecom.meeting_rooms.cancel") || key.equals("wecom.portal_bot.room_cancel"))
+        return JsonUtils.obj("errcode", 0, "mock", true);
+      if (key.equals("wecom.agents.list"))
+        return JsonUtils.obj(
+            "errcode",
+            0,
+            "agentlist",
+            List.of(JsonUtils.obj("agentid", 1, "name", "演示应用")),
+            "mock",
+            true);
+      if (key.equals("wecom.js_sdk.signature"))
+        return JsonUtils.obj(
+            "corpid",
+            "mock-corp",
+            "agentid",
+            1,
+            "timestamp",
+            Instant.now().getEpochSecond(),
+            "nonceStr",
+            "mock-nonce",
+            "signature",
+            "0000000000000000000000000000000000000000",
+            "mock",
+            true);
+      if (key.equals("wecom.media.upload_image"))
+        return JsonUtils.obj(
+            "errcode", 0, "media_id", "mock-image-" + JsonUtils.random(8), "mock", true);
       if (key.contains("messages"))
         return JsonUtils.obj(
             "msgid",

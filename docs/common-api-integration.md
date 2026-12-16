@@ -179,6 +179,23 @@ const data = await gateway.call("docusign.templates.list", { page_size: 1 });
 
 `part` 可选 `permission`（仅核权）、`document`（读取普通文档，可传 `cursor`）、`sheets`（读取工作表属性）和 `range`（读取指定工作表范围）。Common 每次请求均用门户应用查询该员工的成员权限。仅允许管理员、编辑者及明确允许复制的只读成员。无法确认成员权限时不返回文档内容。调用方必须同时检查网关成功状态和 `data.allowed`。读取操作的请求参数和响应内容在调用日志中脱敏。
 
+## 企业微信助手
+
+以下操作需授予调用方相应权限。汇报、应用和消息使用调用系统绑定的企微应用。模拟模式返回带有 `mock` 标记的结果。
+
+| 操作 | 请求与返回 |
+| --- | --- |
+| `wecom.journals.list`、`wecom.journals.get` | 传 `template_id`、`starttime`、`endtime` 分页查询汇报，使用 `journaluuid` 获取详情 |
+| `wecom.agents.list`、`wecom.js_sdk.signature` | 查看应用列表，或传不带片段的页面 `url` 获取应用签名。签名结果不含票据 |
+| `wecom.media.upload_image` | 传 `filename`、`content_type`、`content_base64` 上传 PNG、JPEG 或 GIF，图片不超过 2 MiB |
+| `wecom.messages.send_textcard`、`send_news`、`send_image`、`send_template_card`、`send_mpnews` | 传 `to_users`、稳定的 `request_id` 和对应消息字段。模板卡片支持 `text_notice`。图片使用已上传的 `media_id` |
+
+### 共享会议室
+
+门户和 OA 调用 `wecom.portal_bot.rooms_list`、`room_bookings`、`room_book`、`room_cancel`，共用 OA 的会议室授权。时间使用 Unix 秒，按北京时间同一天 08:00 到 23:00 校验，起止时间分别向前和向后取整至半小时。预订成功后保存 `meeting_id`，取消时传回。
+
+兼容原有企业助手的 `wecom.meeting_rooms.list`、`bookings`、`book` 和 `cancel`，沿用共享会议室的应用及可见范围。兼容接口需要单独授权，预订和取消须传 `request_id` 和 `booker`。
+
 ## 门户企微通讯录
 
 `POST /integrations/portal/directory/search-users`（`portal.directory.search_users`），请求示例 `{"keyword":"张三"}`。由调用方的 Common API Key 决定系统身份，再在门户配置该系统可见的部门。返回 `users`、`total`、`synced_at` 和 `version`。通过 `userid` 区分同名成员，保留原始大小写。门户首次同步成功后即可查询，后续同步由已有的管理入口和定时任务负责。

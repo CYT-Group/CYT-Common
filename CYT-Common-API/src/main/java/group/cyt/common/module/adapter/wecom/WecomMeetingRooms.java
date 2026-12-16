@@ -36,7 +36,7 @@ final class WecomMeetingRooms {
         yield response;
       }
       case "room_cancel" -> call.apply(BASE + "cancel_book", JsonUtils.obj(
-          "meeting_id", params.get("meeting_id"), "keep_schedule", params.get("keep_schedule")));
+          "meeting_id", params.get("meeting_id"), "keep_schedule", params.getOrDefault("keep_schedule", 0)));
       default -> throw GatewayException.invalid("未知企业微信会议室操作");
     };
   }

@@ -99,14 +99,23 @@ public class CallLogService {
       String idempotency,
       GatewayException error) {
     try {
-      boolean privateData = "docusign".equals(platform)
-          || "wecom.checkin.get_day_data".equals(operation)
-          || "wecom.wedoc.create_doc".equals(operation)
-          || "wecom.wedoc.read_content".equals(operation)
-          || "portal.directory.department_leaders".equals(operation)
-          || operation != null && operation.startsWith("wecom.portal_bot.")
-          || "oa.directory.list".equals(operation)
-          || "wecom.directory.list".equals(operation) && Boolean.TRUE.equals(JsonUtils.at(request, "snapshot.include_organization"));
+      boolean privateData =
+          "docusign".equals(platform)
+              || "wecom.checkin.get_day_data".equals(operation)
+              || "wecom.wedoc.create_doc".equals(operation)
+              || "wecom.wedoc.read_content".equals(operation)
+              || "portal.directory.department_leaders".equals(operation)
+              || operation != null
+                  && (operation.startsWith("wecom.portal_bot.")
+                      || operation.startsWith("wecom.meeting_rooms.")
+                      || operation.startsWith("wecom.journals.")
+                      || operation.startsWith("wecom.messages.")
+                      || operation.equals("wecom.media.upload_image")
+                      || operation.equals("wecom.js_sdk.signature")
+                      || operation.startsWith("nas.shares."))
+              || "oa.directory.list".equals(operation)
+              || "wecom.directory.list".equals(operation)
+                  && Boolean.TRUE.equals(JsonUtils.at(request, "snapshot.include_organization"));
       var fields =
           JsonUtils.obj(
               "trace_id",

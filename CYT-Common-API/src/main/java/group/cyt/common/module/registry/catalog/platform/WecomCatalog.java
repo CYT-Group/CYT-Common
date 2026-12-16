@@ -13,6 +13,7 @@ public final class WecomCatalog implements PlatformCatalog {
     catalog.platform("wecom", "企业微信", "600/min");
     catalog.credentials(credentials());
     WecomMeetingRoomCatalog.register(catalog);
+    WecomBotCatalog.register(catalog);
     catalog.alias("wecom.message.send_text", "wecom.messages.send_text");
     catalog.alias("wecom.message.send_markdown", "wecom.messages.send_markdown");
     catalog.alias("wecom.contact.get_user", "wecom.users.get");
