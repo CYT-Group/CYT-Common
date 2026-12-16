@@ -1,3 +1,4 @@
 deploy/**/*.sh text eol=lf
 deploy/**/*.py text eol=lf
+deploy/test-server/jenkins/job-deploy.xml text eol=lf
 CYT-Common-API/src/main/resources/db/migration/*.sql text eol=lf

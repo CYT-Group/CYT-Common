@@ -12,6 +12,20 @@
 
 Jenkins 的 `job-deploy.xml` 使用 Git SCM 检出所选分支，由 Git Parameter 动态列出分支。构建按 Jenkins 的检出提交生成独立镜像和版本记录。`VERIFY_ONLY=true` 只校验版本和 SQL，`SKIP_DEPLOY=true` 校验后构建并推送候选镜像。公网来源通过 `.env` 的 `CORS_ALLOW_ORIGINS` 传入应用。
 
+### CYT 现有测试服从 main 发布
+
+使用 `CYT-Group/CYT-Common` 的干净检出，在有 Docker 权限的测试构建节点运行 `bash deploy/test-server/ci-build.sh`。Jenkins 的构建任务也使用这份入口。只检查数据库时可运行 `bash deploy/test-server/redeploy.sh "$PWD" prepare`。不要手工替换数据库历史表或指定上次发布的 SQL 目录。
+
+测试库早期执行过 `20261208.001` 和 `20261214.001`，通讯录快照与网盘配额在该库使用 `20261215.901` 和 `20261215.902`。测试发布工具先用同一连接执行 Flyway info。仅在这四条历史与两条未按主线日期安装的记录完整匹配时，工具才会校验四份 SQL 的 SHA-256，在临时目录还原已经发布的文件名。两条旧授权和主线授权同时保留，快照和配额各保留实际执行过的一个版本。后续 SQL 自动沿用主线版本。新库与标准库使用原目录。出现部分匹配、版本冲突、脚本被修改或缺失时会停止发布。生产发布流程不使用该转换。
+
+此环境使用 `common-java` 编排。现有单容器标记使手动发布与 Jenkins 均复用 app 和原网络。更换应用前先确认旧容器已退出，发布后检查 8085、8088 与公网前端。单容器组合镜像保留 FFmpeg。测试机的 `/opt/cyt-common/deploy` 存有 Jenkins 调用的固定脚本，调整发布工具时同步对应的 `migrate-database.py`、`redeploy.sh` 和 `single-container/`，普通应用更新无需手工操作。
+
+### Discord 专用代理
+
+现有测试服通过 `COMPOSE_PROFILES=discord` 和 `DISCORD_PROXY=http://cyt-discord-proxy:7890` 启用同一编排的 `discord-proxy`。仅应用所在的默认网络可访问代理，不向宿主机映射端口。发布会检查并启动已有配置的服务，正常更新应用时保留代理连接。
+
+测试机配置位于 `/opt/cyt-common/discord-proxy/config.yaml`，订阅缓存放在同目录的 `data/providers-discord/subscription.yaml`。仓库中的 `discord-proxy.yaml` 仅为使用文件缓存的示例。保留测试机实际配置中的自动刷新设置，订阅地址和凭据不得入库。代理只放行 Discord 域名，按 Discord 网关探测结果选择可用线路。排查时依次核对容器健康、应用内域名解析、网关 WebSocket 和测试库会话续租，避免把端口可连视为已登录。
+
 ### Jenkins 专用构建镜像
 
 发布任务默认从 `192.168.1.182:5000/cyt-common-ci-r1/` 拉取 Node 22、Maven 3.9 / Java 21 和 Java 21 JRE 基础镜像。上游镜像摘要固定在 [`ci-base-images.Dockerfile`](jenkins/ci-base-images.Dockerfile)。pnpm 11 通过 `pnpm_config_registry` 使用 `https://registry.npmmirror.com`，应用镜像构建可用 `NPM_REGISTRY` 覆盖该值。Maven 基础镜像通过 [`maven-settings.xml`](jenkins/maven-settings.xml) 将 Maven Central 指向阿里云镜像。

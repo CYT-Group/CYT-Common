@@ -15,11 +15,11 @@ set -Eeuo pipefail
 #
 # 环境变量：
 #   GITHUB_TOKEN_FILE  默认 /opt/jenkins/github_token_common（本项目专用，别动 CS 的那个）
-#   GH_OWNER / GH_REPO 默认 wangzi-prince / CYT-Common
+#   GH_OWNER / GH_REPO 默认 CYT-Group / CYT-Common
 #   GH_PROXY           默认 http://172.18.0.6:7890，直连失败时兜底
 
 GITHUB_TOKEN_FILE="${GITHUB_TOKEN_FILE:-/opt/jenkins/github_token_common}"
-GH_OWNER="${GH_OWNER:-wangzi-prince}"
+GH_OWNER="${GH_OWNER:-CYT-Group}"
 GH_REPO="${GH_REPO:-CYT-Common}"
 GH_PROXY="${GH_PROXY:-http://172.18.0.6:7890}"
 API="https://api.github.com/repos/$GH_OWNER/$GH_REPO"

@@ -53,8 +53,8 @@ metadata = {
     'image': os.environ['COMMON_JAVA_IMAGE'],
     'verifyOnly': enabled('VERIFY_ONLY'),
     'skipDeploy': enabled('SKIP_DEPLOY'),
-    'branchUrl': 'https://github.com/wangzi-prince/CYT-Common/tree/' + quote(branch, safe=''),
-    'commitUrl': 'https://github.com/wangzi-prince/CYT-Common/commit/' + sha,
+    'branchUrl': 'https://github.com/CYT-Group/CYT-Common/tree/' + quote(branch, safe=''),
+    'commitUrl': 'https://github.com/CYT-Group/CYT-Common/commit/' + sha,
 }
 output = Path('.jenkins-build') / metadata['build']
 output.mkdir(parents=True, exist_ok=True)

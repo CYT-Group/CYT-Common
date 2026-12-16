@@ -114,12 +114,22 @@ def up_java():
         '--wait', '--wait-timeout', '150', 'app', timeout=180)
 
 
+def stop_and_confirm(info):
+    ident = info['Id']
+    run('docker', 'stop', '--timeout', '30', ident, timeout=50)
+    state = json.loads(run('docker', 'container', 'inspect', ident))[0]['State']
+    if state['Running'] or state['Status'] != 'exited':
+        raise RuntimeError('Common container has not stopped')
+    print(f"Confirmed stop of {info['Name']} ({ident[:12]})", flush=True)
+
+
 def prune_combined_images(keep):
     """删除不再被任何容器引用的旧组合镜像，避免每次发布都留一份。"""
     refs = run('docker', 'image', 'ls', '--filter', 'reference=cyt-common:*',
+               '--filter', 'label=group.cyt.common.combined=true',
                '--format', '{{.Repository}}:{{.Tag}}').decode().split()
     for ref in refs:
-        if ref == keep or run('docker', 'container', 'ls', '-aq',
+        if ref in keep or run('docker', 'container', 'ls', '-aq',
                               '--filter', f'ancestor={ref}').strip():
             continue
         run('docker', 'rmi', ref, timeout=60)
@@ -150,15 +160,16 @@ def switch(java_ref, legacy_ref, *, activate):
                            'cyt-common-java')
     legacy_ref = checked_ref(legacy_ref or (prior['legacy'] if prior else old_legacy['Config']['Image']),
                              'cyt-common-api')
-    java_id = inspect_image(java_ref)['Id']
+    java_image = inspect_image(java_ref)
+    java_id = java_image['Id']
     legacy_id = inspect_image(legacy_ref)['Id']
     args_id = sha256(f'{java_id}\n{legacy_id}'.encode()).hexdigest()[:20]
     tag = f'cyt-common:single-{args_id}'
-    run('docker', 'build', '--tag', tag, '--build-arg', f'JAVA_IMAGE={java_ref}',
+    revision = (java_image['Config'].get('Labels') or {}).get('org.opencontainers.image.revision')
+    labels = ['--label', f'org.opencontainers.image.revision={revision}'] if revision else []
+    run('docker', 'build', '--tag', tag, *labels, '--build-arg', f'JAVA_IMAGE={java_ref}',
         '--build-arg', f'LEGACY_IMAGE={legacy_ref}', str(Path(__file__).resolve().parent), timeout=800)
     runtime_id = inspect_image(tag)['Id']
-    run('docker', 'run', '--rm', '--network', 'none', '--entrypoint', '/opt/java/openjdk/bin/java',
-        tag, '-version', timeout=35)
     spec = legacy_spec(legacy_ref)
     STATE.mkdir(mode=0o700, exist_ok=True)
     spec_path = STATE / ('legacy-' + sha256(spec).hexdigest() + '.json')
@@ -194,7 +205,7 @@ def switch(java_ref, legacy_ref, *, activate):
     try:
         if old_legacy:
             legacy_stopped = True
-            run('docker', 'stop', '-t', '15', old_legacy['Id'])
+            stop_and_confirm(old_legacy)
             put(LEGACY_OVERRIDE, retired)
         put(OVERRIDE, updated)
         effective = json.loads(run(*compose(JAVA), 'config', '--format', 'json'))
@@ -202,6 +213,9 @@ def switch(java_ref, legacy_ref, *, activate):
         ports = {(entry['published'], entry['target']) for entry in service.get('ports', [])}
         if service.get('image') != tag or not {('8085', 8080), ('8088', 8189)} <= ports:
             raise RuntimeError('Common existing endpoint bindings were not preserved')
+        if container('cyt-common-java', 'common-java', 'app')['Id'] != old_java['Id']:
+            raise RuntimeError('Common app changed during rollout')
+        stop_and_confirm(old_java)
         attempted_app = True
         up_java()
         updated_java = container('cyt-common-java', 'common-java', 'app')
@@ -214,6 +228,8 @@ def switch(java_ref, legacy_ref, *, activate):
         put(OVERRIDE, original)
         put(LEGACY_OVERRIDE, old_legacy_override)
         if attempted_app:
+            if run(*compose(JAVA), 'ps', '-q', 'app').strip():
+                stop_and_confirm(container('cyt-common-java', 'common-java', 'app'))
             if prior and old_java['Config']['Image'] == tag and old_java['Image'] != runtime_id:
                 run('docker', 'tag', old_java['Image'], tag)
             up_java()
@@ -225,7 +241,7 @@ def switch(java_ref, legacy_ref, *, activate):
             # 回滚后的健康检查失败不能覆盖原始的发布失败原因。
             print('WARNING: 回滚后健康检查未通过，请人工确认旧版本状态', flush=True)
         raise
-    cleanup(old_legacy, tag)
+    cleanup(old_legacy, {tag, old_java['Config']['Image']})
     print('Common single-container release verified on both original ports.', flush=True)
 
 

@@ -13,7 +13,7 @@ SKIP_DEPLOY=true 只构建推送，不迁库、不更新容器。</description>
         <net.uaznia.lukanus.hudson.plugins.gitparameter.GitParameterDefinition>
           <name>BRANCH</name>
           <description>发布分支：实时读取远端，默认 main，可输入关键词筛选</description>
-          <uuid>b9d610bd-6f83-5e6b-afd4-cb16ccf75995</uuid>
+          <uuid>e6425c5a-9450-5a61-91a6-d13faad13e40</uuid>
           <type>PT_BRANCH</type>
           <branch />
           <tagFilter>*</tagFilter>
@@ -21,7 +21,7 @@ SKIP_DEPLOY=true 只构建推送，不迁库、不更新容器。</description>
           <sortMode>ASCENDING_SMART</sortMode>
           <defaultValue>main</defaultValue>
           <selectedValue>DEFAULT</selectedValue>
-          <useRepository>https://github\.com/wangzi\-prince/CYT\-Common\.git</useRepository>
+          <useRepository>https://github\.com/CYT\-Group/CYT\-Common\.git</useRepository>
           <quickFilterEnabled>true</quickFilterEnabled>
           <listSize>10</listSize>
           <requiredParameter>true</requiredParameter>
@@ -76,7 +76,7 @@ bash /opt/cyt-common/deploy/jenkins-build.sh
     <configVersion>2</configVersion>
     <userRemoteConfigs>
       <hudson.plugins.git.UserRemoteConfig>
-        <url>https://github.com/wangzi-prince/CYT-Common.git</url>
+        <url>https://github.com/CYT-Group/CYT-Common.git</url>
         <credentialsId>cyt-common-github</credentialsId>
         <refspec>+refs/heads/*:refs/remotes/origin/*</refspec>
       </hudson.plugins.git.UserRemoteConfig>

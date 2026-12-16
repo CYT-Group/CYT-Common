@@ -1,4 +1,4 @@
-# Test Discord egress; reuses the existing provider cache without changing shared proxy selection.
+# Offline example only. Live provider credentials stay on the test host.
 port: 7890
 allow-lan: true
 bind-address: '*'
@@ -7,12 +7,24 @@ log-level: warning
 proxy-providers:
   subscription:
     type: file
-    path: ./providers/subscription.yaml
+    path: ./providers-discord/subscription.yaml
+    health-check:
+      enable: true
+      url: https://discord.com/api/v10/gateway
+      interval: 90
+      timeout: 4500
+      lazy: false
+      expected-status: 200
 proxy-groups:
   - name: DISCORD_US
-    type: select
+    type: url-test
     use: [subscription]
-    filter: '^US-B-x0$'
+    url: https://discord.com/api/v10/gateway
+    interval: 90
+    timeout: 4500
+    tolerance: 100
+    lazy: false
+    expected-status: 200
 rules:
   - DOMAIN-SUFFIX,discord.com,DISCORD_US
   - DOMAIN-SUFFIX,discord.gg,DISCORD_US

@@ -13,7 +13,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 
-REPOSITORY = 'https://github.com/wangzi-prince/CYT-Common.git'
+REPOSITORY = 'https://github.com/CYT-Group/CYT-Common.git'
 DEFAULT_BRANCH = 'main'
 SITE_URL = 'http://192.168.1.182:8088/'
 JOB_NAME = 'cyt-common-deploy'

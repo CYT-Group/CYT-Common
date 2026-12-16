@@ -93,5 +93,22 @@ services:
       retries: 8
     restart: unless-stopped
 
+  # 可选的测试服 Discord 出口。仅接入 Common 默认网络，禁止向宿主机发布端口。
+  discord-proxy:
+    profiles: ["discord"]
+    image: metacubex/mihomo:v1.19.32
+    container_name: cyt-discord-proxy
+    command: ["-d", "/root/.config/mihomo", "-f", "/root/.config/mihomo/config.yaml"]
+    volumes:
+      - /opt/cyt-common/discord-proxy/data:/root/.config/mihomo
+      - /opt/cyt-common/discord-proxy/config.yaml:/root/.config/mihomo/config.yaml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z -w 3 127.0.0.1 7890"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
 volumes:
   common_java_postgres:

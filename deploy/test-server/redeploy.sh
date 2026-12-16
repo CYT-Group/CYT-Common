@@ -28,7 +28,14 @@ SUDO=()
 command -v docker >/dev/null 2>&1 || { echo "ERROR: 没有 docker" >&2; exit 2; }
 RELEASE_COMPOSE="$SOURCE_COMPOSE"
 PROJECT_ARGS=()
-if [[ "$MODE" == update ]]; then
+single_container=false
+if "${SUDO[@]}" grep -qF '"x-cyt-common-single-container"' "$COMPOSE_DIR/docker-compose.override.yml" 2>/dev/null; then
+  single_container=true
+fi
+# Manual releases from main and Jenkins must use the same live service.
+existing=false
+if [[ "$MODE" == update || "$single_container" == true ]]; then
+  existing=true
   RELEASE_COMPOSE="$COMPOSE_FILE"
   PROJECT_ARGS=(-p common-java)
   "${SUDO[@]}" test -s "$ENV_FILE" || { echo "ERROR: 找不到现有 Common Java 环境配置" >&2; exit 2; }
@@ -106,7 +113,7 @@ elif ! env_assignment POSTGRES_PASSWORD "$required_value"; then
   exit 2
 fi
 compose "$RELEASE_COMPOSE" config -q
-if [[ "$MODE" == update ]]; then
+if [[ "$existing" == true ]]; then
   app_id="$(compose "$COMPOSE_FILE" ps -aq app)"
   existing_id="$("${SUDO[@]}" docker container inspect --format '{{.Id}}' cyt-common-java)"
   [[ "$app_id" == "$existing_id" ]] || { echo "ERROR: Common Java app 不属于现有部署" >&2; exit 2; }
@@ -123,16 +130,16 @@ if [[ "$external_database" == true ]]; then
   flyway_action=migrate
   if [[ "$MODE" == prepare ]]; then flyway_action=info; fi
   flyway_options=(--external-compose-stdin)
-  if [[ "$MODE" == update ]]; then
+  if [[ "$existing" == true ]]; then
     echo "==> Flyway 使用现有 Common Java 应用容器网络"
     flyway_options+=(--network-container "$app_id")
   fi
   compose "$RELEASE_COMPOSE" config --format json | flyway "${flyway_options[@]}" "$flyway_action"
-  if [[ "$MODE" != update ]]; then
+  if [[ "$existing" != true ]]; then
     "${SUDO[@]}" cp -- "$SOURCE_COMPOSE" "$COMPOSE_FILE"
   fi
 else
-  if [[ "$MODE" != update ]]; then
+  if [[ "$existing" != true ]]; then
     "${SUDO[@]}" cp -- "$SOURCE_COMPOSE" "$COMPOSE_FILE"
     echo "==> 启动 PostgreSQL 并等待就绪"
     compose "$COMPOSE_FILE" up -d --wait --wait-timeout "$WAIT_SECONDS" db
@@ -143,14 +150,25 @@ else
   [[ "$database_id" =~ ^[0-9a-f]{12,64}$ ]] || {
     echo "ERROR: 无法确定本次 Compose 的唯一 PostgreSQL 容器" >&2; exit 2;
   }
-  flyway --database-container "$database_id" migrate
+  if [[ "$MODE" == prepare ]]; then
+    flyway --database-container "$database_id" info
+  else
+    flyway --database-container "$database_id" migrate
+  fi
 fi
 [[ "$MODE" == deploy || "$MODE" == update ]] || exit 0
 
 echo "==> 拉取并更新应用"
-single_container=false
-if [[ "$MODE" == update ]] && "${SUDO[@]}" grep -qF '"x-cyt-common-single-container"' "$COMPOSE_DIR/docker-compose.override.yml" 2>/dev/null; then
-  single_container=true
+# Only start the explicitly configured Discord service. Keep its existing
+# connections across application releases, even if the image tag changed.
+if "${SUDO[@]}" grep -Eq '^COMPOSE_PROFILES=.*\bdiscord\b' "$ENV_FILE" &&
+    "${SUDO[@]}" grep -Eq '^DISCORD_PROXY=http://cyt-discord-proxy:7890/?[[:space:]]*$' "$ENV_FILE"; then
+  "${SUDO[@]}" test -s /opt/cyt-common/discord-proxy/config.yaml || {
+    echo "ERROR: 缺少现有 Discord 专用代理配置" >&2; exit 2;
+  }
+  compose "$COMPOSE_FILE" up -d --no-deps --no-build --no-recreate --wait --wait-timeout "$WAIT_SECONDS" discord-proxy
+fi
+if [[ "$single_container" == true ]]; then
   "${SUDO[@]}" python3 /opt/cyt-common/deploy/single-container/release.py --java "${COMMON_JAVA_IMAGE:?缺少 Common 候选镜像}"
 else
   compose "$COMPOSE_FILE" pull app

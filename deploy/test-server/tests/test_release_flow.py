@@ -132,6 +132,9 @@ case "${1:-}" in
   container)
     if [[ "$*" == *' inspect '* && "${@: -1}" == 'cyt-common-java' ]]; then event='application.inspect'; fi
     ;;
+  exec)
+    if [[ "$*" == *'cyt-common-java python3 - --base-url'* ]]; then event='frontend.verify'; fi
+    ;;
   logs) event='application.logs' ;;
 esac
 printf '%s\\t%s\\t%s; APP_PORT=%s; COMPOSE_PROFILES=%s; CORS_ALLOW_ORIGINS=%s\\n' "$event" "$image" "$*" "${APP_PORT:-}" "${COMPOSE_PROFILES:-}" "${CORS_ALLOW_ORIGINS:-}" >> "$RELEASE_TEST_EVENTS"
@@ -154,6 +157,10 @@ printf '%s' "$RELEASE_TEST_HEALTH_BODY"
 ''')
         self.executable('python3', '''
 case "${1:-}" in
+  */single-container/release.py)
+    printf 'combined.replace\t%s\t%s;\\n' "${COMMON_JAVA_IMAGE:-}" "$*" >> "$RELEASE_TEST_EVENTS"
+    exit 0
+    ;;
   *migrate-database.py)
     operation="${@: -1}"
     printf 'migration.%s\\t%s\\t%s; DATABASE_CONTAINER=%s\\n' "$operation" "${COMMON_JAVA_IMAGE:-}" "$*" "${COMMON_DATABASE_CONTAINER:-}" >> "$RELEASE_TEST_EVENTS"
@@ -220,6 +227,12 @@ esac
         self.assertIn('--build-arg BASE_REGISTRY=' + base_registry, docker_build)
         self.assertIn('--build-arg NPM_REGISTRY=' + npm_registry, docker_build)
         self.assertEqual(self.original_environment, self.environment_file.read_text(encoding='utf-8'))
+        self.assertEqual(self.old_compose, (self.compose / 'docker-compose.yml').read_bytes())
+
+    def test_manual_main_build_defaults_to_test_registry(self):
+        self.success(self.run_release(SKIP_DEPLOY='true'))
+        build = next(event for event in self.events() if event[0] == 'image.build')
+        self.assertIn('--build-arg BASE_REGISTRY=192.168.1.182:5000/cyt-common-ci-r1/', build[2])
         self.assertEqual(self.old_compose, (self.compose / 'docker-compose.yml').read_bytes())
 
     def test_publishes_all_three_dedicated_base_images(self):
@@ -315,6 +328,30 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn('migration.migrate', self.names())
         self.assertNotIn('application.replace', self.names())
+
+    def test_default_deploy_uses_existing_combined_app_and_its_network(self):
+        self.environment_file.write_text(self.external_environment(), encoding='utf-8')
+        (self.compose / 'docker-compose.override.yml').write_text(
+            '{"x-cyt-common-single-container": {}}', encoding='utf-8')
+        self.success(self.run_release(PUBLIC_BASE_URL=''))
+        self.assertEqual(self.old_compose, (self.compose / 'docker-compose.yml').read_bytes())
+        self.assertIn('combined.replace', self.names())
+        self.assertNotIn('application.replace', self.names())
+        self.assertLess(self.names().index('migration.migrate'), self.names().index('combined.replace'))
+        event = next(e for e in self.events() if e[0] == 'migration.migrate')
+        self.assertIn('--network-container app-container-id migrate', event[2])
+
+    def test_existing_combined_database_only_checks_do_not_replace_compose(self):
+        self.environment_file.write_text(self.external_environment(), encoding='utf-8')
+        (self.compose / 'docker-compose.override.yml').write_text(
+            '{"x-cyt-common-single-container": {}}', encoding='utf-8')
+        for mode in ('prepare', 'migrate'):
+            self.success(self.run_release('redeploy.sh', mode))
+            self.assertEqual(self.old_compose, (self.compose / 'docker-compose.yml').read_bytes())
+            self.assertNotIn('combined.replace', self.names())
+            self.assertNotIn('application.replace', self.names())
+        self.assertIn('migration.info', self.names())
+        self.assertIn('migration.migrate', self.names())
 
     def test_cloud_prepare_only_checks_the_external_database(self):
         config = self.external_environment()

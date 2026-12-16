@@ -49,6 +49,86 @@ class MigrationPolicyTests(unittest.TestCase):
         files = MODULE['check_migrations'](root / MODULE['MIGRATION_PATH'])
         self.assertTrue(set(MODULE['LEGACY_MIGRATIONS']).issubset({f.name for f in files}))
 
+    def sample_history(self):
+        # Saved shape of Flyway 11 info against the ordinary main directory.
+        rows = [
+            ('20261208.001', 'grant portal and oa meeting rooms', 'Missing'),
+            ('20261214.001', 'portal wecom document creation', 'Missing'),
+            ('20261215.901', 'wecom member search snapshot', 'Missing'),
+            ('20261215.902', 'raise drive nas list quota', 'Missing'),
+            ('20261209.001', 'wecom member search snapshot', 'Ignored'),
+            ('20261211.001', 'raise drive nas list quota', 'Ignored'),
+        ]
+        return {'migrations': [dict(version=v, description=d, state=s, type='SQL') for v, d, s in rows]}
+
+    def test_standard_and_empty_databases_keep_canonical_sql(self):
+        for state in ['Pending', 'Success']:
+            rows = self.sample_history()['migrations'][-2:]
+            for row in rows:
+                row['state'] = state
+            self.assertFalse(MODULE['uses_test_history']({'migrations': rows}))
+        self.assertFalse(MODULE['uses_test_history']({'migrations': []}))
+
+    def test_partial_ambiguous_or_failed_history_is_rejected(self):
+        for field, value in [('state', 'Failed'), ('type', 'BASELINE'), ('description', 'different')]:
+            report = self.sample_history()
+            report['migrations'][0][field] = value
+            with self.assertRaises(ValueError):
+                MODULE['uses_test_history'](report)
+        rows = self.sample_history()['migrations']
+        for invalid in [rows[1:], rows[:-1], rows + rows, None]:
+            with self.assertRaises(ValueError):
+                MODULE['uses_test_history']({'migrations': invalid})
+        rows[-1]['state'] = 'Success'
+        with self.assertRaises(ValueError):
+            MODULE['uses_test_history']({'migrations': rows})
+
+    def test_real_test_history_rebuilds_exact_versions_and_keeps_future_changes(self):
+        root = Path(__file__).resolve().parents[3]
+        files = MODULE['check_migrations'](root / MODULE['MIGRATION_PATH'])
+        future = self.write('V20991231_001__example.sql')
+        files.append(future)
+        self.assertTrue(MODULE['uses_test_history'](self.sample_history()))
+        with MODULE['test_history_directory'](files) as staged:
+            self.assertEqual(len(files) + 2, len(list(staged.glob('*.sql'))))
+            for source, installed, keep, _ in MODULE['TEST_HISTORY']:
+                expected = (root / MODULE['MIGRATION_PATH'] / source).read_bytes()
+                self.assertEqual(expected, (staged / installed).read_bytes())
+                self.assertEqual(keep, (staged / source).exists())
+            self.assertEqual(future.read_bytes(), (staged / future.name).read_bytes())
+        self.assertFalse(staged.exists())
+
+    def test_changed_mapping_source_and_reserved_version_collision_fail_closed(self):
+        root = Path(__file__).resolve().parents[3]
+        files = MODULE['check_migrations'](root / MODULE['MIGRATION_PATH'])
+        changed = self.write(MODULE['TEST_HISTORY'][0][0])
+        conflict = self.write('V20261215_901__another_operation.sql')
+        for invalid in [files + [conflict], [changed if p.name == changed.name else p for p in files]]:
+            with self.assertRaises(ValueError), MODULE['test_history_directory'](invalid):
+                self.fail('invalid history accepted')
+
+    def test_default_entry_uses_same_database_network_and_strict_validation(self):
+        root = Path(__file__).resolve().parents[3]
+        config = {'services': {'app': {'environment': {
+            'ENV': 'test', 'POSTGRES_URL': 'jdbc:postgresql://cloud.invalid:5432/test',
+            'POSTGRES_USERNAME': 'gateway', 'POSTGRES_PASSWORD': 'fixture-password'}}}}
+        for action in ['info', 'validate', 'migrate']:
+            with self.subTest(action=action), patch('sys.stdin', io.StringIO(json.dumps(config))), \
+                    patch('subprocess.run') as run:
+                run.return_value.stdout = json.dumps(self.sample_history())
+                MODULE['main'](['--root', str(root), '--external-compose-stdin',
+                                '--network-container', 'active-app', action])
+                probe, release = run.call_args_list
+                self.assertEqual(['-outputType=json', 'info'], probe.args[0][-2:])
+                self.assertTrue(probe.kwargs['capture_output'])
+                self.assertEqual(probe.kwargs['env'], release.kwargs['env'])
+                self.assertEqual(action, release.args[0][-1])
+                for call in (probe, release):
+                    self.assertIn('container:active-app', call.args[0])
+                    self.assertIn('-outOfOrder=false', call.args[0])
+                    self.assertIn('-ignoreMigrationPatterns=', call.args[0])
+                    self.assertNotIn('fixture-password', str(call.args))
+
     def test_duplicate_version_is_rejected(self):
         self.write('V20261112_001__first.sql')
         self.write('V20261112_001__second.sql')

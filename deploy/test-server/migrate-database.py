@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Run Common's versioned PostgreSQL changes before replacing the application."""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from urllib.parse import urlsplit
 
 
@@ -33,6 +36,72 @@ FLYWAY_OPTIONS = (
     '-ignoreMigrationPatterns=', '-placeholderReplacement=false',
     '-connectRetries=10',
 )
+
+# This test database received two grants before main, then the snapshot and
+# quota changes after its Dec 14 watermark. These names are immutable history.
+# Keep both grant versions, but never run the two late changes a second time.
+# (source, installed file, keep source as well, SHA-256 of the released SQL)
+TEST_HISTORY = (
+    ('V20261216_001__portal_wecom_document_creation.sql',
+     'V20261214_001__portal_wecom_document_creation.sql', True,
+     'b4d25b9cd7d87000f920231c283cc809952e9f88e57c90522c4be6e8c2203bdf'),
+    ('V20261216_004__grant_portal_and_oa_meeting_rooms.sql',
+     'V20261208_001__grant_portal_and_oa_meeting_rooms.sql', True,
+     'c92ec01aeb86911cb2f17b90485ad4449bab957b4fa2a131f06daba91bd40af3'),
+    ('V20261209_001__wecom_member_search_snapshot.sql',
+     'V20261215_901__wecom_member_search_snapshot.sql', False,
+     '2b572d9789d9609a82bb78f1d1f1a9e977592cead1fa97406c0cad21d190750e'),
+    ('V20261211_001__raise_drive_nas_list_quota.sql',
+     'V20261215_902__raise_drive_nas_list_quota.sql', False,
+     '054fa5d4b7bf49c4a472a63fed3f76b80beb29557f8de7e7ef1655a2bf790797'),
+)
+
+
+def sql_identity(name):
+    version, description = name[1:-4].split('__', 1)
+    return version.replace('_', '.'), description.replace('_', ' ')
+
+
+def uses_test_history(report):
+    """Match only the known divergent test history, never a URL or a DB name."""
+    try:
+        rows = report['migrations']
+        if not isinstance(rows, list) or report.get('exception') or report.get('error'):
+            raise ValueError
+        states = {row['version']: (row['description'], row['state'], row['type']) for row in rows}
+        if len(states) != len(rows):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise ValueError('无法识别 Flyway 历史，停止发布') from None
+    aliases = dict(sql_identity(dst) for _, dst, _, _ in TEST_HISTORY)
+    if not states.keys() & aliases.keys():
+        return False
+    for version, description in aliases.items():
+        if states.get(version) != (description, 'Missing', 'SQL'):
+            raise ValueError('测试库特殊版本缺失或冲突：' + version)
+    for source, _, keep, _ in TEST_HISTORY:
+        if not keep:
+            version, description = sql_identity(source)
+            if states.get(version) != (description, 'Ignored', 'SQL'):
+                raise ValueError('测试库同时包含不兼容的迁移版本：' + version)
+    return True
+
+
+@contextmanager
+def test_history_directory(files):
+    """Create a read-only Flyway input without editing the checkout or database."""
+    contents = {path.name: path.read_bytes() for path in files}
+    for source, installed, keep, digest in TEST_HISTORY:
+        if installed in contents or source not in contents or sha256(contents[source]).hexdigest() != digest:
+            raise ValueError('测试库已发布 SQL 缺失、被修改或版本冲突：' + source)
+        contents[installed] = contents[source]
+        if not keep:
+            del contents[source]
+    with tempfile.TemporaryDirectory(prefix='cyt-common-flyway-') as directory:
+        for name, data in contents.items():
+            (Path(directory) / name).write_bytes(data)
+        check_migrations(directory)
+        yield Path(directory)
 
 
 def check_migrations(directory):
@@ -156,8 +225,27 @@ def main(argv=None):
     else:
         environment.update(database_environment(container))
     image = os.environ.get('COMMON_FLYWAY_IMAGE', FLYWAY_IMAGE)
-    subprocess.run(flyway_command(container, directory, image, args.command),
-                   env=environment, check=True)
+
+    def run(location):
+        subprocess.run(flyway_command(container, location, image, args.command),
+                       env=environment, check=True)
+
+    # Explicit SQL directories are already resolved by their caller. Normal
+    # releases inspect history using the same connection and network as migrate.
+    if not args.migrations_dir:
+        probe = flyway_command(container, directory, image, 'info')
+        probe.insert(-1, '-outputType=json')
+        result = subprocess.run(probe, env=environment, check=True, capture_output=True)
+        try:
+            report = json.loads(result.stdout)
+        except (ValueError, UnicodeError):
+            raise ValueError('Flyway 历史查询未返回有效 JSON') from None
+        if uses_test_history(report):
+            print('==> 已识别 CYT 测试库历史，按原版本严格校验', flush=True)
+            with test_history_directory(files) as resolved:
+                run(resolved)
+            return
+    run(directory)
 
 
 if __name__ == '__main__':

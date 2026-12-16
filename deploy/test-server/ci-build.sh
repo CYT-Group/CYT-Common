@@ -39,6 +39,8 @@ if [[ -n "${BUILD_NUMBER:-}" ]]; then
   default_tag="git-${revision:0:12}-$BUILD_NUMBER"
 fi
 export SOURCE_SHA="$revision"
+# Match the Jenkins bootstrap for manual main releases on the CYT test host.
+export BASE_REGISTRY="${BASE_REGISTRY-192.168.1.182:5000/cyt-common-ci-r1/}"
 export COMMON_JAVA_IMAGE="${COMMON_JAVA_IMAGE:-${REGISTRY:-192.168.1.182:5000}/cyt-common-java:${IMAGE_TAG:-$default_tag}}"
 
 echo "==> 1/2 构建镜像并推送"
