@@ -10,19 +10,11 @@
 4. 正常发布时，`ci-build.sh` 按协议 1 校验 SQL、构建推送候选镜像，再由 `redeploy.sh` 等待 PostgreSQL、执行 Flyway 并更新应用。测试编排关闭应用启动期 Flyway。
 5. 应用健康检查要求 `database=postgresql`，默认使用 Compose 实际发布的端口。配置 `PUBLIC_BASE_URL` 时，再验证公网首页和静态资源。验证成功后才将候选镜像写入 `.env`，已有密码和其他设置继续沿用。
 
-### Windows Jenkins 测试任务
-
-当前使用 [cyt-common-test](jenkins/windows/cyt-common-test.xml)。选择 `BRANCH=main`，可用 `RELEASE_SHA` 指定预期提交。正常发布将 `VERIFY_ONLY` 和 `SKIP_DEPLOY` 都设为 `false`。`VERIFY_ONLY=true` 只检查提交和 SQL 文件格式，`SKIP_DEPLOY=true` 构建并推送候选镜像后停止。
-
-[common-test-release.py](jenkins/windows/common-test-release.py) 在控制机的临时目录检出 GitHub 的 main，调用 [local_dist.py](jenkins/windows/local_dist.py) 构建前端，再将前端打进 Java 应用。上传到测试机后使用构建号和提交号标记镜像，并调用测试机固定的 `/opt/cyt-common/deploy/redeploy.sh` 执行 `update`。只有指定完整 SHA 且与本地已验证缓存完全一致时，GitHub 获取失败才可使用该缓存。
-
-恢复到新的 Windows 控制机时，将这两个 Python 文件放到 `%LOCALAPPDATA%\CYT-Common-Jenkins\`，按实际安装位置检查模板中的 Python 3.11 和脚本中的 Git 路径。运行账号需具备仓库读取权限、已核验的测试机 SSH 主机密钥和登录权限，以及 Node、npm、Java 21 和 Maven 环境。仓库中的 `local_dist.py` 仅包含测试发布所需的函数，已有控制机若与其他任务共用此文件，请保留其他任务使用的函数。凭据、订阅和本地缓存均由控制机单独维护。
-
-另一套 Linux Jenkins 模板 [job-deploy.xml](jenkins/job-deploy.xml) 使用 Git SCM 和 Git Parameter，入口为 `jenkins-build.sh`。两种方式均从测试服 `.env` 读取 `CORS_ALLOW_ORIGINS` 配置公网来源。
+Jenkins 的 `job-deploy.xml` 使用 Git SCM 检出所选分支，由 Git Parameter 动态列出分支。构建按 Jenkins 的检出提交生成独立镜像和版本记录。`VERIFY_ONLY=true` 只校验版本和 SQL，`SKIP_DEPLOY=true` 校验后构建并推送候选镜像。公网来源通过 `.env` 的 `CORS_ALLOW_ORIGINS` 传入应用。
 
 ### CYT 现有测试服从 main 发布
 
-从命令行发布时，使用 `CYT-Group/CYT-Common` 的干净检出，在有 Docker 权限的测试构建节点运行 `bash deploy/test-server/ci-build.sh`。只检查数据库时可运行 `bash deploy/test-server/redeploy.sh "$PWD" prepare`。不要手工替换数据库历史表或指定上次发布的 SQL 目录。
+使用 `CYT-Group/CYT-Common` 的干净检出，在有 Docker 权限的测试构建节点运行 `bash deploy/test-server/ci-build.sh`。Jenkins 的构建任务也使用这份入口。只检查数据库时可运行 `bash deploy/test-server/redeploy.sh "$PWD" prepare`。不要手工替换数据库历史表或指定上次发布的 SQL 目录。
 
 测试库早期执行过 `20261208.001` 和 `20261214.001`，通讯录快照与网盘配额在该库使用 `20261215.901` 和 `20261215.902`。测试发布工具先用同一连接执行 Flyway info。仅在这四条历史与两条未按主线日期安装的记录完整匹配时，工具才会校验四份 SQL 的 SHA-256，在临时目录还原已经发布的文件名。两条旧授权和主线授权同时保留，快照和配额各保留实际执行过的一个版本。后续 SQL 自动沿用主线版本。新库与标准库使用原目录。出现部分匹配、版本冲突、脚本被修改或缺失时会停止发布。生产发布流程不使用该转换。
 
