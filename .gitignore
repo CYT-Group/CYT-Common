@@ -6,6 +6,7 @@
 **/application-local.properties
 **/*.log
 .idea/
+.openidea/
 .workbuddy-ai/
 work/
 
