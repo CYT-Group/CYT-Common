@@ -97,7 +97,8 @@ public final class AliexpressReviewsAdapter implements PlatformAdapter {
         var product = products.getOrDefault(parent + ":" + child, Map.of());
         if (product.get("product_id") != null && id(product, "product_id") != productId)
           throw invalidData("子订单的商品与评价不一致");
-        String date = str(review, "buyer_fb_date").strip();
+        String feedbackTime = str(review, "buyer_fb_date").strip();
+        String date = feedbackTime;
         if (date.isEmpty()) date = str(review, "valid_date").strip();
         try {
           date = LocalDate.parse(date.substring(0, 10)).toString();
@@ -110,7 +111,7 @@ public final class AliexpressReviewsAdapter implements PlatformAdapter {
             "product_id", Long.toString(productId), "sku", str(product, "sku_code"),
             "product_name", str(product, "product_name"), "rating", Integer.parseInt(stars),
             "content", str(review, "buyer_feedback"), "review_date", date,
-            "platform_replied", !reply.isEmpty(), "raw", obj("reply_body", reply)));
+            "platform_replied", !reply.isEmpty(), "raw", obj("reply_body", reply, "buyer_fb_date", feedbackTime)));
       }
     }
     // A full order page can contain zero reviews. Continue based on orders, not ratings.

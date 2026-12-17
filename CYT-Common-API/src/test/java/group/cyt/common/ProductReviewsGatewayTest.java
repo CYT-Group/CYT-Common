@@ -163,6 +163,7 @@ class ProductReviewsGatewayTest {
     assertEquals(4, item.get("rating"));
     assertEquals("Demo text", item.get("content"));
     assertEquals("2026-12-12", item.get("review_date"));
+    assertEquals("2026-12-12 00:01:00", map(item.get("raw")).get("buyer_fb_date"));
     assertEquals(true, item.get("platform_replied"));
     assertFalse(write(page).contains("PRIVATE"));
     verify(credentials).requireAccount("aliexpress", "demo", "cs");
