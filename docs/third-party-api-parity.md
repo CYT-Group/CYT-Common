@@ -20,7 +20,11 @@
 
 企微回调使用 SHA-1 验签与 AES 解密，校验企业接收标识，限制 XML 大小、深度并拒绝 DTD/实体。事件按提交回执确定所有者，加密保存，持久去重；转发使用可恢复租约，失败重试，未配目标时可轮询。事件具有至少一次投递语义，消费者按 `event_id` 去重。
 
-两版保留领星只读策略：`lingxing.workorder.add`、`lingxing.workorder.audit`、`lingxing.refund.create` 有兼容契约，实际调用拒绝，环境变量不能打开。Winit、Shopify、Gmail 写入继续受各自测试目标白名单控制；审批修改受显式授权、确认和幂等控制。
+领星通用入口保持只读，工单新增、审核和通用退款写入均被拒绝。Java 正式网关只为 CS 的 Amazon 退款回写保留一个例外。Winit、Shopify、Gmail 的写入仍受各自原有策略控制。
+
+CS 必须先核对原单、完成售后审批并由执行人在工作台明确确认。网关核验 CS 服务身份、`GATEWAY_CS_AMAZON_REFUND_TOKEN_SHA256` 指纹、`lingxing.refund.create` 精确授权和默认账号。更换 CS 凭据时须同步更新指纹。只有已发货的单行商品本金符合条件。每笔 Amazon 原单只允许一次上游尝试，超时或回执缺失时必须先核对。批量调用、管理模拟、后台代确认和测试环境不得发起退款。
+
+使用只读接口 `GET /integrations/lingxing/refund/cs-readiness` 核对权限。正式服务返回 `cs_approved_only`，测试服务返回 `test_read_only`。这项检查不调用领星退款接口，也不验证上游是否能完成实际退款。
 
 Gmail 附件读取核验实际邮箱、原邮件 MIME 归属、类型、文件头和大小。发送支持最多 5 个附件、单个 10 MiB、合计 20 MiB；不从调用方 URL 或文件路径下载附件。邮件正文、附件内容和花名册数据按敏感字段脱敏。
 

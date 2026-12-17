@@ -292,7 +292,7 @@ public class LingxingAdapter implements PlatformAdapter {
         return JsonUtils.map(out);
       } catch (TokenExpired e) {
         // A token revoked elsewhere still reads as valid locally until it expires; re-fetch once.
-        if (attempt > 0) throw e;
+        if (attempt > 0 || path.equals("/basicOpen/openapi/salesOrder/refundOrder")) throw e;
       }
     }
   }
@@ -419,7 +419,7 @@ public class LingxingAdapter implements PlatformAdapter {
       case "orders.detail" -> ordersDetail(account, p, system);
       case "orders.fulfillment_origin" -> LingxingShipmentOrigin.read(
           system, p, (path, body) -> post(account, path, body, system));
-      case "refund.create" -> refundCreate(account, p, system);
+      case "refund.create" -> throw GatewayException.forbidden("退款仅通过 CS 审批专用路径执行");
       case "inventory.list" ->
           rawAndTotal(
               post(
@@ -1005,9 +1005,15 @@ public class LingxingAdapter implements PlatformAdapter {
     return JsonUtils.obj("items", rows, "total", rows.size(), "request_id", out.get("request_id"));
   }
 
-  /** Real money: allowed only for accounts on the test-write whitelist. */
-  private Object refundCreate(String account, Map<String, Object> p, String system) {
-    writePolicy.requireTarget("lingxing", account(account, system));
+  void checkCsAmazonAccount() {
+    cred("default", "cs");
+  }
+
+  /** Invoked only after GatewayExecutor authenticates CS and claims the original order. */
+  public Object invokeCsAmazonRefund(Map<String, Object> p, String system) {
+    if (!"cs".equals(system)) throw GatewayException.forbidden("仅限 CS");
+    CsAmazonRefund.validate(p);
+    String account = "default";
     var out =
         post(
             account,
@@ -1024,6 +1030,8 @@ public class LingxingAdapter implements PlatformAdapter {
                         "data",
                         omitEmpty(JsonUtils.list(p.get("data")))))),
             system);
+    if (JsonUtils.str(out, "request_id").isBlank())
+      throw new GatewayException(502, "missing_receipt", "领星缺少退款请求凭证，请核对", false);
     return rawAndRequestId(out);
   }
 

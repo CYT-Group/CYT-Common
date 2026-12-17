@@ -32,6 +32,17 @@ public class TestWritePolicy {
     this.settings = settings;
   }
 
+  public void requireCsAmazon(String system, jakarta.servlet.http.HttpServletRequest request, boolean mock) {
+    String auth = request.getHeader("Authorization");
+    String pin = settings.get("GATEWAY_CS_AMAZON_REFUND_TOKEN_SHA256");
+    if (!settings.production() || mock || !"cs".equals(system) || auth == null
+        || group.cyt.common.module.auth.service.AuthenticationService.authenticatedApiKeyId().isBlank()
+        || !auth.startsWith("Bearer cyt_") || !pin.matches("[0-9a-f]{64}")
+        || !group.cyt.common.core.util.JsonUtils.equal(
+            pin, group.cyt.common.core.util.JsonUtils.sha(auth.substring(7).trim())))
+      throw GatewayException.forbidden("仅限已认证的 CS 正式服务执行 Amazon 退款");
+  }
+
   public boolean authorizeCsOrderUpdate(String system, String store, String apiKeyId) {
     // The executor checks the operation grant first. The adapter then verifies the
     // credential, actual shop domain and write_orders scope for this specific store.

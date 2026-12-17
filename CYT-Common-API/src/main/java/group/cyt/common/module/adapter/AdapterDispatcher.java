@@ -5,6 +5,8 @@ import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.module.adapter.portal.PortalDirectoryAdapter;
 import group.cyt.common.module.adapter.support.BusinessWorkflows;
 import group.cyt.common.module.adapter.shopify.ShopifyAdapter;
+import group.cyt.common.module.adapter.lingxing.CsAmazonRefund;
+import group.cyt.common.module.adapter.lingxing.LingxingAdapter;
 import group.cyt.common.module.adapter.wecom.WecomMemberSearchSnapshots;
 import group.cyt.common.module.adapter.wecom.approval.WecomApprovalService;
 import group.cyt.common.module.registry.model.OperationDefinition;
@@ -97,6 +99,10 @@ public class AdapterDispatcher {
 
   public Object invokeCsOrderWriteback(
       OperationDefinition op, Map<String, Object> params, String system) {
+    if (CsAmazonRefund.OP.equals(op.key())) {
+      if (mock(op) || !"cs".equals(system)) throw GatewayException.forbidden("未授权的领星回写");
+      return ((LingxingAdapter) adapter(op, params)).invokeCsAmazonRefund(params, system);
+    }
     if (mock(op)) throw GatewayException.config("正式店铺订单回写需要真实 Shopify 连接");
     return adapters.stream()
         .filter(ShopifyAdapter.class::isInstance)

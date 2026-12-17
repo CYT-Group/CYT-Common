@@ -5,6 +5,7 @@ import group.cyt.common.core.http.BinaryUpload;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.AdapterDispatcher;
+import group.cyt.common.module.adapter.lingxing.CsAmazonRefund;
 import group.cyt.common.module.adapter.portal.PortalDirectoryAdapter;
 import group.cyt.common.module.adapter.support.TestWritePolicy;
 import group.cyt.common.module.auth.service.AuthenticationService;
@@ -169,7 +170,15 @@ public class GatewayExecutor {
         quota.consume(system + ":" + organization.key(), organizationQuota);
         consumePlatformQuota(organization.platform());
       }
-      boolean csOrderWriteback = writePolicy.authorizeCsLiveRefund(
+      boolean amazon = CsAmazonRefund.OP.equals(key);
+      String amazonApproval = null;
+      if (amazon) {
+        CsAmazonRefund.requireExecution(writePolicy, system, mock, validated, idempotencyKey);
+        amazonApproval = idempotencyKey;
+        // One upstream attempt per original order, even if a second approval has a different ID.
+        idempotencyKey = "cs-amazon-order:" + JsonUtils.str(validated, "amazonOrderId");
+      }
+      boolean csOrderWriteback = amazon || writePolicy.authorizeCsLiveRefund(
               system, key, JsonUtils.str(validated, "store").trim(),
               AuthenticationService.authenticatedApiKeyId())
           || switch (key) {
@@ -196,9 +205,10 @@ public class GatewayExecutor {
         throw GatewayException.invalid("群晖原件下载须通过专用 HTTP 入口调用");
       if (source != null) source.prepare();
       String hash = JsonUtils.sha(JsonUtils.write(JsonUtils.sorted(validated)));
+      if (amazon) hash = JsonUtils.sha(amazonApproval + ":" + hash);
       if (platform.equals("docusign") || (op.tags() != null && op.tags().contains("business")))
         hash = JsonUtils.sha(hash + ":" + mock + ":" + adapters.environment());
-      if (op.idempotent() && idempotencyKey != null && !idempotencyKey.isBlank()) {
+      if ((amazon || op.idempotent()) && idempotencyKey != null && !idempotencyKey.isBlank()) {
         try {
           claim =
               store.insert(

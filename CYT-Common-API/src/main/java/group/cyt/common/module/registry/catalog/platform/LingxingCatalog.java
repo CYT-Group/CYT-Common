@@ -1230,6 +1230,8 @@ public final class LingxingCatalog implements PlatformCatalog {
 
   private static BuiltinOperation refundCreate() {
     return operation("lingxing.refund.create")
+        .sensitive(true)
+        .idempotent(true)
         .requestExample(
             object(
                 "sid", 10001,
@@ -1248,7 +1250,7 @@ public final class LingxingCatalog implements PlatformCatalog {
                                 "currency", "USD"))))))
         .summary("发起订单退款（写）")
         .description(
-            "路径 /basicOpen/openapi/salesOrder/refundOrder。🔴 真金白银的写操作，需 GATEWAY_ENABLE_TEST_WRITES=1 且账号在 GATEWAY_TEST_LINGXING_ACCOUNTS 白名单，否则直接 Forbidden。（当前只读接入：该操作已禁用，调用必 Forbidden）")
+            "仅允许 CS 正式服务按已审批的 Amazon 原单回写单行商品本金。测试环境、管理模拟、批量调用和通用领星写入均不开放。")
         .since("2026-10")
         .category("订单")
         .order(11)
@@ -1313,7 +1315,7 @@ public final class LingxingCatalog implements PlatformCatalog {
                     new CapabilityReview.Evidence(
                         "src/main/java/group/cyt/common/module/adapter/lingxing/LingxingAdapter.java",
                         848,
-                        "private Object refundCreate("))))
+                        "public Object invokeCsAmazonRefund("))))
         .build();
   }
 
