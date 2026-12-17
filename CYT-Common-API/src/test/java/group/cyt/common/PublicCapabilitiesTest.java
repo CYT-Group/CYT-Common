@@ -93,6 +93,10 @@ class PublicCapabilitiesTest {
       if (key.equals("shopify.orders.list")) {
         operationSchema = operationSchema.deepCopy();
         var only = ((ObjectNode) operationSchema.path("properties")).remove("confirmations_only");
+        var last4 = ((ObjectNode) operationSchema.path("properties")).remove("card_last4");
+        assertNotNull(last4);
+        assertEquals(JsonUtils.tree(Map.of("type", "string", "enum", List.of("include", "only"))),
+            normalize(last4, last4));
         assertNotNull(only);
         assertEquals(JsonUtils.tree(Map.of("type", "boolean", "default", false)), normalize(only, only));
       }

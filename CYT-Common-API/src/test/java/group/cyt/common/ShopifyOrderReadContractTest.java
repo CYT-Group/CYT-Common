@@ -249,6 +249,54 @@ class ShopifyOrderReadContractTest {
   }
 
   @Test
+  void cardSearchOnlyReturnsLastFourForCsOnRegularAndHistoryPages() {
+    var http = mock(UpstreamHttp.class);
+    var item = order(List.of(line(1)), false, null);
+    item.put("transactions", List.of(
+        JsonUtils.obj("id", "tx1", "kind", "SALE", "paymentDetails", Map.of("number", "•••• 0042 ")),
+        JsonUtils.obj("id", "tx2", "paymentDetails", null)));
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(JsonUtils.obj("data",
+        JsonUtils.obj("orders", JsonUtils.obj("edges", List.of(JsonUtils.obj("node", item)),
+            "pageInfo", Map.of("hasNextPage", false)))));
+    var gateway = adapter(http);
+    var request = params();
+    request.put("card_last4", "include");
+    var operation = operation("orders.list");
+    assertThrows(GatewayException.class, () -> gateway.invoke(operation, request, "fixture"));
+    var regular = JsonUtils.map(gateway.invoke(operation, request, "cs"));
+    assertEquals("0042", JsonUtils.at(regular, "items.0.transactions.0.card_last4"));
+    assertEquals("SALE", JsonUtils.at(regular, "items.0.transactions.0.kind"));
+    assertFalse(JsonUtils.write(regular).contains("paymentDetails"));
+    request.put("card_last4", "only");
+    var history = JsonUtils.map(gateway.invoke(operation, request, "cs"));
+    assertEquals("only", history.get("card_last4"));
+    assertEquals(List.of(Map.of("id", ID, "transactions", List.of(
+        Map.of("id", "tx1", "card_last4", "0042"), Map.of("id", "tx2")))), history.get("items"));
+    var body = ArgumentCaptor.forClass(Map.class);
+    verify(http, times(2)).object(anyString(), anyString(), anyMap(), body.capture());
+    assertEquals(true, JsonUtils.at(body.getAllValues().getFirst(), "variables.withCardLast4"));
+    var query = body.getValue().get("query").toString();
+    assertTrue(query.contains("CardPaymentDetails"));
+    assertFalse(query.contains("customer") || query.contains("lineItems"));
+  }
+
+  @Test
+  void onlyCardAccessErrorsPermitAnOrderRetryWithoutPaymentDetails() {
+    var http = mock(UpstreamHttp.class);
+    var gateway = adapter(http);
+    var request = params();
+    request.put("card_last4", "include");
+    var denied = Map.of("path", List.of("orders", "transactions", 0, "paymentDetails"),
+        "extensions", Map.of("code", "ACCESS_DENIED"));
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(
+        JsonUtils.obj("errors", List.of(denied)),
+        JsonUtils.obj("errors", List.of(denied, Map.of("path", List.of("orders", "lineItems")))));
+    var operation = operation("orders.list");
+    assertEquals(403, assertThrows(GatewayException.class, () -> gateway.invoke(operation, request, "cs")).status);
+    assertEquals(502, assertThrows(GatewayException.class, () -> gateway.invoke(operation, request, "cs")).status);
+  }
+
+  @Test
   void confirmationsOnlyKeepsPaginationAndDoesNotLoadCustomerOrLineData() {
     var http = mock(UpstreamHttp.class);
     var page = JsonUtils.obj("hasNextPage", true, "endCursor", "next");

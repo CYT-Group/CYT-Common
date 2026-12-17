@@ -556,6 +556,9 @@ public final class ShopifyCatalog implements PlatformCatalog {
                     "confirmations_only",
                     object("type", "boolean", "default", false,
                         "description", "仅返回 id 和 confirmationNumber，用于回填历史订单确认单号"),
+                    "card_last4",
+                    object("type", "string", "enum", array("include", "only"),
+                        "description", "客服订单同步可选。include 随流水返回卡号后四位，only 仅回填订单及流水 ID 和卡号后四位。"),
                     "store",
                     object(
                         "anyOf",

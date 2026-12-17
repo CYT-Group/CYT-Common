@@ -57,10 +57,19 @@ query OrderConfirmations($first: Int!, $query: String, $after: String, $sortKey:
   }
 }
 """),
+  ORDER_CARD_LAST4(
+"""
+query OrderCardLast4($first: Int!, $query: String, $after: String, $sortKey: OrderSortKeys, $reverse: Boolean) {
+  orders(first: $first, query: $query, after: $after, sortKey: $sortKey, reverse: $reverse) {
+    edges { node { id transactions(first: 20) { id paymentDetails { ... on CardPaymentDetails { number } } } } }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+"""),
   ORDERS(
 """
 
-query Orders($first: Int!, $query: String, $after: String, $sortKey: OrderSortKeys, $reverse: Boolean) {
+query Orders($first: Int!, $query: String, $after: String, $sortKey: OrderSortKeys, $reverse: Boolean, $withCardLast4: Boolean! = false) {
   orders(first: $first, query: $query, after: $after, sortKey: $sortKey, reverse: $reverse) {
     edges { node {
       id name confirmationNumber createdAt updatedAt note tags email
@@ -81,6 +90,7 @@ query Orders($first: Int!, $query: String, $after: String, $sortKey: OrderSortKe
         variant { title }
       } } pageInfo { hasNextPage hasPreviousPage endCursor } }
       transactions(first: 20) { id kind status gateway processedAt paymentId
+        paymentDetails @include(if: $withCardLast4) { ... on CardPaymentDetails { number } }
         amountSet { shopMoney { amount currencyCode } } }
     } }
     pageInfo { hasNextPage endCursor }

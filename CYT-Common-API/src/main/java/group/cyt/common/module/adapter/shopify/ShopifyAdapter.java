@@ -83,6 +83,11 @@ public class ShopifyAdapter implements PlatformAdapter {
     if (version.isBlank()) version = "2026-07";
     if (!version.matches("[0-9]{4}-[0-9]{2}")) throw GatewayException.config("Shopify API 版本格式无效");
     String key = op.key().substring(8);
+    if (key.equals("orders.list") && p.containsKey("card_last4")) {
+      if (!"cs".equals(system)) throw GatewayException.forbidden("仅客服系统可同步卡号后四位");
+      if (Boolean.TRUE.equals(p.get("confirmations_only")))
+        throw GatewayException.invalid("确认单号与卡号回填不能同时请求");
+    }
     boolean liveRefund = csOrderWriteback && key.equals("refunds.create");
     boolean verifyShop = liveRefund || (csOrderWriteback && key.equals("orders.update"));
     Client c =
@@ -428,6 +433,26 @@ public class ShopifyAdapter implements PlatformAdapter {
     return order;
   }
 
+  /** Keep only the four searchable digits. Never pass paymentDetails to list consumers. */
+  private Map<String, Object> cardLast4(Map<String, Object> node, boolean only) {
+    if (!(node.get("transactions") instanceof List<?> transactions))
+      throw new GatewayException(502, "upstream_error", "Shopify 订单缺少交易流水", false);
+    var order = only ? JsonUtils.obj("id", node.get("id")) : new LinkedHashMap<>(node);
+    var rows = new ArrayList<Map<String, Object>>();
+    for (Object value : transactions) {
+      var tx = new LinkedHashMap<>(JsonUtils.map(value));
+      var number = JsonUtils.at(tx.remove("paymentDetails"), "number");
+      if (only) tx.keySet().retainAll(Set.of("id"));
+      if (number instanceof String masked && masked.strip().matches(".*[0-9]{4}")) {
+        var trimmed = masked.strip();
+        tx.put("card_last4", trimmed.substring(trimmed.length() - 4));
+      }
+      rows.add(tx);
+    }
+    order.put("transactions", rows);
+    return order;
+  }
+
   private Object list(Client c, String key, Map<String, Object> p) {
     if (key.equals("refunds.list") && p.get("order_ids") instanceof List<?> ids) {
       if (p.get("query") != null || p.get("after") != null)
@@ -436,7 +461,8 @@ public class ShopifyAdapter implements PlatformAdapter {
     }
     ShopifyQuery template =
         switch (key) {
-          case "orders.list" -> Boolean.TRUE.equals(p.get("confirmations_only")) ? ORDER_CONFIRMATIONS : ORDERS;
+          case "orders.list" -> Boolean.TRUE.equals(p.get("confirmations_only")) ? ORDER_CONFIRMATIONS :
+              "only".equals(p.get("card_last4")) ? ORDER_CARD_LAST4 : ORDERS;
           case "products.list" -> PRODUCTS;
           case "returns.list" -> RETURNS;
           default -> REFUNDS;
@@ -444,6 +470,8 @@ public class ShopifyAdapter implements PlatformAdapter {
     var variables =
         JsonUtils.obj("first", p.get("limit"), "query", p.get("query"), "after", p.get("after"));
     String filter = JsonUtils.str(p, "query");
+    boolean includeCard = template == ORDERS && "include".equals(p.get("card_last4"));
+    if (includeCard) variables.put("withCardLast4", true);
     boolean exactRefundRead = template == REFUNDS && filter.matches("id:[1-9][0-9]*")
         && p.get("limit") instanceof Number n && n.intValue() == 1 && p.get("after") == null;
     if (exactRefundRead) {
@@ -460,7 +488,17 @@ public class ShopifyAdapter implements PlatformAdapter {
       // 再大会撞 Shopify 单查询 1000 点上限。调用方要 250 也只给 50，翻页靠 endCursor。
       variables.put("first", Math.min(50, n.intValue()));
     }
-    var result = query(c, template, variables);
+    var responseBody = request(c, template.document(), variables);
+    if (includeCard) {
+      // The caller can retry the same order page without the optional field.
+      // Never return partial data or mask errors involving other order fields.
+      var errors = JsonUtils.list(responseBody.get("errors"));
+      if (!errors.isEmpty() && errors.stream().map(JsonUtils::map).allMatch(error ->
+          "ACCESS_DENIED".equals(JsonUtils.at(error, "extensions.code"))
+              && JsonUtils.list(error.get("path")).contains("paymentDetails")))
+        throw GatewayException.forbidden("Shopify 未授权读取交易卡号后四位");
+    }
+    var result = graphqlData(responseBody);
     String resource = key.split("\\.")[0];
     var connection = JsonUtils.map(result.get(resource.equals("refunds") ? "orders" : resource));
     var edges = JsonUtils.list(connection.get("edges"));
@@ -474,6 +512,8 @@ public class ShopifyAdapter implements PlatformAdapter {
     for (Object edge : edges) {
       var node = JsonUtils.map(JsonUtils.map(edge).get("node"));
       if (template == ORDER_CONFIRMATIONS) items.add(node);
+      else if (template == ORDER_CARD_LAST4) items.add(cardLast4(node, true));
+      else if (includeCard) items.add(completeOrderLines(c, cardLast4(node, false), lineBudget));
       else if (resource.equals("orders")) items.add(completeOrderLines(c, node, lineBudget));
       else if (resource.equals("products")) items.add(productListNode(node));
       else if (!resource.equals("refunds")) items.add(node);
@@ -508,6 +548,7 @@ public class ShopifyAdapter implements PlatformAdapter {
     var response = JsonUtils.obj(
         "items", items, "page_info", connection.get("pageInfo"), "store", c.store(), "mock", false);
     if (template == ORDER_CONFIRMATIONS) response.put("confirmations_only", true);
+    if (template == ORDER_CARD_LAST4 || includeCard) response.put("card_last4", p.get("card_last4"));
     if (exactRefundRead) response.put("complete_order_id", expectedOrderId);
     return response;
   }
