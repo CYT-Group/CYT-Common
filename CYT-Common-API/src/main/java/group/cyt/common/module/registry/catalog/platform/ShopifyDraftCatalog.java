@@ -47,6 +47,9 @@ final class ShopifyDraftCatalog {
             "store", store, "reference", reference, "confirm", object("const", true),
             "email", email, "currency", pattern("^[A-Z]{3}$"), "customer_id", gid("Customer"),
             "address", address, "note", string(5000), "shipping_price", price,
+            "shipping_title", string(255), "discount_type", pattern("^(PERCENTAGE|FIXED_AMOUNT)$"),
+            "discount_value", price,
+            "tags", object("type", "array", "maxItems", 249, "items", string(55)),
             "items", object("type","array","minItems",1,"maxItems",100,"items",item)),
         object(
             "store", EXAMPLE_STORE,
