@@ -25,6 +25,8 @@ public final class ShopifyCatalog implements PlatformCatalog {
     catalog.operation(disputesList());
     catalog.operation(ordersUpdate());
     catalog.operation(ordersCancel());
+    catalog.operation(orderHolds(false));
+    catalog.operation(orderHolds(true));
     catalog.operation(productsGet());
     catalog.operation(productsList());
     catalog.operation(refundsCreate());
@@ -947,6 +949,41 @@ public final class ShopifyCatalog implements PlatformCatalog {
             CapabilityReview.Depth.ENHANCED, "核对店铺、版本、履约及付款金额后执行。",
             "取消任务受理后需再次读取订单。", List.of(
                 new CapabilityReview.Evidence(adapter, 109, "case \"orders.cancel\""))))
+        .build();
+  }
+
+  private static BuiltinOperation orderHolds(boolean release) {
+    String adapter = "src/main/java/group/cyt/common/module/adapter/shopify/ShopifyOrderHolds.java";
+    var properties = object(
+        "store", object("type", "string", "pattern", "^[a-z0-9][a-z0-9-]*\\.myshopify\\.com$"),
+        "order_id", object("type", "string", "pattern", "^gid://shopify/Order/[1-9][0-9]*$"));
+    var required = array("store", "order_id");
+    var example = object("store", "example-shop.myshopify.com", "order_id", "gid://shopify/Order/123");
+    var builder = operation(release ? "shopify.orders.release_hold" : "shopify.orders.holds");
+    if (release) {
+      required.add("updated_at").add("fulfillment_order_id").add("hold_id").add("confirm");
+      properties.set("updated_at", object("type", "string", "minLength", 1, "maxLength", 50));
+      properties.set("fulfillment_order_id", object("type", "string", "pattern", "^gid://shopify/FulfillmentOrder/[1-9][0-9]*$"));
+      properties.set("hold_id", object("type", "string", "pattern", "^gid://shopify/FulfillmentHold/[1-9][0-9]*$"));
+      properties.set("confirm", object("type", "boolean", "enum", array(true)));
+      example.put("updated_at", "2026-12-01T00:00:00Z").put("confirm", true)
+          .put("fulfillment_order_id", "gid://shopify/FulfillmentOrder/456")
+          .put("hold_id", "gid://shopify/FulfillmentHold/789");
+      builder.tags("write", "danger", "idempotency_required").idempotent(true).retries(0);
+    } else {
+      builder.tags("read");
+    }
+    return builder.requestExample(example).category("订单").sensitive(true)
+        .summary(release ? "解除指定的 Shopify 暂缓发货" : "查询 Shopify 暂缓发货原因")
+        .description(release ? "核对订单版本、履约单和暂缓记录，单次只解除一项。" : "返回可见履约单的暂缓记录、原因及店铺写权限。")
+        .quota(release ? "30/min" : "60/min")
+        .officialDocs("https://shopify.dev/docs/api/admin-graphql/2026-07/"
+            + (release ? "mutations/fulfillmentOrderReleaseHold" : "objects/FulfillmentHold"))
+        .params(object("type", "object", "additionalProperties", false, "required", required, "properties", properties))
+        .review(new CapabilityReview(adapter, "客服核对风险订单暂缓记录。", "按订单核对履约单及暂缓编号。",
+            "受店铺履约权限限制。", "ready", List.of(), CapabilityReview.Depth.ENHANCED,
+            "校验店铺及订单归属。", "解除一项后仍可能有其他暂缓。",
+            List.of(new CapabilityReview.Evidence(adapter, release ? 76 : 46, release ? "release" : "inspect"))))
         .build();
   }
 

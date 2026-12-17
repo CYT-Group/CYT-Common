@@ -182,7 +182,7 @@ public class GatewayExecutor {
               system, key, JsonUtils.str(validated, "store").trim(),
               AuthenticationService.authenticatedApiKeyId())
           || switch (key) {
-        case "shopify.orders.update" -> writePolicy.authorizeCsOrderUpdate(
+        case "shopify.orders.update", "shopify.orders.release_hold" -> writePolicy.authorizeCsOrderUpdate(
                   system, JsonUtils.str(validated, "store").trim(),
                   AuthenticationService.authenticatedApiKeyId());
         case "shopify.orders.cancel" -> writePolicy.authorizeCsOrderCancel(

@@ -152,6 +152,8 @@ class PublicCapabilitiesTest {
         "tiktok.tracking.get",
         "tiktok.returns.list",
         "shopify.orders.cancel",
+        "shopify.orders.holds",
+        "shopify.orders.release_hold",
         "shopify.draft_orders.lookup",
         "shopify.draft_orders.copy_source",
         "shopify.draft_orders.inspect",

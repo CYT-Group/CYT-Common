@@ -187,6 +187,8 @@ class OperationContractTest {
             || operation.platform().equals("tencentdocs")
             || operation.key().equals("shopify.disputes.list")
             || operation.key().equals("shopify.orders.tags")
+            || operation.key().equals("shopify.orders.holds")
+            || operation.key().equals("shopify.orders.release_hold")
             || operation.key().equals("lingxing.product_reviews.list")
             || operation.key().equals("lingxing.orders.fulfillment_origin")
             || operation.key().equals("aliexpress.reviews.list")

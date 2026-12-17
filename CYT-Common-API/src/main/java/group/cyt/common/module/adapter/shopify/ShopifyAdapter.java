@@ -53,6 +53,7 @@ public class ShopifyAdapter implements PlatformAdapter {
     }
     if (!system.equals("cs")
         || !(op.key().equals("shopify.orders.update") || op.key().equals("shopify.orders.cancel")
+            || op.key().equals("shopify.orders.release_hold")
             || (op.key().startsWith("shopify.draft_orders.") && !op.readOnly())))
       throw GatewayException.forbidden("正式店铺回写需要 CS 指定操作");
     return invoke(op, p, system, true);
@@ -89,7 +90,9 @@ public class ShopifyAdapter implements PlatformAdapter {
         throw GatewayException.invalid("确认单号与卡号回填不能同时请求");
     }
     boolean liveRefund = csOrderWriteback && key.equals("refunds.create");
-    boolean verifyShop = liveRefund || (csOrderWriteback && key.equals("orders.update"));
+    boolean holds = key.equals("orders.holds") || key.equals("orders.release_hold");
+    if (holds && !"cs".equals(system)) throw GatewayException.forbidden("仅客服系统可处理订单暂缓发货");
+    boolean verifyShop = liveRefund || holds || (csOrderWriteback && key.equals("orders.update"));
     Client c =
         new Client(
             actual,
@@ -105,6 +108,11 @@ public class ShopifyAdapter implements PlatformAdapter {
       writePolicy.requireTarget("shopify", requested);
       if (key.equals("draft_orders.invoice"))
         writePolicy.requireTestDraftRecipient(JsonUtils.str(p, "email"));
+    }
+    if (holds) {
+      // The same query verifies the store and fulfillment scopes and resolves the order's holds.
+      var service = new ShopifyOrderHolds(c.store(), (document, variables) -> graphql(c, document, variables));
+      return key.equals("orders.holds") ? service.inspect(p) : service.release(p);
     }
     if (csOrderWriteback || draftInspection || (draftsOperation && !op.readOnly())) {
       var access = graphql(c, verifyShop
