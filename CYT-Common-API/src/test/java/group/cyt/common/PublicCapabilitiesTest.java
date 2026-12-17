@@ -121,6 +121,7 @@ class PublicCapabilitiesTest {
 
   private static void removeJavaOnlyOperations(Map<String, JsonNode> actual) {
     for (String key : List.of(
+        "judgeme.reviews.moderate",
         "docusign.envelopes.download",
         "docusign.envelopes.recipient_view",
         "wecom.journals.list",

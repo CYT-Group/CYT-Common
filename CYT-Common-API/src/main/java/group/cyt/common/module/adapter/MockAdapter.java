@@ -477,6 +477,8 @@ public class MockAdapter {
       return op.key().equals("mabang.orders.track")
           ? JsonUtils.obj("track_infos", List.of(), "count", 0)
           : JsonUtils.obj("orders", List.of(), "total", 0, "has_next", false, "next_cursor", null);
+    if (key.equals("judgeme.reviews.moderate"))
+      return JsonUtils.obj("ok", false, "mock", true, "message", "模拟模式未修改评价");
     if (key.equals("judgeme.reviews.reply"))
       return JsonUtils.obj(
           "ok", false, "mock", true, "review_id", p.get("review_id"), "message", "模拟模式未发布回复");

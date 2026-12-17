@@ -190,6 +190,7 @@ class OperationContractTest {
             || operation.key().equals("lingxing.product_reviews.list")
             || operation.key().equals("lingxing.orders.fulfillment_origin")
             || operation.key().equals("aliexpress.reviews.list")
+            || operation.key().equals("judgeme.reviews.moderate")
             || operation.key().startsWith("nas.shares.")
             || operation.key().equals("wecom.directory.search_users")
             || operation.key().startsWith("wecom.portal_bot.")

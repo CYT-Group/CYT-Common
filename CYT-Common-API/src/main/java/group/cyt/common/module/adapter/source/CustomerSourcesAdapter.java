@@ -67,6 +67,7 @@ public class CustomerSourcesAdapter implements PlatformAdapter {
     return switch (op.key()) {
       case "judgeme.reviews.list" -> judgemeReviews(account, cursor, limit, timeout, system);
       case "judgeme.reviews.reply" -> judgemeReply(account, params, timeout, system);
+      case "judgeme.reviews.moderate" -> judgemeModerate(account, params, timeout, system);
       case "judgeme.replies.list" -> judgemePublicReplies(account, cursor, timeout, system);
       case "trustpilot.reviews.list" -> trustpilotReviews(account, cursor, limit, timeout, system);
       case "stripe.disputes.list" -> stripeDisputes(account, cursor, limit, timeout, system);
@@ -294,6 +295,42 @@ public class CustomerSourcesAdapter implements PlatformAdapter {
         "published_public_replies",
         "reply_timestamp_available",
         false);
+  }
+
+  private Map<String, Object> judgemeModerate(
+      String account, Map<String, Object> params, double timeout, String system) {
+    String curated = JsonUtils.str(params, "curated");
+    String id = Objects.toString(params.get("review_id"), "");
+    if (account.isBlank() || !account.equals(account.strip()) || !id.matches("[1-9][0-9]*")
+        || !Set.of("ok", "spam").contains(curated) || !Boolean.TRUE.equals(params.get("confirm")))
+      throw GatewayException.invalid("需要指定店铺、有效的评价 ID、发布或隐藏状态并确认操作");
+    String token = cred("judgeme", account, "API_TOKEN", true, system);
+    String shop = cred("judgeme", account, "SHOP_DOMAIN", true, system);
+    // The separate 'hidden' flag archives a review. Moderation sets only 'curated'.
+    var response = http.exchange(
+        "PUT",
+        UpstreamHttp.query("https://api.judge.me/api/v1/reviews/" + id, Map.of("shop_domain", shop)),
+        Map.of("X-Api-Token", token, "Content-Type", "application/json"),
+        JsonUtils.write(Map.of("curated", curated)).getBytes(StandardCharsets.UTF_8),
+        timeout, null);
+    if (response.status() >= 400 && response.status() < 500 && response.status() != 408)
+      throw new GatewayException(422, "moderation_rejected", "Judge.me 拒绝修改该评价", false);
+    if (response.status() != 200)
+      throw new GatewayException(502, "upstream_error", "Judge.me 状态未确认，请核对平台记录", false);
+    Object data;
+    try {
+      data = JsonUtils.parse(new String(response.body(), StandardCharsets.UTF_8));
+    } catch (RuntimeException invalidResponse) {
+      throw new GatewayException(502, "upstream_error", "Judge.me 未返回有效状态回执", false);
+    }
+    if (!(data instanceof Map<?, ?> result) || result.get("error") != null
+        || result.get("errors") != null || Boolean.FALSE.equals(result.get("success"))
+        || Boolean.FALSE.equals(result.get("ok"))
+        || !(result.get("message") instanceof String message)
+        || !message.strip().matches("(?i)Action performed successful(ly)?[.!]?"))
+      throw new GatewayException(502, "upstream_error", "Judge.me 未确认评价展示状态", false);
+    return JsonUtils.obj("ok", true, "account", account, "review_id", params.get("review_id"),
+        "curated", curated);
   }
 
   private Map<String, Object> judgemeReply(
