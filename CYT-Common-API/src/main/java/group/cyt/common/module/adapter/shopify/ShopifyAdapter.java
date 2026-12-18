@@ -293,6 +293,34 @@ public class ShopifyAdapter implements PlatformAdapter {
         "POST", c.url(), c.headers(), JsonUtils.obj("query", query, "variables", variables));
   }
 
+  // Keep customer addresses and staff messages inside the adapter. An event type
+  // like "changed" alone does not identify which order field was edited.
+  private static Object orderActivity(Object value) {
+    if (!(value instanceof Map<?, ?>)) return null;
+    var order = JsonUtils.map(value);
+    var events = JsonUtils.map(order.get("events"));
+    if (!(events.get("nodes") instanceof List<?> nodes)) return JsonUtils.obj("id", order.get("id"));
+    var result = new ArrayList<Map<String, Object>>();
+    for (var node : nodes) {
+      var row = JsonUtils.map(node);
+      String action = JsonUtils.str(row, "action");
+      if (Set.of("changed", "edited", "updated").contains(action)) {
+        String label = JsonUtils.str(row, "message").replaceAll("<[^>]*>", " ")
+            .replace("&nbsp;", " ").replaceAll("\\s+", " ").strip().toLowerCase(Locale.ROOT);
+        if (label.matches(".*\\b(?:updated|changed|edited|added|removed) (?:the )?(?:contact )?email(?: address)? (?:for |on |of )?(?:this |the )?order\\b.*")
+            || label.matches(".*\\b(?:updated|changed|edited) (?:the )?order(?:'s)? (?:contact )?email(?: address)? (?:from|to)\\b.*")
+            || label.matches(".*(?:更新|修改|更改)了?(?:此|该)?订单的?(?:联系)?(?:邮箱|电子邮件地址).*")) {
+          action = "email";
+        } else if (label.matches(".*\\b(?:updated|changed|edited) (?:the )?shipping address (?:for|on|of) (?:this|the) order\\b.*")) {
+          action = "address";
+        }
+      }
+      result.add(JsonUtils.obj("id", row.get("id"), "createdAt", row.get("createdAt"), "action", action));
+    }
+    return JsonUtils.obj("id", order.get("id"), "events",
+        JsonUtils.obj("nodes", result, "pageInfo", events.get("pageInfo")));
+  }
+
   private Object getOrder(Client c, Map<String, Object> p) {
     var variables = JsonUtils.obj("id", p.get("order_id"));
     if (Boolean.TRUE.equals(p.get("events_only"))) {
@@ -302,13 +330,13 @@ public class ShopifyAdapter implements PlatformAdapter {
             order(id: $id) {
               id
               events(first: 50, after: $after, reverse: true) {
-                nodes { id createdAt ... on BasicEvent { action } }
+                nodes { id createdAt ... on BasicEvent { action message } }
                 pageInfo { hasNextPage endCursor }
               }
             }
           }
           """, variables);
-      return JsonUtils.obj("order", data.get("order"), "store", c.store(), "mock", false, "events_only", true);
+      return JsonUtils.obj("order", orderActivity(data.get("order")), "store", c.store(), "mock", false, "events_only", true);
     }
     if (Boolean.TRUE.equals(p.get("fulfillment_origin_only"))) {
       // Read a shipped SKU's location without invoking full order enrichment.
