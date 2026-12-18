@@ -1,6 +1,12 @@
 # SQL 与 API 来自同一次源码上传；版本和本机/测试服迁移组件一致。
 FROM flyway/flyway:11.20.2-alpine
 COPY CYT-Common-API/src/main/resources/db/migration/ /flyway/sql/
+# GCP applied these grants on Dec 14, before the shared files were renumbered.
+# Keep their original Flyway identities in this image only. V20261216_004 is new.
+RUN cd /flyway/sql && \
+    mv V20261216_001__portal_wecom_document_creation.sql V20261214_001__portal_wecom_document_creation.sql && \
+    mv V20261216_002__cloud_wecom_document_creation.sql V20261214_002__cloud_wecom_document_creation.sql && \
+    mv V20261216_003__cloud_wecom_content_read.sql V20261214_003__cloud_wecom_content_read.sql
 COPY deploy/gcp/flyway/ /flyway/sql/
 ENTRYPOINT ["/flyway/flyway"]
 CMD ["-locations=filesystem:/flyway/sql", "-encoding=UTF-8", "-cleanDisabled=true", "-baselineOnMigrate=false", "-validateOnMigrate=true", "-validateMigrationNaming=true", "-failOnMissingLocations=true", "-outOfOrder=false", "-ignoreMigrationPatterns=", "-placeholderReplacement=false", "-connectRetries=10", "migrate"]

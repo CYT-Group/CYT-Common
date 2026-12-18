@@ -1,5 +1,6 @@
 """Cloud 发布计划及失败边界验证；不调用云端或业务数据库。"""
 from contextlib import redirect_stdout
+import hashlib
 import importlib.util
 import io
 import json
@@ -297,6 +298,24 @@ class CloudBuildContractTests(unittest.TestCase):
         template = (DEPLOY / 'cloudbuild-common.yaml').read_text(encoding='utf-8')
         declared = set(re.findall(r'\$\{(_[A-Z0-9_]+)\}', template))
         self.assertEqual(declared, set(MODULE.substitutions(arguments())))
+
+    def test_cloud_flyway_preserves_applied_wecom_versions(self):
+        # Original filenames and SHA-256 hashes from the production 20261215.001 build.
+        historical = {
+            'V20261214_001__portal_wecom_document_creation.sql': 'b4d25b9cd7d87000f920231c283cc809952e9f88e57c90522c4be6e8c2203bdf',
+            'V20261214_002__cloud_wecom_document_creation.sql': '11d22af45ea1b0fea132c6e433c9158d4735a2f930d16f6529b32362284413e9',
+            'V20261214_003__cloud_wecom_content_read.sql': '44bf4cde66fee85e6c87b02e489546aea2ae13ff6e743ef81a8da0e0e0a9e244',
+        }
+        directory = ROOT / 'CYT-Common-API/src/main/resources/db/migration'
+        scripts = {path.name: path for path in directory.glob('V*.sql')}
+        dockerfile = (DEPLOY / 'Dockerfile.migrate').read_text(encoding='utf-8')
+        for source, target in re.findall(r'mv (V\S+\.sql) (V\S+\.sql)', dockerfile):
+            self.assertNotIn(target, scripts)
+            scripts[target] = scripts.pop(source)
+        for filename, checksum in historical.items():
+            self.assertEqual(checksum, hashlib.sha256(scripts[filename].read_bytes()).hexdigest())
+        self.assertEqual(['V20261216_004__grant_portal_and_oa_meeting_rooms.sql'],
+                         [name for name in scripts if name.startswith('V20261216_')])
 
     def test_cloud_flyway_matches_the_test_server_policy(self):
         policy = runpy.run_path(str(ROOT / 'deploy/test-server/migrate-database.py'))
