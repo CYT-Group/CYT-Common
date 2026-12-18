@@ -105,6 +105,9 @@ class PublicCapabilitiesTest {
         var extra = (ObjectNode) operationSchema.path("properties");
         assertEquals("boolean", extra.remove("events_only").path("type").asText());
         assertEquals("boolean", extra.remove("include_notice").path("type").asText());
+        var billing = extra.remove("include_billing_address");
+        assertEquals("boolean", billing.path("type").asText());
+        assertFalse(billing.has("default"));
         assertEquals(1024, extra.remove("events_after").path("maxLength").asInt());
         var origin = ((ObjectNode) operationSchema.path("properties")).remove("include_fulfillment_origin");
         var only = ((ObjectNode) operationSchema.path("properties")).remove("fulfillment_origin_only");

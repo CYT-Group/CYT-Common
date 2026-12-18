@@ -376,6 +376,7 @@ public class ShopifyAdapter implements PlatformAdapter {
     }
     if (Boolean.TRUE.equals(p.get("include_fulfillment_origin"))) variables.put("withOrigin", true);
     if (Boolean.TRUE.equals(p.get("include_notice"))) variables.put("withNotice", true);
+    if (Boolean.TRUE.equals(p.get("include_billing_address"))) variables.put("withBilling", true);
     var response = request(c, ORDER.document(), variables);
     // The reference number is optional on non-Plus stores. Never accept partial
     // results or suppress errors for unrelated order or fulfillment fields.
