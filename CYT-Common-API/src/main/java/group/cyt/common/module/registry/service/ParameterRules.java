@@ -186,6 +186,12 @@ public final class ParameterRules {
    * was picked. Rejecting here means the caller never spends money on a malformed order.
    */
   private static void validateWinitReturn(String key, Map<String, Object> p) {
+    if (key.equals("winit.returns.quote_rates")) return;
+    if (key.equals("winit.returns.quote_draft")) {
+      if (!Boolean.TRUE.equals(p.get("confirm")))
+        throw GatewayException.invalid("创建未提交的试算草稿须显式确认");
+      return;
+    }
     if (key.equals("winit.returns.list")
         || key.equals("winit.returns.items")
         || key.equals("winit.returns.psc")

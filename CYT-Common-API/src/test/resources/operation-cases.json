@@ -1447,6 +1447,11 @@
     }
   },
   {
+    "operation": "winit.products.measurements",
+    "params": {"skuCode": "Sample-KB"},
+    "normalized": {"skuCode": "Sample-KB"}
+  },
+  {
     "operation": "winit.returns.items",
     "params": {},
     "normalized": {
@@ -1488,6 +1493,16 @@
       "rmaNo": "",
       "warehouseCode": ""
     }
+  },
+  {
+    "operation": "winit.returns.quote_draft",
+    "params": {"reference":"CSQ-0123456789abcdef01234567","warehouseCode":"USKY5","country":"US","city":"Seattle","postcode":"98101","strategy":"SA","method":"GOOD_SA","items":[{"sku":"KB-1","quantity":1}],"length":"50","width":"20","height":"10","weight":"2","confirm":true},
+    "normalized": {"reference":"CSQ-0123456789abcdef01234567","warehouseCode":"USKY5","country":"US","city":"Seattle","postcode":"98101","strategy":"SA","method":"GOOD_SA","items":[{"sku":"KB-1","quantity":1}],"length":"50","width":"20","height":"10","weight":"2","confirm":true}
+  },
+  {
+    "operation": "winit.returns.quote_rates",
+    "params": {"reference":"CSQ-0123456789abcdef01234567","warehouseCode":"USKY5","country":"US","city":"Seattle","postcode":"98101","strategy":"SA","method":"GOOD_SA","items":[{"sku":"KB-1","quantity":1}],"length":"50","width":"20","height":"10","weight":"2","rt":"RT10000CN"},
+    "normalized": {"reference":"CSQ-0123456789abcdef01234567","warehouseCode":"USKY5","country":"US","city":"Seattle","postcode":"98101","strategy":"SA","method":"GOOD_SA","items":[{"sku":"KB-1","quantity":1}],"length":"50","width":"20","height":"10","weight":"2","rt":"RT10000CN"}
   },
   {
     "operation": "winit.returns.psc",

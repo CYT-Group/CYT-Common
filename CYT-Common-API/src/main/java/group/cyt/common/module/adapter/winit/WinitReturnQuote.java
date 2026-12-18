@@ -1,0 +1,181 @@
+package group.cyt.common.module.adapter.winit;
+
+import static group.cyt.common.core.util.JsonUtils.*;
+
+import group.cyt.common.core.exception.GatewayException;
+import java.math.BigDecimal;
+import java.util.*;
+import java.util.function.BiFunction;
+
+/** ReturnOrders/stepOneNewWH stops at the product table. No submit or label action here. */
+final class WinitReturnQuote {
+  private final BiFunction<String, Map<String, Object>, Map<String, Object>> call;
+  private static final List<String> SIZE = List.of("length", "width", "height", "weight");
+
+  WinitReturnQuote(BiFunction<String, Map<String, Object>, Map<String, Object>> call) {
+    this.call = call;
+  }
+
+  private static void require(boolean ok, String message) {
+    if (!ok) throw GatewayException.invalid(message);
+  }
+
+  private static String rt(Map<String, Object> result) {
+    String code = str(result, "returnGoodsOrderNo");
+    require(code.matches("RT[A-Za-z0-9]{1,78}"), "未收到可核实的试算草稿单号");
+    return code;
+  }
+
+  private static BigDecimal positive(Object value) {
+    try {
+      BigDecimal n = new BigDecimal(String.valueOf(value));
+      if (n.signum() > 0 && n.scale() <= 12 && n.scale() >= 0 && n.precision() <= 30) return n;
+    } catch (NumberFormatException ignored) {
+      // Reject missing fields, fractional strings with units and nonfinite values.
+    }
+    throw GatewayException.invalid("试算包裹数据不完整");
+  }
+
+  private static Map<String, Integer> requested(Map<String, Object> p) {
+    require(str(p, "reference").matches("CSQ-[0-9a-f]{24}"), "试算引用无效");
+    require(str(p, "warehouseCode").matches("[A-Z0-9]{2,40}") &&
+        str(p, "country").matches("[A-Z]{2}") && !str(p, "city").isBlank() &&
+        !str(p, "postcode").isBlank(), "请核对试算收货仓和寄件地区");
+    String strategy = str(p, "strategy");
+    require(Set.of("SA", "DE", "NS").contains(strategy)
+        && ("SA".equals(strategy) ? Set.of("GOOD_SA", "DEFECTIVE_SA").contains(str(p, "method"))
+            : str(p, "method").isEmpty()), "退货处理方式不匹配");
+    Map<String, Integer> items = new LinkedHashMap<>();
+    for (Object line : list(p.get("items"))) {
+      var row = map(line);
+      String sku = str(row, "sku");
+      int n = integer(row.get("quantity"), 0);
+      require(!sku.isBlank() && n > 0 && n <= 10000 && items.put(sku, n) == null, "请核对试算商品和数量");
+    }
+    require(!items.isEmpty() && items.size() <= 100, "请核对试算商品明细");
+    if (str(p, "outboundOrderNo").isBlank() || SIZE.stream().anyMatch(p::containsKey))
+      SIZE.forEach(key -> positive(p.get(key)));
+    return items;
+  }
+
+  private static void copy(Map<String, Object> src, Map<String, Object> dst, String... keys) {
+    for (String k : keys) if (src.get(k) != null) dst.put(k, src.get(k));
+  }
+
+  private Map<String, Object> order(Map<String, Object> p, String rt) {
+    var detail = call.apply("getOrderDetails", obj("returnGoodsOrderNo", rt));
+    require(rt.equals(str(detail, "returnGoodsOrderNo")) && "PD".equals(str(detail, "status"))
+        && str(p, "reference").equals(str(detail, "customerOrderNo"))
+        && str(p, "warehouseCode").equals(str(detail, "warehouseCode"))
+        && "Y".equals(str(detail, "isReturnLabel"))
+        && str(p, "outboundOrderNo").equals(str(detail, "outboundOrderNo")),
+        "试算草稿已变更或已提交，请核对万邑通订单");
+    var region = map(detail.get("rmaDeliveryRecord"));
+    for (String key : List.of("country", "state", "city", "postcode")) {
+      String field = key.equals("country") ? "buyerCountryCode" :
+          "buyer" + Character.toUpperCase(key.charAt(0)) + key.substring(1);
+      require(str(p, key).strip().equalsIgnoreCase(str(region, field).strip()), "试算寄件地区已变化");
+    }
+    return detail;
+  }
+
+  private List<Map<String, Object>> lines(String rt, Map<String, Integer> expected, Map<String, Object> p,
+      boolean checkStrategy) {
+    var response = call.apply("queryMerchandises",
+        obj("orderNo", rt, "pageParams", obj("pageNo", 1, "pageSize", 100)));
+    var lines = list(response.get("list"));
+    require(integer(map(response.get("pageParams")).get("totalCount"), lines.size()) == expected.size()
+        && lines.size() == expected.size(), "试算商品行数已变化");
+    var result = new ArrayList<Map<String, Object>>();
+    Set<String> seen = new HashSet<>();
+    for (Object raw : lines) {
+      var row = map(raw);
+      String sku = str(row, "merchandiseCode");
+      require(expected.containsKey(sku) && seen.add(sku)
+          && integer(row.get("itemQuantity"), -1) == expected.get(sku), "试算 SKU 或数量已变化");
+      if (checkStrategy)
+        require(str(p, "strategy").equals(str(row, "handleStrategy")) &&
+            (!"SA".equals(p.get("strategy")) || str(p, "method").equals(str(row, "handleMethod"))),
+            "试算处理策略已变化");
+      var item = obj("handleStrategy", p.get("strategy"));
+      copy(row, item, "id", "merchandiseSerno", "merchandiseCode", "itemQuantity", "managementType",
+          "orderNo", "returnOrderNo", "itemSerno", "merchandiseGrade");
+      copy(p, item, "outboundOrderNo");
+      if (p.containsKey("method")) item.put("handleMethod", p.get("method"));
+      if ("NS".equals(p.get("strategy"))) item.put("templateImageType", "WINIT");
+      result.add(item);
+    }
+    return result;
+  }
+
+  Map<String, Object> draft(Map<String, Object> p) {
+    require(Boolean.TRUE.equals(p.get("confirm")), "须确认保存未提交试算草稿");
+    var items = requested(p);
+    boolean outbound = !str(p, "outboundOrderNo").isBlank();
+    String mode = outbound ? "Y" : "N";
+    String warehouse = str(p, "warehouseCode");
+    var start = obj("isWinitOutbound", mode, "isReturnLabel", "Y", "isPhotograph", "Y",
+        "isUrgentReturn", "N", "source", "OR", "customerOrderNo", p.get("reference"),
+        "countryCode", warehouse.substring(0, 2), "warehouseCode", warehouse,
+        "buyerCountry", p.get("country"), "buyerCity", p.get("city"), "buyerPostcode", p.get("postcode"),
+        "handleStrategy", p.get("strategy"));
+    copy(p, start, "vatNo", "outboundOrderNo", "shippingNo");
+    if (p.containsKey("state")) start.put("buyerState", p.get("state"));
+    if (p.containsKey("method")) start.put("handleMethod", p.get("method"));
+    String rt = rt(call.apply("firstStep", start));
+    order(p, rt);
+    if (!outbound) {
+      for (var e : items.entrySet()) {
+        var item = obj("orderNo", rt, "merchandiseCode", e.getKey(), "itemQuantity", e.getValue(),
+            "handleStrategy", p.get("strategy"));
+        if (p.containsKey("method")) item.put("handleMethod", p.get("method"));
+        call.apply("addMerchandise", item);
+      }
+    }
+    var goods = lines(rt, items, p, false);
+    call.apply("secondStep", obj("isWinitOutbound", mode, "returnGoodsOrderNo", rt,
+        "merchandiseInfoList", goods));
+    Map<String, Object> size = p.containsKey("length") ? p : call.apply("queryBillingSize",
+        obj("outboundOrderNo", p.get("outboundOrderNo"), "shippingNo", p.get("shippingNo")));
+    var box = obj("returnGoodsOrderNo", rt, "orderNo", rt, "isWinitOutbound", mode);
+    SIZE.forEach(k -> box.put(k, positive(size.get(k))));
+    call.apply("savePackageInfo", box);
+    return obj("rt", rt, "reference", p.get("reference"));
+  }
+
+  Map<String, Object> rates(Map<String, Object> p) {
+    var items = requested(p);
+    String rt;
+    if (str(p, "rt").isBlank()) {
+      // Lost write receipt. Look up the unique CS reference without ever replaying a write.
+      var found = call.apply("list", obj("statusGroup", "DRAFT", "warehouseCode", p.get("warehouseCode"),
+          "customerOrderNos", List.of(p.get("reference")), "pageParams", obj("pageSize", 2, "pageNo", 1)));
+      var rows = list(found.get("list"));
+      require(rows.size() == 1 && integer(map(found.get("pageParams")).get("totalCount"), -1) == 1
+          && p.get("reference").equals(map(rows.getFirst()).get("customerOrderNo")), "未找到唯一的试算草稿");
+      rt = rt(map(rows.getFirst()));
+    } else rt = rt(obj("returnGoodsOrderNo", p.get("rt")));
+    var detail = order(p, rt);
+    var boxes = list(detail.get("packageVos"));
+    require(boxes.size() == 1, "请核对万邑通试算草稿箱数");
+    var box = map(boxes.getFirst());
+    Map<String, Object> expected = p.containsKey("length") ? p : call.apply("queryBillingSize",
+        obj("outboundOrderNo", p.get("outboundOrderNo"), "shippingNo", p.get("shippingNo")));
+    for (String k : SIZE)
+      require(positive(box.get(k)).compareTo(positive(expected.get(k))) == 0, "试算外箱已变化");
+    lines(rt, items, p, true);
+    var response = call.apply("queryPSCListByOrderNo", obj("rmaOrderNo", rt));
+    var rates = new ArrayList<Map<String, Object>>();
+    for (Object raw : list(response.get("list"))) {
+      var row = map(raw);
+      var rate = obj("channel", row.get("productCode"), "name", row.get("productName"),
+          "available", "Y".equals(row.get("isAvailable")));
+      if (Boolean.TRUE.equals(rate.get("available"))) {
+        rate.put("amount", row.get("totalAmount"));
+        rate.put("currency", row.get("totalAmountCurrency"));
+      } else rate.put("reason", row.get("unavailableReason"));
+      rates.add(rate);
+    }
+    return obj("rt", rt, "reference", p.get("reference"), "rates", rates);
+  }
+}
