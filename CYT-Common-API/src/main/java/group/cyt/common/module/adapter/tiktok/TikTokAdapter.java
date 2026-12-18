@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.function.Function;
 import okhttp3.HttpUrl;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -26,10 +27,18 @@ public final class TikTokAdapter implements PlatformAdapter {
       Map.of("sort_field", "update_time", "sort_order", "ASC");
   private final CredentialService credentials;
   private final UpstreamHttp http;
+  private final TikTokSellerTokens tokens;
 
   public TikTokAdapter(CredentialService credentials, UpstreamHttp http) {
+    this(credentials, http, null);
+  }
+
+  @Autowired
+  public TikTokAdapter(
+      CredentialService credentials, UpstreamHttp http, TikTokSellerTokens tokens) {
     this.credentials = credentials;
     this.http = http;
+    this.tokens = tokens;
   }
 
   @Override
@@ -313,8 +322,7 @@ public final class TikTokAdapter implements PlatformAdapter {
                 "content", write(obj("content", content)),
                 "sender_role", "CUSTOMER_SERVICE"),
             true);
-    if (!(data.get("message_id") instanceof String messageId)
-        || !messageId.matches("[0-9]{1,32}"))
+    if (!(data.get("message_id") instanceof String messageId) || !messageId.matches("[0-9]{1,32}"))
       throw badResponse("TikTok Shop 未返回可确认的消息编号");
     return obj("message_id", messageId);
   }
@@ -335,9 +343,24 @@ public final class TikTokAdapter implements PlatformAdapter {
       Map<String, Object> options,
       Map<String, Object> body,
       boolean sending) {
+    return exchange(account, system, path, options, body, sending, null);
+  }
+
+  private Map<String, Object> exchange(
+      String account,
+      String system,
+      String path,
+      Map<String, Object> options,
+      Map<String, Object> body,
+      boolean sending,
+      String rejected) {
     String prefix = "TIKTOK_" + CredentialService.accountKey(account) + "_";
     String secret = credentials.required(prefix + "APP_SECRET", system);
-    String token = credentials.required(prefix + "ACCESS_TOKEN", system);
+    boolean managed = tokens != null && tokens.manages(account);
+    String token =
+        managed
+            ? tokens.token(account, system, rejected)
+            : credentials.required(prefix + "ACCESS_TOKEN", system);
     var query = new TreeMap<>(options);
     query.put("app_key", credentials.required(prefix + "APP_KEY", system));
     query.put("shop_cipher", credentials.required(prefix + "SHOP_CIPHER", system));
@@ -381,8 +404,10 @@ public final class TikTokAdapter implements PlatformAdapter {
     if (!(result.get("code") instanceof Integer code)) throw badResponse("TikTok Shop 未返回标准响应");
     if (code != 0) {
       if (sending) throw sendRejected(code);
-      throw badResponse("TikTok Shop 拒绝读取，请核对店铺授权、令牌和接口权限")
-          .code("TIKTOK_" + code);
+      // Only replay a read once, after a positive access-token expiry response.
+      if (managed && code == 105002 && rejected == null)
+        return exchange(account, system, path, options, body, false, token);
+      throw badResponse("TikTok Shop 拒绝读取，请核对店铺授权、令牌和接口权限").code("TIKTOK_" + code);
     }
     if (response.status() < 200 || response.status() >= 300) throw badResponse("TikTok Shop 请求失败");
     return record(result.get("data"));
