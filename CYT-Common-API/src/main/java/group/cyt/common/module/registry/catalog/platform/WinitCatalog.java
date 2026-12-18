@@ -17,11 +17,14 @@ public final class WinitCatalog implements PlatformCatalog {
     catalog.operation(inventoryList());
     catalog.operation(outboundList());
     catalog.operation(outboundTracking());
+    catalog.operation(productMeasurements());
     catalog.operation(returnsCreate());
     catalog.operation(returnsItems());
     catalog.operation(returnsLabel());
     catalog.operation(returnsList());
     catalog.operation(returnsPsc());
+    catalog.operation(WinitQuoteCatalog.operationFor(true));
+    catalog.operation(WinitQuoteCatalog.operationFor(false));
     catalog.operation(returnsVoid());
     catalog.operation(warehousesList());
   }
@@ -1098,6 +1101,29 @@ public final class WinitCatalog implements PlatformCatalog {
                         "src/main/java/group/cyt/common/module/adapter/winit/WinitAdapter.java",
                         477,
                         "case \"returns.create\" -> {"))))
+        .build();
+  }
+
+  private static BuiltinOperation productMeasurements() {
+    final String source = "src/main/java/group/cyt/common/module/adapter/winit/WinitAdapter.java";
+    return operation("winit.products.measurements")
+        .requestExample(object("skuCode", "KB-104-BLACK"))
+        .summary("查询万邑通普通商品登记和验货尺重")
+        .description("按完整 SKU 查询商品管理档案。length、width、height 和 weight 为验货尺重，register 前缀为登记尺重，单位为 cm 和 kg。isBattery 表示是否带电，用于筛选退货渠道。")
+        .since("2026-12")
+        .category("商品")
+        .order(1)
+        .cost("none")
+        .tags("read")
+        .params(object("type", "object", "title", "ProductMeasurements", "required", array("skuCode"),
+            "properties", object("skuCode", object("type", "string", "minLength", 1,
+                "maxLength", 200, "title", "SKU", "description", "完整商品编码"))))
+        .review(new CapabilityReview(source, "按完整 SKU 查询普通商品档案中的登记和验货尺重。",
+            "退货面单可预填单件外箱并由客服核实。", "多件退货需要核实整箱数据。",
+            "ready", List.of(), CapabilityReview.Depth.BASIC,
+            "过滤模糊匹配与不完整分页，仅返回尺重、带电标记和商品状态。", "不代表已生成退货单。",
+            List.of(new CapabilityReview.Evidence(source, 358,
+                "private static Map<String, Object> productMeasurements("))))
         .build();
   }
 

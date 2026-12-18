@@ -224,11 +224,72 @@ class NativeAdapterTest {
     var registry = registry();
     var op = registry.get(JsonUtils.str(fixture, "operation"));
     var params = registry.validate(op, JsonUtils.map(fixture.get("params")));
+    if (op.key().startsWith("winit.returns.quote_")) {
+      var calls = new java.util.ArrayList<String>();
+      var gate = mock(TestWritePolicy.class);
+      when(http.json(anyString(), anyString(), anyMap(), any(), anyDouble())).thenAnswer(a -> {
+        Map<String, Object> envelope = a.getArgument(3);
+        assertEquals(SignatureSupport.winit(envelope, "fixture-token"), envelope.get("sign"));
+        String action = envelope.get("action").toString().replace("rma.returnGoodsOrder.", "");
+        calls.add(action);
+        var body = JsonUtils.map(envelope.get("data"));
+        assertFalse(body.containsKey("confirm"));
+        var box = Map.of("length", 50, "width", 20, "height", 10, "weight", 2);
+        Object data = switch (action) {
+          case "firstStep" -> Map.of("returnGoodsOrderNo", "RT10000CN");
+          case "list" -> {
+            assertEquals(List.of(params.get("reference")), body.get("customerOrderNos"));
+            yield Map.of("list", List.of(Map.of("returnGoodsOrderNo", "RT10000CN",
+                "customerOrderNo", params.get("reference"))), "pageParams", Map.of("totalCount", 1));
+          }
+          case "getOrderDetails" -> Map.of("returnGoodsOrderNo", "RT10000CN", "status", "PD",
+              "isReturnLabel", "Y", "customerOrderNo", params.get("reference"), "warehouseCode", "USKY5",
+              "packageVos", List.of(box), "rmaDeliveryRecord", Map.of("buyerCountryCode", "US",
+                  "buyerCity", "Seattle", "buyerPostcode", "98101"));
+          case "queryMerchandises" -> Map.of("list", List.of(Map.of("merchandiseCode", "KB-1",
+              "itemQuantity", 1, "handleStrategy", "SA", "handleMethod", "GOOD_SA")));
+          case "queryPSCListByOrderNo" -> {
+            assertEquals(Map.of("rmaOrderNo","RT10000CN"), body);
+            yield Map.of("list", List.of(Map.of("productCode", "UPS", "isAvailable", "Y",
+                "totalAmount", 21.74, "totalAmountCurrency", "USD"),
+                Map.of("productCode", "USPS", "isAvailable", "N", "totalAmount", 10)));
+          }
+          case "addMerchandise", "secondStep", "savePackageInfo" -> Map.of();
+          default -> throw new AssertionError(action);
+        };
+        return Map.of("code", "0", "data", data);
+      });
+      var adapter = new WinitAdapter(credentials, http, gate);
+      var receipt = JsonUtils.map(adapter.invoke(op, params, "fixture"));
+      assertEquals("RT10000CN", receipt.get("rt"));
+      if (op.key().endsWith("draft")) {
+        verify(gate).requireTarget("winit", "USKY5");
+        assertEquals(List.of("firstStep","getOrderDetails","addMerchandise","queryMerchandises",
+            "secondStep","savePackageInfo"), calls);
+      } else {
+        assertEquals(List.of("getOrderDetails","queryMerchandises","queryPSCListByOrderNo"), calls);
+        var rates = JsonUtils.list(receipt.get("rates"));
+        assertEquals(21.74, JsonUtils.map(rates.getFirst()).get("amount"));
+        assertFalse(JsonUtils.map(rates.getLast()).containsKey("amount"));
+        var changed = new java.util.HashMap<>(params);
+        changed.put("weight", "4");
+        assertThrows(group.cyt.common.core.exception.GatewayException.class,
+            () -> adapter.invoke(op, changed, "fixture"));
+        assertEquals("getOrderDetails", calls.getLast());
+        calls.clear();
+        var recovery = new java.util.HashMap<>(params);
+        recovery.remove("rt");
+        adapter.invoke(op, recovery, "fixture");
+        assertEquals(List.of("list","getOrderDetails","queryMerchandises","queryPSCListByOrderNo"), calls);
+      }
+      return;
+    }
     Map<String, String> actions =
         Map.ofEntries(
             Map.entry("warehouses.list", "winit.pms.getWarehouseList"),
             Map.entry("returns.list", "rma.returnGoodsOrder.queryReturnOderList"),
             Map.entry("returns.items", "winit.mms.item.return.list"),
+            Map.entry("products.measurements", "winit.mms.item.list"),
             Map.entry("returns.psc", "rma.returnGoodsOrder.queryPSCList"),
             Map.entry("returns.label", "rma.returnGoodsOrder.queryReturnLabel"),
             Map.entry("returns.create", "rma.returnGoodsOrder.createReturnGoodsOrder"),
@@ -249,6 +310,13 @@ class NativeAdapterTest {
               assertEquals(SignatureSupport.winit(body, "fixture-token"), body.get("sign"));
               assertEquals(
                   SignatureSupport.winit(body, "fixture-client-secret"), body.get("client_sign"));
+              if (op.key().equals("winit.products.measurements")) {
+                assertEquals(Map.of("skuCode", "Sample-KB", "pageNo", "1", "pageSize", "200"), body.get("data"));
+                var product = Map.of("skuCode", "SAMPLE-KB", "isActive", "Y", "length", 51,
+                    "registerLength", 44.5, "weight", 1.8, "registerWeight", 1, "isBattery", "Y", "other", "private");
+                return JsonUtils.obj("code", "0", "data", Map.of("pageParams", Map.of("totalCount", 2),
+                    "list", List.of(product, Map.of("skuCode", "Sample-KB-2"))));
+              }
               if (op.key().equals("winit.inbound.list"))
                 return JsonUtils.obj(
                     "code",
@@ -259,6 +327,16 @@ class NativeAdapterTest {
             });
     var writePolicy = mock(TestWritePolicy.class);
     Object result = new WinitAdapter(credentials, http, writePolicy).invoke(op, params, "fixture");
+    if (op.key().equals("winit.products.measurements")) {
+      var matches = JsonUtils.list(JsonUtils.map(result).get("list"));
+      assertEquals(1, matches.size());
+      var hit = JsonUtils.map(matches.getFirst());
+      assertEquals(51, hit.get("length"));
+      assertEquals(1.8, hit.get("weight"));
+      assertEquals(1, hit.get("registerWeight"));
+      assertEquals("Y", hit.get("isBattery"));
+      assertFalse(hit.containsKey("other"));
+    }
     if (op.key().equals("winit.inbound.list"))
       assertEquals(1, JsonUtils.list(JsonUtils.map(result).get("list")).size());
     if (op.key().equals("winit.returns.create") || op.key().equals("winit.returns.void")) {

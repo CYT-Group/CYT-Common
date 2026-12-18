@@ -33,6 +33,7 @@ public class WinitAdapter implements PlatformAdapter {
           Map.entry("warehouses.list", "winit.pms.getWarehouseList"),
           Map.entry("returns.list", "rma.returnGoodsOrder.queryReturnOderList"),
           Map.entry("returns.items", "winit.mms.item.return.list"),
+          Map.entry("products.measurements", "winit.mms.item.list"),
           Map.entry("returns.psc", "rma.returnGoodsOrder.queryPSCList"),
           Map.entry("returns.label", "rma.returnGoodsOrder.queryReturnLabel"),
           Map.entry("returns.create", "rma.returnGoodsOrder.createReturnGoodsOrder"),
@@ -220,6 +221,13 @@ public class WinitAdapter implements PlatformAdapter {
                 "warehouseCode"))
           put(data, field, params.get(field));
       }
+      case "products.measurements" -> {
+        String sku = text(params.get("skuCode")).strip();
+        if (sku.isBlank()) throw GatewayException.invalid("请填写完整商品 SKU");
+        data.put("skuCode", sku);
+        data.put("pageNo", "1");
+        data.put("pageSize", "200");
+      }
       case "returns.items" -> {
         // pageNo/pageSize here, as strings. pageNum — what outbound.list uses — is silently
         // ignored by this endpoint, which keeps handing back page 1.
@@ -347,6 +355,28 @@ public class WinitAdapter implements PlatformAdapter {
         "list", body.getOrDefault(inbound ? "orderList" : "list", List.of()));
   }
 
+  private static Map<String, Object> productMeasurements(Object data, String sku) {
+    Map<String, Object> body = JsonUtils.map(data);
+    // This endpoint searches by substring. Never expose unrelated goods or accept a partial page.
+    if (!(body.get("list") instanceof List<?> rows))
+      throw GatewayException.invalid("万邑通未返回商品清单");
+    String total = text(JsonUtils.map(body.get("pageParams")).get("totalCount"));
+    if ((!total.isEmpty() && !total.equals(String.valueOf(rows.size())))
+        || (total.isEmpty() && rows.size() >= 200))
+      throw GatewayException.invalid("万邑通匹配商品过多，无法核对完整尺重");
+    List<Map<String, Object>> matches = new ArrayList<>();
+    for (Object row : rows) {
+      var item = JsonUtils.map(row);
+      if (!sku.strip().equalsIgnoreCase(text(item.get("skuCode")).strip())) continue;
+      Map<String, Object> dimensions = new LinkedHashMap<>();
+      for (String key : List.of("skuCode", "isActive", "isBattery", "length", "width", "height", "weight",
+          "registerLength", "registerWidth", "registerHeight", "registerWeight"))
+        dimensions.put(key, item.get(key));
+      matches.add(dimensions);
+    }
+    return JsonUtils.obj("list", matches);
+  }
+
   private static Map<String, Object> pagedResult(Object data) {
     Map<String, Object> body = JsonUtils.map(data);
     return JsonUtils.obj(
@@ -461,6 +491,13 @@ public class WinitAdapter implements PlatformAdapter {
 
   public Object invoke(OperationDefinition op, Map<String, Object> params, String system) {
     String key = op.key().substring("winit.".length());
+    if (key.equals("returns.quote_draft") || key.equals("returns.quote_rates")) {
+      var quote = new WinitReturnQuote((action, data) ->
+          JsonUtils.map(post("rma.returnGoodsOrder." + action, data, 12, system).get("data")));
+      if (key.equals("returns.quote_rates")) return quote.rates(params);
+      writePolicy.requireTarget("winit", text(params.get("warehouseCode")));
+      return quote.draft(params);
+    }
     if (!ACTIONS.containsKey(key)) throw GatewayException.config("万邑通操作未实现: " + key);
     // Creating a return order asks the carrier for a label and costs real freight, and Winit has no
     // reliable "did I already create this" lookup — so writes go only to whitelisted destination
@@ -474,6 +511,7 @@ public class WinitAdapter implements PlatformAdapter {
           JsonUtils.obj(
               "warehouseList", JsonUtils.map(data).getOrDefault("warehouseList", List.of()));
       case "returns.list", "returns.items" -> pageResult(data, false);
+      case "products.measurements" -> productMeasurements(data, text(params.get("skuCode")));
       case "inbound.list" -> pageResult(data, true);
       case "outbound.list", "inventory.list" -> pagedResult(data);
       case "inbound.tracking" ->

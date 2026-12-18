@@ -124,6 +124,21 @@ class PublicCapabilitiesTest {
   }
 
   private static void removeJavaOnlyOperations(Map<String, JsonNode> actual) {
+    // Winit quoting is Java-only. Keep the write contract distinct from both reads.
+    for (String key : List.of("winit.products.measurements", "winit.returns.quote_rates")) {
+      var read = actual.remove(key);
+      assertNotNull(read, key);
+      assertEquals(JsonUtils.tree(List.of("read")), read.path("tags"), key);
+    }
+    var draft = actual.remove("winit.returns.quote_draft");
+    assertNotNull(draft, "winit.returns.quote_draft");
+    assertEquals(JsonUtils.tree(List.of("write", "danger")), draft.path("tags"));
+    assertTrue(draft.path("sensitive").asBoolean());
+    assertTrue(draft.path("idempotent").asBoolean());
+    assertEquals(0, draft.path("retry_max").asInt(-1));
+    var required = JsonUtils.MAPPER.convertValue(draft.at("/schema/required"), List.class);
+    assertTrue(required.contains("confirm"));
+
     for (String key : List.of(
         "judgeme.reviews.moderate",
         "docusign.envelopes.download",
