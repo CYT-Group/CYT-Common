@@ -5,11 +5,12 @@ enum ShopifyQuery {
   ORDER(
 """
 
-query Order($id: ID!, $withOrigin: Boolean! = false, $withArn: Boolean! = true) {
+query Order($id: ID!, $withOrigin: Boolean! = false, $withArn: Boolean! = true, $withNotice: Boolean! = false) {
   order(id: $id) {
     id name confirmationNumber createdAt updatedAt note tags email
     displayFinancialStatus displayFulfillmentStatus cancelReason cancelledAt
     discountCodes taxesIncluded
+    statusPageUrl @include(if: $withNotice)
     subtotalPriceSet { presentmentMoney { amount currencyCode } }
     totalTipReceivedSet { presentmentMoney { amount currencyCode } }
     totalPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
@@ -20,15 +21,18 @@ query Order($id: ID!, $withOrigin: Boolean! = false, $withArn: Boolean! = true) 
     totalRefundedSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
     customer { id displayName email }
     fulfillments(first: 10) {
-      id status trackingInfo { number company url }
+      id status displayStatus estimatedDeliveryAt trackingInfo { number company url }
       location @include(if: $withOrigin) { id name address { countryCode } }
       fulfillmentLineItems(first: 30) @include(if: $withOrigin) {
         nodes { quantity lineItem { id sku } } pageInfo { hasNextPage }
       }
+      shipmentItems: fulfillmentLineItems(first: 50) @include(if: $withNotice) {
+        nodes { quantity lineItem { id title variant { title } image { url } } } pageInfo { hasNextPage }
+      }
     }
     shippingAddress { name address1 address2 city province zip countryCodeV2 phone }
     lineItems(first: 50) { edges { node {
-      id title quantity sku
+      id title quantity sku image @include(if: $withNotice) { url }
       originalUnitPriceSet { shopMoney { amount currencyCode } }
       discountAllocations { allocatedAmountSet { shopMoney { amount currencyCode } } }
       variant { title }
@@ -69,19 +73,24 @@ query OrderCardLast4($first: Int!, $query: String, $after: String, $sortKey: Ord
   ORDERS(
 """
 
-query Orders($first: Int!, $query: String, $after: String, $sortKey: OrderSortKeys, $reverse: Boolean, $withCardLast4: Boolean! = false) {
+query Orders($first: Int!, $query: String, $after: String, $sortKey: OrderSortKeys, $reverse: Boolean, $withCardLast4: Boolean! = false, $withDelivery: Boolean! = true) {
   orders(first: $first, query: $query, after: $after, sortKey: $sortKey, reverse: $reverse) {
     edges { node {
       id name confirmationNumber createdAt updatedAt note tags email
       displayFinancialStatus displayFulfillmentStatus
-      cancelReason cancelledAt discountCodes taxesIncluded
+      cancelReason cancelledAt closedAt returnStatus discountCodes taxesIncluded
+      disputes { status initiatedAs }
+      shippingLine { deliveryCategory }
+      fulfillmentOrders(first: 5) @include(if: $withDelivery) {
+        nodes { deliveryMethod { methodType } fulfillmentHolds { reason } }
+      }
       totalDiscountsSet { shopMoney { amount currencyCode } }
       totalTaxSet { shopMoney { amount currencyCode } }
       totalPriceSet { shopMoney { amount currencyCode } }
       totalShippingPriceSet { shopMoney { amount currencyCode } }
       totalRefundedSet { shopMoney { amount currencyCode } }
       customer { id displayName email }
-      fulfillments(first: 10) { id status trackingInfo { number company url } }
+      fulfillments(first: 10) { id status displayStatus trackingInfo { number company url } }
       shippingAddress { name address1 address2 city province zip countryCodeV2 phone }
       lineItems(first: 50) { edges { node {
         id title quantity sku

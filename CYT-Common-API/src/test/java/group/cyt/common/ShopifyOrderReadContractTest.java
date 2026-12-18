@@ -73,6 +73,21 @@ class ShopifyOrderReadContractTest {
   }
 
   @Test
+  void timelineOnlyReadsOrderEventsWithCursor() {
+    var http = mock(UpstreamHttp.class);
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(response(Map.of("id", ID)));
+    var request = JsonUtils.obj("store", STORE, "order_id", ID, "events_only", true, "events_after", "cursor");
+    var answer = JsonUtils.map(adapter(http).invoke(operation("orders.get"), request, "fixture"));
+    var captor = ArgumentCaptor.forClass(Map.class);
+    verify(http, only()).object(anyString(), anyString(), anyMap(), captor.capture());
+    String query = captor.getValue().get("query").toString();
+    assertTrue(query.contains("events(first: 50"));
+    assertFalse(query.contains("transactions") || query.contains("message") || query.contains("mutation"));
+    assertEquals(Map.of("id", ID, "after", "cursor"), captor.getValue().get("variables"));
+    assertEquals(true, answer.get("events_only"));
+  }
+
+  @Test
   void originOnlyUsesOneNarrowDocument() {
     var http = mock(UpstreamHttp.class);
     var data = JsonUtils.obj("id", ID, "name", "TEST-1", "fulfillments", List.of());

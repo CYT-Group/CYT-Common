@@ -102,6 +102,10 @@ class PublicCapabilitiesTest {
       }
       if (key.equals("shopify.orders.get")) {
         operationSchema = operationSchema.deepCopy();
+        var extra = (ObjectNode) operationSchema.path("properties");
+        assertEquals("boolean", extra.remove("events_only").path("type").asText());
+        assertEquals("boolean", extra.remove("include_notice").path("type").asText());
+        assertEquals(1024, extra.remove("events_after").path("maxLength").asInt());
         var origin = ((ObjectNode) operationSchema.path("properties")).remove("include_fulfillment_origin");
         var only = ((ObjectNode) operationSchema.path("properties")).remove("fulfillment_origin_only");
         assertEquals("boolean", only.path("type").asText());
@@ -121,6 +125,7 @@ class PublicCapabilitiesTest {
 
   private static void removeJavaOnlyOperations(Map<String, JsonNode> actual) {
     for (String key : List.of(
+        "judgeme.reviews.moderate",
         "docusign.envelopes.download",
         "docusign.envelopes.recipient_view",
         "wecom.journals.list",
@@ -151,6 +156,7 @@ class PublicCapabilitiesTest {
         "tiktok.tracking.get",
         "tiktok.returns.list",
         "shopify.orders.cancel",
+        "shopify.draft_orders.shipping_rates",
         "shopify.draft_orders.lookup",
         "shopify.draft_orders.copy_source",
         "shopify.draft_orders.inspect",

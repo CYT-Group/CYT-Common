@@ -31,6 +31,13 @@ final class ShopifyDraftCatalog {
         "properties", object("variant_id", gid("ProductVariant"), "title", string(255), "unit_price", price,
             "quantity", object("type", "integer", "minimum", 1, "maximum", 10000),
             "requires_shipping", object("type", "boolean"), "taxable", object("type", "boolean")));
+    catalog.operation(read("shipping_rates", "按地址和商品查询可用运费", "draftOrderAvailableDeliveryOptions",
+        schema(array("store", "currency", "address", "items"), "store", store, "currency", pattern("^[A-Z]{3}$"),
+            "address", address, "customer_id", gid("Customer"), "discount_type", pattern("^(PERCENTAGE|FIXED_AMOUNT)$"),
+            "discount_value", price, "items", object("type","array","minItems",1,"maxItems",100,"items",item)),
+        object("store", EXAMPLE_STORE, "currency", "USD", "address", object("countryCodeV2","US","city","Seattle",
+            "address1","1 Example St","zip","98101"),
+            "items",array(object("variant_id","gid://shopify/ProductVariant/1000000003","quantity",1)))));
     catalog.operation(read("lookup", "按邮箱匹配客户或按 SKU 查找商品", "客户匹配查询",
         schema(array("store"), "store", store, "email", email, "sku", string(200),
             "catalog_term", string(120), "catalog_product", gid("Product"), "catalog_after", string(512)),
@@ -47,6 +54,9 @@ final class ShopifyDraftCatalog {
             "store", store, "reference", reference, "confirm", object("const", true),
             "email", email, "currency", pattern("^[A-Z]{3}$"), "customer_id", gid("Customer"),
             "address", address, "note", string(5000), "shipping_price", price,
+            "shipping_title", string(255), "discount_type", pattern("^(PERCENTAGE|FIXED_AMOUNT)$"),
+            "discount_value", price,
+            "tags", object("type", "array", "maxItems", 249, "items", string(55)),
             "items", object("type","array","minItems",1,"maxItems",100,"items",item)),
         object(
             "store", EXAMPLE_STORE,

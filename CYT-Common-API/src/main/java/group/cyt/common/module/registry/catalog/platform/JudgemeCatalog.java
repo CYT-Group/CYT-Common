@@ -15,6 +15,7 @@ public final class JudgemeCatalog implements PlatformCatalog {
     catalog.operation(reviewsList());
     catalog.operation(repliesList());
     catalog.operation(reviewsReply());
+    catalog.operation(reviewsModerate());
     catalog.operation(reviewsCollect());
   }
 
@@ -23,7 +24,7 @@ public final class JudgemeCatalog implements PlatformCatalog {
         "judgeme",
         "Judge.me 评价与回复",
         "https://judge.me/help/en/articles/8409180-using-judge-me-api",
-        "支持读取评价及确认后公开回复。需店铺 Private API Token，多账号独立配置。默认不发送回复通知邮件。",
+        "支持读取评价、公开回复和发布或隐藏评价。需店铺 Private API Token，多账号独立配置。默认不发送回复通知邮件。",
         "inherit",
         false,
         false,
@@ -233,6 +234,39 @@ public final class JudgemeCatalog implements PlatformCatalog {
                         "src/main/java/group/cyt/common/module/adapter/source/CustomerSourcesAdapter.java",
                         158,
                         "private Map<String, Object> judgemeReply("))))
+        .build();
+  }
+
+  private static BuiltinOperation reviewsModerate() {
+    return operation("judgeme.reviews.moderate")
+        .timeout(12)
+        .summary("发布或隐藏 Judge.me 评价")
+        .description("使用指定店铺的私有令牌和平台评价 ID。必须确认并提供幂等键。隐藏不归档，超时请先核对平台状态。")
+        .officialDocs("https://judge.me/api/docs")
+        .category("评价管理")
+        .sensitive(true)
+        .idempotent(true)
+        .quota("30/min")
+        .cost("none")
+        .tags("write", "idempotency_required")
+        .requestExample(object("account", "example-store", "review_id", 10001, "curated", "ok", "confirm", true))
+        .params(object(
+            "type", "object", "additionalProperties", false,
+            "properties", object(
+                "account", object("type", "string", "minLength", 1, "maxLength", 254, "title", "店铺账号"),
+                "review_id", object("type", "integer", "minimum", 1, "title", "Judge.me 评价 ID"),
+                "curated", object("type", "string", "enum", array("ok", "spam"), "title", "ok 发布，spam 隐藏"),
+                "confirm", object("type", "boolean", "const", true, "title", "确认更改展示状态")),
+            "required", array("account", "review_id", "curated", "confirm")))
+        .review(new CapabilityReview(
+            "src/main/java/group/cyt/common/module/adapter/source/CustomerSourcesAdapter.java",
+            "按店铺和评价 ID 设置展示状态。", "调用方记录隐藏原因，后续通过评价列表核对。",
+            "不能编辑评价内容、标签或获赠标记。", "ready", List.of("judgeme.reviews.list"),
+            CapabilityReview.Depth.ENHANCED, "校验平台成功回执，返回账号、评价 ID 和展示状态。",
+            "平台更新接口仅返回操作回执。",
+            List.of(new CapabilityReview.Evidence(
+                "src/main/java/group/cyt/common/module/adapter/source/CustomerSourcesAdapter.java",
+                300, "private Map<String, Object> judgemeModerate("))))
         .build();
   }
 
