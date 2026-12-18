@@ -14,6 +14,22 @@ class ShopifyDraftOrdersTest {
   private static final String DRAFT = "gid://shopify/DraftOrder/10";
   private static final String VERSION = "2026-11-30T02:30:00Z";
 
+  @Test
+  void shippingRatesAreReadOnlyAndUseDestination() {
+    var service = new ShopifyDraftOrders(STORE, (document, variables) -> {
+      assertTrue(document.contains("draftOrderAvailableDeliveryOptions"));
+      assertFalse(document.contains("mutation"));
+      assertEquals("US", JsonUtils.at(variables, "input.shippingAddress.countryCode"));
+      assertEquals("US", JsonUtils.at(variables, "input.marketRegionCountryCode"));
+      assertFalse(JsonUtils.map(variables.get("input")).containsKey("tags"));
+      return JsonUtils.obj("draftOrderAvailableDeliveryOptions", JsonUtils.obj("availableShippingRates",
+          List.of(Map.of("title", "Standard", "price", Map.of("amount", "5.00", "currencyCode", "USD")))));
+    });
+    var result = service.shippingRates(JsonUtils.obj("currency", "USD", "address", Map.of("countryCodeV2","US"),
+        "items", List.of(Map.of("variant_id", "gid://shopify/ProductVariant/3", "quantity", 1))));
+    assertEquals(1, JsonUtils.list(JsonUtils.map(result).get("rates")).size());
+  }
+
   private static Map<String, Object> receipt() {
     return JsonUtils.obj("id",DRAFT,"name","#D10","email",EMAIL,"updatedAt",VERSION,
         "status","OPEN","tags",List.of("cs-draft-"+REFERENCE));

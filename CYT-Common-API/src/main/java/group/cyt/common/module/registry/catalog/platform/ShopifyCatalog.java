@@ -459,6 +459,11 @@ public final class ShopifyCatalog implements PlatformCatalog {
                 object(
                     "fulfillment_origin_only",
                     object("type", "boolean", "description", "仅查询订单标识、发货地点和履约 SKU，不读取订单其他资料"),
+                    "events_only",
+                    object("type", "boolean", "description", "仅分页读取订单操作类型和时间"),
+                    "events_after", object("type", "string", "maxLength", 1024),
+                    "include_notice",
+                    object("type", "boolean", "description", "只读通知预览所需的订单链接及包裹商品"),
                     "include_fulfillment_origin",
                     object("type", "boolean", "default", false,
                         "description", "读取单笔订单实际履约地点和已发商品明细"),

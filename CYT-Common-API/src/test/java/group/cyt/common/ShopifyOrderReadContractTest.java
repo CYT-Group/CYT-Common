@@ -73,6 +73,49 @@ class ShopifyOrderReadContractTest {
   }
 
   @Test
+  void timelineOnlyReadsOrderEventsWithCursor() {
+    var http = mock(UpstreamHttp.class);
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(response(Map.of("id", ID)));
+    var request = JsonUtils.obj("store", STORE, "order_id", ID, "events_only", true, "events_after", "cursor");
+    var answer = JsonUtils.map(adapter(http).invoke(operation("orders.get"), request, "fixture"));
+    var captor = ArgumentCaptor.forClass(Map.class);
+    verify(http, only()).object(anyString(), anyString(), anyMap(), captor.capture());
+    String query = captor.getValue().get("query").toString();
+    assertTrue(query.contains("events(first: 50"));
+    assertFalse(query.contains("transactions") || query.contains("mutation"));
+    assertTrue(query.contains("BasicEvent { action message }"));
+    assertEquals(Map.of("id", ID, "after", "cursor"), captor.getValue().get("variables"));
+    assertEquals(true, answer.get("events_only"));
+  }
+
+  @Test
+  void activityUsesOnlyVerifiedFieldLabelsAndDiscardsAllMessageText() {
+    var http = mock(UpstreamHttp.class);
+    var nodes = new ArrayList<Map<String, Object>>();
+    for (var fields : List.of(
+        List.of("changed", "Staff updated the email for this order from <b>old@example.org</b> to new@example.org."),
+        List.of("edited", "You edited the shipping address of this order."),
+        List.of("changed", "Staff changed a field on the order."),
+        List.of("mail_sent", "An email was sent for this order."),
+        List.of("note_created", "Staff updated the email for this order from private text"),
+        List.of("updated", "Staff 更新了此订单的邮箱。"))) {
+      nodes.add(JsonUtils.obj("id", "e" + nodes.size(), "createdAt", "2026-12-16T03:13:00Z",
+          "action", fields.get(0), "message", fields.get(1)));
+    }
+    var page = Map.of("hasNextPage", false);
+    var order = JsonUtils.obj("id", ID, "events", JsonUtils.obj("nodes", nodes, "pageInfo", page));
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(response(order));
+    var request = JsonUtils.obj("store", STORE, "order_id", ID, "events_only", true);
+    var answer = JsonUtils.map(adapter(http).invoke(operation("orders.get"), request, "fixture"));
+    var result = JsonUtils.list(JsonUtils.at(answer, "order.events.nodes"));
+    assertEquals(List.of("email", "address", "changed", "mail_sent", "note_created", "email"),
+        result.stream().map(x -> JsonUtils.at(x, "action")).toList());
+    for (Object row : result) assertEquals(Set.of("id", "action", "createdAt"), JsonUtils.map(row).keySet());
+    assertEquals(page, JsonUtils.at(answer, "order.events.pageInfo"));
+    assertFalse(answer.toString().contains("example.org"));
+  }
+
+  @Test
   void originOnlyUsesOneNarrowDocument() {
     var http = mock(UpstreamHttp.class);
     var data = JsonUtils.obj("id", ID, "name", "TEST-1", "fulfillments", List.of());

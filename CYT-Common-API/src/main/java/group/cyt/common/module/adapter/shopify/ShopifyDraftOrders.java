@@ -368,8 +368,7 @@ final class ShopifyDraftOrders {
     return tags;
   }
 
-  Object create(Map<String, Object> p) {
-    String currency = JsonUtils.str(p, "currency");
+  private static Map<String, Object> deliveryInput(Map<String, Object> p, String currency) {
     var lineItems = new ArrayList<Map<String, Object>>();
     for (var entry : JsonUtils.list(p.get("items"))) {
       var row = JsonUtils.map(entry);
@@ -389,8 +388,7 @@ final class ShopifyDraftOrders {
       }
       lineItems.add(item);
     }
-    var input = JsonUtils.obj("email", p.get("email"), "presentmentCurrencyCode", currency,
-        "lineItems", lineItems, "note", p.get("note"), "tags", draftTags(p));
+    var input = JsonUtils.obj("lineItems", lineItems);
     if (p.get("address") instanceof Map<?, ?> address && !address.isEmpty()) {
       var shipping = new LinkedHashMap<>(JsonUtils.map(address));
       if (shipping.containsKey("countryCodeV2")) shipping.put("countryCode", shipping.remove("countryCodeV2"));
@@ -398,12 +396,6 @@ final class ShopifyDraftOrders {
     }
     if (!JsonUtils.str(p, "customer_id").isBlank())
       input.put("purchasingEntity", Map.of("customerId", p.get("customer_id")));
-    String shippingTitle = JsonUtils.str(p, "shipping_title").strip();
-    if (!shippingTitle.isEmpty() && p.get("shipping_price") == null)
-      throw GatewayException.invalid("请填写运费，免运费请填 0");
-    if (p.get("shipping_price") != null)
-      input.put("shippingLine", JsonUtils.obj("title", shippingTitle.isEmpty() ? "Shipping" : shippingTitle,
-          "priceWithCurrency", money(p.get("shipping_price"), currency)));
     if (p.get("discount_type") != null || p.get("discount_value") != null) {
       String type = JsonUtils.str(p, "discount_type");
       String raw = JsonUtils.str(p, "discount_value");
@@ -416,6 +408,37 @@ final class ShopifyDraftOrders {
       if ("FIXED_AMOUNT".equals(type)) discount.put("amountWithCurrency", money(raw, currency));
       input.put("appliedDiscount", discount);
     }
+    return input;
+  }
+
+  Object shippingRates(Map<String, Object> p) {
+    var input = deliveryInput(p, JsonUtils.str(p, "currency"));
+    var country = JsonUtils.at(input, "shippingAddress.countryCode");
+    if (country == null) throw GatewayException.invalid("请填写配送国家");
+    input.put("marketRegionCountryCode", country);
+    var data = query.apply("""
+        query CsShippingRates($input: DraftOrderAvailableDeliveryOptionsInput!) {
+          draftOrderAvailableDeliveryOptions(input: $input) {
+            availableShippingRates { title price { amount currencyCode } }
+          }
+        }
+        """, Map.of("input", input));
+    return result("rates", JsonUtils.at(data, "draftOrderAvailableDeliveryOptions.availableShippingRates"));
+  }
+
+  Object create(Map<String, Object> p) {
+    String currency = JsonUtils.str(p, "currency");
+    var input = deliveryInput(p, currency);
+    input.put("email", p.get("email"));
+    input.put("presentmentCurrencyCode", currency);
+    input.put("note", p.get("note"));
+    input.put("tags", draftTags(p));
+    String shippingTitle = JsonUtils.str(p, "shipping_title").strip();
+    if (!shippingTitle.isEmpty() && p.get("shipping_price") == null)
+      throw GatewayException.invalid("请填写运费，免运费请填 0");
+    if (p.get("shipping_price") != null)
+      input.put("shippingLine", JsonUtils.obj("title", shippingTitle.isEmpty() ? "Shipping" : shippingTitle,
+          "priceWithCurrency", money(p.get("shipping_price"), currency)));
     return mutation("draftOrderCreate", """
         mutation CsDraftCreate($input: DraftOrderInput!) {
           draftOrderCreate(input: $input) { draftOrder { %s } userErrors { message field } }

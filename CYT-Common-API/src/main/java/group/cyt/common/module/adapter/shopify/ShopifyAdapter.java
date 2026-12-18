@@ -103,7 +103,7 @@ public class ShopifyAdapter implements PlatformAdapter {
                     credentials, http, credentialSystem, actual,
                     verifyShop && !credentialSystem.equals(system))));
     boolean draftsOperation = key.startsWith("draft_orders.");
-    boolean draftInspection = key.equals("draft_orders.inspect");
+    boolean draftInspection = key.equals("draft_orders.inspect") || key.equals("draft_orders.shipping_rates");
     if (!csOrderWriteback && !op.readOnly()) {
       writePolicy.requireTarget("shopify", requested);
       if (key.equals("draft_orders.invoice"))
@@ -136,6 +136,7 @@ public class ShopifyAdapter implements PlatformAdapter {
         return graphqlData(result);
       });
       return switch (key) {
+        case "draft_orders.shipping_rates" -> drafts.shippingRates(p);
         case "draft_orders.lookup" -> drafts.lookup(p);
         case "draft_orders.copy_source" -> drafts.source(p);
         case "draft_orders.inspect" -> drafts.inspect(p);
@@ -300,8 +301,51 @@ public class ShopifyAdapter implements PlatformAdapter {
         "POST", c.url(), c.headers(), JsonUtils.obj("query", query, "variables", variables));
   }
 
+  // Keep customer addresses and staff messages inside the adapter. An event type
+  // like "changed" alone does not identify which order field was edited.
+  private static Object orderActivity(Object value) {
+    if (!(value instanceof Map<?, ?>)) return null;
+    var order = JsonUtils.map(value);
+    var events = JsonUtils.map(order.get("events"));
+    if (!(events.get("nodes") instanceof List<?> nodes)) return JsonUtils.obj("id", order.get("id"));
+    var result = new ArrayList<Map<String, Object>>();
+    for (var node : nodes) {
+      var row = JsonUtils.map(node);
+      String action = JsonUtils.str(row, "action");
+      if (Set.of("changed", "edited", "updated").contains(action)) {
+        String label = JsonUtils.str(row, "message").replaceAll("<[^>]*>", " ")
+            .replace("&nbsp;", " ").replaceAll("\\s+", " ").strip().toLowerCase(Locale.ROOT);
+        if (label.matches(".*\\b(?:updated|changed|edited|added|removed) (?:the )?(?:contact )?email(?: address)? (?:for |on |of )?(?:this |the )?order\\b.*")
+            || label.matches(".*\\b(?:updated|changed|edited) (?:the )?order(?:'s)? (?:contact )?email(?: address)? (?:from|to)\\b.*")
+            || label.matches(".*(?:更新|修改|更改)了?(?:此|该)?订单的?(?:联系)?(?:邮箱|电子邮件地址).*")) {
+          action = "email";
+        } else if (label.matches(".*\\b(?:updated|changed|edited) (?:the )?shipping address (?:for|on|of) (?:this|the) order\\b.*")) {
+          action = "address";
+        }
+      }
+      result.add(JsonUtils.obj("id", row.get("id"), "createdAt", row.get("createdAt"), "action", action));
+    }
+    return JsonUtils.obj("id", order.get("id"), "events",
+        JsonUtils.obj("nodes", result, "pageInfo", events.get("pageInfo")));
+  }
+
   private Object getOrder(Client c, Map<String, Object> p) {
     var variables = JsonUtils.obj("id", p.get("order_id"));
+    if (Boolean.TRUE.equals(p.get("events_only"))) {
+      if (p.get("events_after") != null) variables.put("after", p.get("events_after"));
+      var data = graphql(c, """
+          query OrderActivity($id: ID!, $after: String) {
+            order(id: $id) {
+              id
+              events(first: 50, after: $after, reverse: true) {
+                nodes { id createdAt ... on BasicEvent { action message } }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+          }
+          """, variables);
+      return JsonUtils.obj("order", orderActivity(data.get("order")), "store", c.store(), "mock", false, "events_only", true);
+    }
     if (Boolean.TRUE.equals(p.get("fulfillment_origin_only"))) {
       // Read a shipped SKU's location without invoking full order enrichment.
       String document = """
@@ -339,6 +383,7 @@ public class ShopifyAdapter implements PlatformAdapter {
           "fulfillment_origin_only", true);
     }
     if (Boolean.TRUE.equals(p.get("include_fulfillment_origin"))) variables.put("withOrigin", true);
+    if (Boolean.TRUE.equals(p.get("include_notice"))) variables.put("withNotice", true);
     var response = request(c, ORDER.document(), variables);
     // The reference number is optional on non-Plus stores. Never accept partial
     // results or suppress errors for unrelated order or fulfillment fields.
@@ -497,6 +542,15 @@ public class ShopifyAdapter implements PlatformAdapter {
       variables.put("first", Math.min(50, n.intValue()));
     }
     var responseBody = request(c, template.document(), variables);
+    if (template == ORDERS) {
+      var errors = JsonUtils.list(responseBody.get("errors"));
+      if (!errors.isEmpty() && errors.stream().map(JsonUtils::map).allMatch(error ->
+          "ACCESS_DENIED".equals(JsonUtils.at(error, "extensions.code"))
+              && JsonUtils.list(error.get("path")).contains("fulfillmentOrders"))) {
+        variables.put("withDelivery", false);
+        responseBody = request(c, template.document(), variables);
+      }
+    }
     if (includeCard) {
       // The caller can retry the same order page without the optional field.
       // Never return partial data or mask errors involving other order fields.
