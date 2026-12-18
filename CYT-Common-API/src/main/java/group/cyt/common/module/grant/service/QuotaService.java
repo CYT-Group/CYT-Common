@@ -8,6 +8,7 @@ import java.net.URI;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -26,6 +27,14 @@ public class QuotaService implements AutoCloseable {
   private StringRedisTemplate redis;
   private volatile boolean fallback;
 
+  private QuotaService() {}
+
+  /** Standalone adapters without a Spring context still enforce upstream limits locally. */
+  public static QuotaService inMemory() {
+    return new QuotaService();
+  }
+
+  @Autowired
   public QuotaService(GatewaySettings settings) {
     String url = settings.get("REDIS_URL");
     if (!url.isBlank()) {

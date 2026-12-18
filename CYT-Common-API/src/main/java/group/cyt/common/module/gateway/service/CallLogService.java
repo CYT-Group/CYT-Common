@@ -110,6 +110,7 @@ public class CallLogService {
                       || operation.startsWith("wecom.meeting_rooms.")
                       || operation.startsWith("wecom.journals.")
                       || operation.startsWith("wecom.messages.")
+                      || operation.startsWith("wecom.group.")
                       || operation.equals("wecom.media.upload_image")
                       || operation.equals("wecom.js_sdk.signature")
                       || operation.startsWith("nas.shares."))

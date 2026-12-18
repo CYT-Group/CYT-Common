@@ -673,6 +673,8 @@ public class CredentialService {
           || e.getValue().length() > 1_000_000)
         throw GatewayException.invalid("凭据名称或长度无效");
       requireDatabaseCredential(managed, e.getKey());
+      if (WecomGroupWebhooks.NAME.equals(e.getKey()))
+        WecomGroupWebhooks.validateForSave(e.getValue());
       if (e.getKey().startsWith("CRED_SCOPE_"))
         validateScopePolicy(e.getValue().strip().toLowerCase(Locale.ROOT));
       if (managed && looksSensitive(e.getValue()))

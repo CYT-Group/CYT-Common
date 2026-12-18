@@ -5,6 +5,7 @@ import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.nas.NasAdapter;
 import group.cyt.common.module.adapter.wecom.WecomMemberSearch;
 import group.cyt.common.module.registry.model.OperationDefinition;
+import group.cyt.common.module.registry.service.WecomGroupParams;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -140,6 +141,8 @@ public class MockAdapter {
       return new LinkedHashMap<>(row);
     }
     if (op.platform().equals("wecom")) {
+      if (WecomGroupParams.supports(key))
+        return JsonUtils.obj("errcode", 0, "errmsg", "ok", "group", p.get("group"), "_mock", true);
       if (key.equals("wecom.journals.list"))
         return JsonUtils.obj(
             "errcode",
