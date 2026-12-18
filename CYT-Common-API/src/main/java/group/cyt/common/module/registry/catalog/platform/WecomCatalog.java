@@ -14,6 +14,7 @@ public final class WecomCatalog implements PlatformCatalog {
     catalog.credentials(credentials());
     WecomMeetingRoomCatalog.register(catalog);
     WecomBotCatalog.register(catalog);
+    WecomGroupCatalog.register(catalog);
     catalog.alias("wecom.message.send_text", "wecom.messages.send_text");
     catalog.alias("wecom.message.send_markdown", "wecom.messages.send_markdown");
     catalog.alias("wecom.contact.get_user", "wecom.users.get");
@@ -149,6 +150,10 @@ public final class WecomCatalog implements PlatformCatalog {
                 "WEWORK_SECRET", "应用 Secret", true, true, "自建应用的 Secret", "", false, "", false),
             new PlatformCredentials.Variable(
                 "WEWORK_AGENT_ID", "AgentId", true, false, "自建应用的 AgentId", "", false, "", false),
+            new PlatformCredentials.Variable(
+                "WEWORK_GROUP_WEBHOOKS_JSON", "群机器人 Webhook 映射", false, true,
+                "按调用系统和群标识配置 JSON，例如 {\"cs\":{\"alerts\":\"<企微群机器人完整地址>\"}}。仅群通知使用，系统之间不回退。",
+                "", false, "", false),
             new PlatformCredentials.Variable(
                 "WEWORK_MEETING_ROOM_SECRET", "共享会议室 Secret", false, true,
                 "门户和 OA 使用同一企业的会议室应用；未设置时使用已获会议室授权的 OA 自建应用", "", false, "", false),

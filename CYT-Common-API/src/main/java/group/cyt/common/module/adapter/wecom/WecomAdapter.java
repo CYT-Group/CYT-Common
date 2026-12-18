@@ -8,6 +8,7 @@ import group.cyt.common.module.adapter.support.TokenCache;
 import group.cyt.common.module.adapter.wecom.WecomMemberSearchSnapshots.DepartmentMembers;
 import group.cyt.common.module.adapter.wecom.WecomMemberSearchSnapshots.Directory;
 import group.cyt.common.module.credential.service.CredentialService;
+import group.cyt.common.module.grant.service.QuotaService;
 import group.cyt.common.module.registry.model.OperationDefinition;
 import group.cyt.common.module.registry.service.*;
 import java.nio.charset.StandardCharsets;
@@ -60,6 +61,7 @@ public class WecomAdapter implements PlatformAdapter {
   private final TokenCache cache;
   private final OperationRegistry registry;
   private final WecomMemberSearchSnapshots searchSnapshots;
+  private final WecomGroupMessages groupMessages;
   // 所有通讯录请求共享上限，避免多个调用方各自放大并发。
   private final ExecutorService directoryPool = Executors.newFixedThreadPool(20, task -> {
     Thread thread = new Thread(task, "wecom-directory-detail");
@@ -87,18 +89,30 @@ public class WecomAdapter implements PlatformAdapter {
     this(credentials, http, cache, registry, null);
   }
 
-  @Autowired
   public WecomAdapter(
       CredentialService credentials,
       UpstreamHttp http,
       TokenCache cache,
       OperationRegistry registry,
       WecomMemberSearchSnapshots searchSnapshots) {
+    this(credentials, http, cache, registry, searchSnapshots,
+        new WecomGroupMessages(credentials, http, QuotaService.inMemory()));
+  }
+
+  @Autowired
+  public WecomAdapter(
+      CredentialService credentials,
+      UpstreamHttp http,
+      TokenCache cache,
+      OperationRegistry registry,
+      WecomMemberSearchSnapshots searchSnapshots,
+      WecomGroupMessages groupMessages) {
     this.credentials = credentials;
     this.http = http;
     this.cache = cache;
     this.registry = registry;
     this.searchSnapshots = searchSnapshots;
+    this.groupMessages = groupMessages;
   }
 
   public boolean supports(String platform) {
@@ -107,6 +121,10 @@ public class WecomAdapter implements PlatformAdapter {
 
   @Override
   public void checkSimulationConfiguration(OperationDefinition op, String system) {
+    if (WecomGroupParams.supports(op.key())) {
+      groupMessages.checkConfiguration(system);
+      return;
+    }
     if (meetingRoomAction(op.key().substring(6)) != null) {
       meetingRoomContext(system);
       return;
@@ -116,6 +134,7 @@ public class WecomAdapter implements PlatformAdapter {
   }
 
   public Object invoke(OperationDefinition op, Map<String, Object> p, String system) {
+    if (WecomGroupParams.supports(op.key())) return groupMessages.send(op.key(), p, system);
     if (op.key().equals("wecom.wedoc.create_doc") || op.key().equals("wecom.wedoc.read_content")) {
       if (!"portal".equals(system) && !"cyt_cloud_tencent_prod".equals(system))
         throw GatewayException.forbidden("需要门户或畅韵云文档专用身份");

@@ -807,6 +807,60 @@ class GatewayIntegrationTest {
   }
 
   @Test
+  void wecomGroupWebhookIsEncryptedAndMaskedInTheCredentialInventory() {
+    String name = "WEWORK_GROUP_WEBHOOKS_JSON";
+    String path = "/admin/api/environments/local/secrets";
+    String token = admin();
+    String endpoint = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + "fixture-only";
+    String mapping = JsonUtils.write(Map.of("cs", Map.of("alerts", endpoint)));
+    var save = request(HttpMethod.PUT, path, Map.of("values", Map.of(name, mapping)), token);
+    assertEquals(200, save.getStatusCode().value());
+    assertEquals(mapping, credentials.raw(name));
+    var stored = store.one("SELECT ciphertext FROM gateway_secret WHERE env=? AND name=?", "local", name);
+    assertFalse(JsonUtils.str(stored, "ciphertext").contains(endpoint));
+    var inventory = request(HttpMethod.GET, path + "?usage=third-party", null, token);
+    assertEquals(200, inventory.getStatusCode().value());
+    String response = JsonUtils.write(inventory.getBody());
+    assertTrue(response.contains(name));
+    assertFalse(response.contains("fixture-only"));
+    assertFalse(response.contains("webhook/send?key="));
+  }
+
+  @Test
+  void wecomGroupRequiresAnExactGrantReplaysOnlyMatchingRequestsAndHidesContent() {
+    String system = "test_group_bot";
+    String key = createSystem(system, true);
+    String path = "/integrations/wecom/group/send-text";
+    var body = JsonUtils.obj("group", "alerts", "content", "private message",
+        "request_id", "group-test-001", "mentioned_list", List.of("Member1"));
+    assertEquals(401, request(HttpMethod.POST, path, body, null).getStatusCode().value());
+    assertEquals(403, request(HttpMethod.POST, path, body, key).getStatusCode().value());
+    store.insert("gateway_grant", JsonUtils.obj(
+        "system", system, "operation_pattern", "wecom.group.send_text", "effect", "allow"));
+    var invalid = new LinkedHashMap<>(body);
+    invalid.put("content", "群".repeat(700));
+    assertEquals(422, request(HttpMethod.POST, path, invalid, key).getStatusCode().value());
+    var first = request(HttpMethod.POST, path, body, key);
+    assertEquals(200, first.getStatusCode().value());
+    assertEquals(true, JsonUtils.at(first.getBody(), "meta.mock"));
+    assertEquals("alerts", JsonUtils.at(first.getBody(), "data.group"));
+    assertEquals(true, JsonUtils.at(first.getBody(), "data._mock"));
+    var replay = request(HttpMethod.POST, path, body, key);
+    assertEquals(true, JsonUtils.at(replay.getBody(), "meta.idempotent_replay"));
+    body.put("group", "other");
+    assertEquals(409, request(HttpMethod.POST, path, body, key).getStatusCode().value());
+    logs.flush();
+    var records = store.rows(
+        "SELECT request_summary, response_summary FROM gateway_call_log WHERE system=? AND operation=?",
+        system, "wecom.group.send_text");
+    assertFalse(records.isEmpty());
+    for (var record : records) {
+      assertEquals("", record.get("request_summary"));
+      assertEquals("", record.get("response_summary"));
+    }
+  }
+
+  @Test
   void idempotencyReplaysAndRejectsChangedPayload() {
     String key = createSystem("test_idem", true);
     Map<String, Object> body =
