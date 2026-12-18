@@ -464,6 +464,8 @@ public final class ShopifyCatalog implements PlatformCatalog {
                     "events_after", object("type", "string", "maxLength", 1024),
                     "include_notice",
                     object("type", "boolean", "description", "只读通知预览所需的订单链接及包裹商品"),
+                    "include_billing_address",
+                    object("type", "boolean", "description", "仅在查看单笔订单时按需读取账单地址"),
                     "include_fulfillment_origin",
                     object("type", "boolean", "default", false,
                         "description", "读取单笔订单实际履约地点和已发商品明细"),

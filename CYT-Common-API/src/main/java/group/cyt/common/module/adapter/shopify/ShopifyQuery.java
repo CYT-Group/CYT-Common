@@ -5,7 +5,7 @@ enum ShopifyQuery {
   ORDER(
 """
 
-query Order($id: ID!, $withOrigin: Boolean! = false, $withArn: Boolean! = true, $withNotice: Boolean! = false) {
+query Order($id: ID!, $withOrigin: Boolean! = false, $withArn: Boolean! = true, $withNotice: Boolean! = false, $withBilling: Boolean! = false) {
   order(id: $id) {
     id name confirmationNumber createdAt updatedAt note tags email
     displayFinancialStatus displayFulfillmentStatus cancelReason cancelledAt
@@ -31,6 +31,7 @@ query Order($id: ID!, $withOrigin: Boolean! = false, $withArn: Boolean! = true, 
       }
     }
     shippingAddress { name address1 address2 city province zip countryCodeV2 phone }
+    billingAddress @include(if: $withBilling) { name company address1 address2 city province zip countryCodeV2 phone }
     lineItems(first: 50) { edges { node {
       id title quantity sku image @include(if: $withNotice) { url }
       originalUnitPriceSet { shopMoney { amount currencyCode } }

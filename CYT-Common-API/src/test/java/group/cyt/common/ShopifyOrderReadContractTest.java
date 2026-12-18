@@ -73,6 +73,27 @@ class ShopifyOrderReadContractTest {
   }
 
   @Test
+  void billingAddressIsAnOptInOnSingleOrderReads() {
+    var http = mock(UpstreamHttp.class);
+    var source = order(List.of(line(1)), false, null);
+    source.put("billingAddress", Map.of("address1", "Unit 3"));
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(response(source));
+    var request = params();
+    request.put("include_billing_address", true);
+    var result = JsonUtils.map(adapter(http).invoke(operation("orders.get"), request, "fixture"));
+    assertEquals("Unit 3", JsonUtils.at(result, "order.billingAddress.address1"));
+    get(adapter(http));
+    var captor = ArgumentCaptor.forClass(Map.class);
+    verify(http, times(2)).object(anyString(), anyString(), anyMap(), captor.capture());
+    var reads = captor.getAllValues();
+    String query = reads.getFirst().get("query").toString();
+    assertTrue(query.contains("$withBilling: Boolean! = false"));
+    assertTrue(query.contains("billingAddress @include(if: $withBilling)"));
+    assertEquals(true, JsonUtils.map(reads.getFirst().get("variables")).get("withBilling"));
+    assertFalse(JsonUtils.map(reads.getLast().get("variables")).containsKey("withBilling"));
+  }
+
+  @Test
   void timelineOnlyReadsOrderEventsWithCursor() {
     var http = mock(UpstreamHttp.class);
     when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(response(Map.of("id", ID)));
