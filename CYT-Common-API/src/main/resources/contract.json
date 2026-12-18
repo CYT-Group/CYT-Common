@@ -2499,13 +2499,13 @@
       "platform": "lingxing",
       "summary": "发起订单退款（写）",
       "quota": "60/min",
-      "sensitive": false,
-      "idempotent": false,
+      "sensitive": true,
+      "idempotent": true,
       "timeout_s": 30.0,
       "retry_max": 1,
       "since": "2026-10",
       "deprecated": false,
-      "description": "路径 /basicOpen/openapi/salesOrder/refundOrder。🔴 真金白银的写操作，需 GATEWAY_ENABLE_TEST_WRITES=1 且账号在 GATEWAY_TEST_LINGXING_ACCOUNTS 白名单，否则直接 Forbidden。（当前只读接入：该操作已禁用，调用必 Forbidden）",
+      "description": "仅允许 CS 正式服务按已审批的 Amazon 原单回写单行商品本金。测试环境、管理模拟、批量调用和通用领星写入均不开放。",
       "tags": [
         "write",
         "refund"
@@ -10384,7 +10384,7 @@
       "system": "cs",
       "operation_pattern": "lingxing.refund.create",
       "quota": "10/min",
-      "note": "发起退款（写，受测试写白名单约束）"
+      "note": "仅限 CS 正式服务回写已审批的 Amazon 原单退款"
     },
     {
       "system": "cs",
