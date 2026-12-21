@@ -104,9 +104,66 @@ class ShopifyOrderReadContractTest {
     String query = captor.getValue().get("query").toString();
     assertTrue(query.contains("events(first: 50"));
     assertFalse(query.contains("transactions") || query.contains("mutation"));
-    assertTrue(query.contains("BasicEvent { action message }"));
+    assertTrue(query.contains("BasicEvent { action message author @include(if: $withOperator) }"));
+    assertTrue(query.contains("CommentEvent @include(if: $withCommentAuthor) { commentAuthor: author { name } }"));
+    assertTrue(query.contains("appTitle @include(if: $withOperator)"));
+    assertTrue(query.contains("attributeToApp @include(if: $withOperator)"));
+    assertTrue(query.contains("attributeToUser @include(if: $withOperator)"));
     assertEquals(Map.of("id", ID, "after", "cursor"), captor.getValue().get("variables"));
     assertEquals(true, answer.get("events_only"));
+  }
+
+  @Test
+  void activityOnlyReturnsStructuredOperatorOrAppForCs() {
+    var http = mock(UpstreamHttp.class);
+    var nodes = List.of(
+        JsonUtils.obj("action", "note_created", "author", "  周宁  ", "message", "private note", "appTitle", "Admin",
+            "attributeToApp", true, "attributeToUser", true),
+        JsonUtils.obj("commentAuthor", Map.of("name", "Alex Lee", "email", "private email")),
+        JsonUtils.obj("action", "closed", "author", " ", "appTitle", "Shopify Flow"),
+        JsonUtils.obj("action", "mail_sent", "author", "Service", "appTitle", "Mailer",
+            "attributeToApp", true, "attributeToUser", false),
+        JsonUtils.obj("action", "changed", "author", Map.of("name", "private field"), "message", "private message"),
+        JsonUtils.obj("action", "updated", "author", "Inventory", "attributeToApp", true, "attributeToUser", false));
+    var order = JsonUtils.obj("id", ID, "events", Map.of("nodes", nodes));
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(response(order));
+    var request = JsonUtils.obj("store", STORE, "order_id", ID, "events_only", true);
+    var result = adapter(http).invoke(operation("orders.get"), request, "cs");
+    var events = JsonUtils.list(JsonUtils.at(result, "order.events.nodes"));
+    assertEquals("周宁", JsonUtils.at(events, "0.operator"));
+    assertNull(JsonUtils.at(events, "0.appTitle"));
+    assertEquals("Alex Lee", JsonUtils.at(events, "1.operator"));
+    assertEquals("Shopify Flow", JsonUtils.at(events, "2.appTitle"));
+    assertEquals("Mailer", JsonUtils.at(events, "3.appTitle"));
+    assertNull(JsonUtils.at(events, "3.operator"));
+    assertEquals("Inventory", JsonUtils.at(events, "5.appTitle"));
+    assertFalse(result.toString().contains("private"));
+    var other = adapter(http).invoke(operation("orders.get"), request, "fixture");
+    for (Object row : JsonUtils.list(JsonUtils.at(other, "order.events.nodes")))
+      assertEquals(Set.of("id", "action", "createdAt"), JsonUtils.map(row).keySet());
+  }
+
+  @Test
+  void commentAuthorDenialRetriesSamePageWithoutLosingBasicAuthorOrMaskingOrderDenial() {
+    var http = mock(UpstreamHttp.class);
+    var denied = Map.of("code", "ACCESS_DENIED");
+    var staffError = Map.of("extensions", denied, "path", List.of("order", "events", "nodes", 0, "commentAuthor", "name"));
+    var orderError = Map.of("extensions", denied, "path", List.of("order"));
+    var order = Map.of("id", ID, "events", Map.of("nodes", List.of(Map.of("author", "Alex"))));
+    when(http.object(anyString(), anyString(), anyMap(), any()))
+        .thenReturn(JsonUtils.obj("errors", List.of(staffError)))
+        .thenReturn(response(order))
+        .thenReturn(JsonUtils.obj("errors", List.of(staffError, orderError)));
+    var request = JsonUtils.obj("store", STORE, "order_id", ID, "events_only", true, "events_after", "cursor");
+    var result = adapter(http).invoke(operation("orders.get"), request, "cs");
+    assertEquals("Alex", JsonUtils.at(result, "order.events.nodes.0.operator"));
+    assertThrows(GatewayException.class, () -> adapter(http).invoke(operation("orders.get"), request, "cs"));
+    var captor = ArgumentCaptor.forClass(Map.class);
+    verify(http, times(3)).object(anyString(), anyString(), anyMap(), captor.capture());
+    var attempts = captor.getAllValues();
+    assertEquals(true, JsonUtils.at(attempts.getFirst(), "variables.withCommentAuthor"));
+    assertEquals(Map.of("id", ID, "after", "cursor", "withOperator", true, "withCommentAuthor", false),
+        attempts.get(1).get("variables"));
   }
 
   @Test

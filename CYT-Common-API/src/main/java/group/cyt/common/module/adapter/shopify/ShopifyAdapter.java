@@ -149,7 +149,8 @@ public class ShopifyAdapter implements PlatformAdapter {
       };
     }
     return switch (key) {
-      case "orders.get" -> getOrder(c, p);
+      case "orders.get" -> Boolean.TRUE.equals(p.get("events_only"))
+          ? getOrderActivity(c, p, "cs".equals(system)) : getOrder(c, p);
       case "orders.tags" -> ShopifyOrderTags.read(c.store(), JsonUtils.str(p, "tag_query"),
           (document, variables) -> graphql(c, document, variables));
       case "products.get" ->
@@ -306,7 +307,7 @@ public class ShopifyAdapter implements PlatformAdapter {
 
   // Keep customer addresses and staff messages inside the adapter. An event type
   // like "changed" alone does not identify which order field was edited.
-  private static Object orderActivity(Object value) {
+  private static Object orderActivity(Object value, boolean withOperator) {
     if (!(value instanceof Map<?, ?>)) return null;
     var order = JsonUtils.map(value);
     var events = JsonUtils.map(order.get("events"));
@@ -326,29 +327,67 @@ public class ShopifyAdapter implements PlatformAdapter {
           action = "address";
         }
       }
-      result.add(JsonUtils.obj("id", row.get("id"), "createdAt", row.get("createdAt"), "action", action));
+      var event = JsonUtils.obj("id", row.get("id"), "createdAt", row.get("createdAt"), "action", action);
+      if (withOperator) addActivityOperator(row, event);
+      result.add(event);
     }
     return JsonUtils.obj("id", order.get("id"), "events",
         JsonUtils.obj("nodes", result, "pageInfo", events.get("pageInfo")));
   }
 
-  private Object getOrder(Client c, Map<String, Object> p) {
+  private static void addActivityOperator(Map<String, Object> row, Map<String, Object> event) {
+    // BasicEvent.author is text, CommentEvent.author is a StaffMember. Never infer names from a message.
+    Object author = row.containsKey("commentAuthor") ? JsonUtils.at(row, "commentAuthor.name") : row.get("author");
+    String name = author instanceof String text ? text.strip() : "";
+    String app = row.get("appTitle") instanceof String title ? title.strip() : "";
+    boolean appOnly = Boolean.TRUE.equals(row.get("attributeToApp")) && Boolean.FALSE.equals(row.get("attributeToUser"));
+    if (!name.isEmpty() && !appOnly) event.put("operator", name);
+    else if (!app.isEmpty()) event.put("appTitle", app);
+    else if (!name.isEmpty()) event.put("appTitle", name);
+  }
+
+  private Object getOrderActivity(Client c, Map<String, Object> p, boolean withOperator) {
     var variables = JsonUtils.obj("id", p.get("order_id"));
-    if (Boolean.TRUE.equals(p.get("events_only"))) {
-      if (p.get("events_after") != null) variables.put("after", p.get("events_after"));
-      var data = graphql(c, """
-          query OrderActivity($id: ID!, $after: String) {
-            order(id: $id) {
-              id
-              events(first: 50, after: $after, reverse: true) {
-                nodes { id createdAt ... on BasicEvent { action message } }
-                pageInfo { hasNextPage endCursor }
+    if (p.get("events_after") != null) variables.put("after", p.get("events_after"));
+    if (withOperator) {
+      variables.put("withOperator", true);
+      variables.put("withCommentAuthor", true);
+    }
+    String document = """
+        query OrderActivity($id: ID!, $after: String, $withOperator: Boolean! = false, $withCommentAuthor: Boolean! = false) {
+          order(id: $id) {
+            id
+            events(first: 50, after: $after, reverse: true) {
+              nodes {
+                id createdAt
+                appTitle @include(if: $withOperator)
+                attributeToApp @include(if: $withOperator)
+                attributeToUser @include(if: $withOperator)
+                ... on BasicEvent { action message author @include(if: $withOperator) }
+                ... on CommentEvent @include(if: $withCommentAuthor) { commentAuthor: author { name } }
               }
+              pageInfo { hasNextPage endCursor }
             }
           }
-          """, variables);
-      return JsonUtils.obj("order", orderActivity(data.get("order")), "store", c.store(), "mock", false, "events_only", true);
+        }
+        """;
+    var response = request(c, document, variables);
+    // A store may allow order reads without read_users. Discard partial data and retry only that page.
+    var errors = JsonUtils.list(response.get("errors"));
+    if (withOperator && !errors.isEmpty() && errors.stream().allMatch(error ->
+        "ACCESS_DENIED".equals(JsonUtils.at(error, "extensions.code"))
+            && JsonUtils.list(JsonUtils.at(error, "path")).contains("commentAuthor"))) {
+      var retry = new LinkedHashMap<>(variables);
+      retry.put("withCommentAuthor", false);
+      response = request(c, document, retry);
     }
+    var data = graphqlData(response);
+    return JsonUtils.obj("order", orderActivity(data.get("order"), withOperator),
+        "store", c.store(), "mock", false, "events_only", true);
+  }
+
+  private Object getOrder(Client c, Map<String, Object> p) {
+    var variables = JsonUtils.obj("id", p.get("order_id"));
     if (Boolean.TRUE.equals(p.get("fulfillment_origin_only"))) {
       // Read a shipped SKU's location without invoking full order enrichment.
       String document = """
