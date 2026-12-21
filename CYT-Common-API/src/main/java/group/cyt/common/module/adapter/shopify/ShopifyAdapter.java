@@ -291,9 +291,12 @@ public class ShopifyAdapter implements PlatformAdapter {
   }
 
   private static Map<String, Object> graphqlData(Map<String, Object> result) {
-    if (!JsonUtils.list(result.get("errors")).isEmpty())
-      throw new GatewayException(502, "upstream_error", "Shopify GraphQL 调用失败，请核对应用权限与参数", false);
+    if (!JsonUtils.list(result.get("errors")).isEmpty()) throw graphqlFailure();
     return JsonUtils.map(result.get("data"));
+  }
+
+  private static GatewayException graphqlFailure() {
+    return new GatewayException(502, "upstream_error", "Shopify GraphQL 调用失败，请核对应用权限与参数", false);
   }
 
   private Map<String, Object> request(Client c, String query, Map<String, Object> variables) {
@@ -385,18 +388,42 @@ public class ShopifyAdapter implements PlatformAdapter {
     if (Boolean.TRUE.equals(p.get("include_fulfillment_origin"))) variables.put("withOrigin", true);
     if (Boolean.TRUE.equals(p.get("include_notice"))) variables.put("withNotice", true);
     if (Boolean.TRUE.equals(p.get("include_billing_address"))) variables.put("withBilling", true);
+    // Shopify may reject optional fields one at a time. Discard the partial response
+    // and retry only when every error identifies a new optional selection to omit.
     var response = request(c, ORDER.document(), variables);
-    // The reference number is optional on non-Plus stores. Never accept partial
-    // results or suppress errors for unrelated order or fulfillment fields.
-    var errors = JsonUtils.list(response.get("errors"));
-    if (!errors.isEmpty() && errors.stream().map(JsonUtils::map).allMatch(e ->
-        "ACCESS_DENIED".equals(JsonUtils.at(e, "extensions.code"))
-            && JsonUtils.list(e.get("path")).contains("shopifyPaymentsSet"))) {
-      variables.put("withArn", false);
+    for (int attempt = 0; attempt < 2; attempt++) {
+      var errors = JsonUtils.list(response.get("errors"));
+      if (errors.isEmpty()) break;
+      var retry = new LinkedHashMap<>(variables);
+      for (var error : errors) {
+        String option = deniedOrderOption(JsonUtils.map(error), variables);
+        if (option == null) throw graphqlFailure();
+        retry.put(option, false);
+      }
+      variables = retry;
       response = request(c, ORDER.document(), variables);
     }
-    var value = graphqlData(response).get("order");
-    return decorateOrderRead(JsonUtils.obj("order", value, "mock", false), c, "orders.get", p);
+    var result = JsonUtils.obj("order", graphqlData(response).get("order"), "mock", false);
+    if (Boolean.FALSE.equals(variables.get("withLocationDetails")))
+      result.put("origin_unavailable", "location_access");
+    return decorateOrderRead(result, c, "orders.get", p);
+  }
+
+  private static String deniedOrderOption(Map<String, Object> error, Map<String, Object> variables) {
+    if (!"ACCESS_DENIED".equals(JsonUtils.at(error, "extensions.code"))) return null;
+    var path = JsonUtils.list(error.get("path"));
+    if (path.size() < 4 || !"order".equals(path.get(0)) || !(path.get(2) instanceof Number))
+      return null;
+    if ("transactions".equals(path.get(1)) && "shopifyPaymentsSet".equals(path.get(3))
+        && !Boolean.FALSE.equals(variables.get("withArn"))) return "withArn";
+    if ("fulfillments".equals(path.get(1)) && "location".equals(path.get(3))
+        && Boolean.TRUE.equals(variables.get("withOrigin"))
+        && !Boolean.FALSE.equals(variables.get("withLocationDetails"))) {
+      var fields = path.subList(4, path.size());
+      if (fields.equals(List.of("name")) || fields.equals(List.of("address"))
+          || fields.equals(List.of("address", "countryCode"))) return "withLocationDetails";
+    }
+    return null;
   }
 
   private Object decorateOrderRead(Object value, Client c, String key, Map<String, Object> p) {

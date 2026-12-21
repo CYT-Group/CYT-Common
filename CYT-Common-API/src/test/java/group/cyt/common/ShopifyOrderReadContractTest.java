@@ -194,6 +194,74 @@ class ShopifyOrderReadContractTest {
   }
 
   @Test
+  void locationDenialRetriesWithoutDetailsAndDiscardsPartialOrder() {
+    var http = mock(UpstreamHttp.class);
+    var denied = response(Map.of("id", "wrong-order"));
+    denied.put("errors", List.of(
+        accessDenied("order", "fulfillments", 0, "location", "name"),
+        accessDenied("order", "fulfillments", 1, "location", "address")));
+    var data = order(List.of(line(1)), false, null);
+    data.put("fulfillments", List.of(Map.of("location", Map.of("id", "loc1"),
+        "fulfillmentLineItems", Map.of("nodes", List.of(line(1))))));
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(denied, response(data));
+    var request = params();
+    request.put("include_fulfillment_origin", true);
+    var answer = JsonUtils.map(adapter(http).invoke(operation("orders.get"), request, "cs"));
+    assertEquals("location_access", answer.get("origin_unavailable"));
+    assertEquals(data.get("fulfillments"), JsonUtils.at(answer, "order.fulfillments"));
+    assertEquals(true, diagnostic(answer).get("complete"));
+    var body = ArgumentCaptor.forClass(Map.class);
+    verify(http, times(2)).object(anyString(), anyString(), anyMap(), body.capture());
+    assertEquals(Map.of("id", ID, "withOrigin", true), body.getAllValues().getFirst().get("variables"));
+    assertEquals(Map.of("id", ID, "withOrigin", true, "withLocationDetails", false),
+        body.getValue().get("variables"));
+    String document = body.getValue().get("query").toString();
+    assertTrue(document.contains("name @include(if: $withLocationDetails)"));
+    assertTrue(document.contains("address @include(if: $withLocationDetails)"));
+  }
+
+  private Map<String, Object> accessDenied(Object... path) {
+    return JsonUtils.obj("path", List.of(path), "extensions", Map.of("code", "ACCESS_DENIED"));
+  }
+
+  @Test
+  void locationAndPaymentsCanBeDeniedInSuccessiveResponses() {
+    var http = mock(UpstreamHttp.class);
+    var payment = accessDenied("order", "transactions", 0, "shopifyPaymentsSet");
+    var location = accessDenied("order", "fulfillments", 0, "location", "address", "countryCode");
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(
+        JsonUtils.obj("errors", List.of(payment)), JsonUtils.obj("errors", List.of(location)),
+        response(order(List.of(line(1)), false, null)));
+    var request = params();
+    request.put("include_fulfillment_origin", true);
+    var answer = JsonUtils.map(adapter(http).invoke(operation("orders.get"), request, "cs"));
+    assertEquals("location_access", answer.get("origin_unavailable"));
+    var body = ArgumentCaptor.forClass(Map.class);
+    verify(http, times(3)).object(anyString(), anyString(), anyMap(), body.capture());
+    assertEquals(Map.of("id", ID, "withOrigin", true, "withArn", false, "withLocationDetails", false),
+        body.getValue().get("variables"));
+  }
+
+  @Test
+  void originFallbackRejectsMixedUnexpectedOrRepeatedErrors() {
+    var location = accessDenied("order", "fulfillments", 0, "location", "name");
+    var lines = accessDenied("order", "fulfillments", 0, "fulfillmentLineItems");
+    for (var errors : List.of(List.of(location, lines),
+        List.of(accessDenied("order", "fulfillments", 0, "location", "id")),
+        List.of(JsonUtils.obj("path", location.get("path"), "extensions", Map.of("code", "THROTTLED"))),
+        List.of(location))) {
+      var http = mock(UpstreamHttp.class);
+      when(http.object(anyString(), anyString(), anyMap(), any()))
+          .thenReturn(JsonUtils.obj("errors", errors, "data", Map.of("order", Map.of("id", ID))));
+      var request = params();
+      request.put("include_fulfillment_origin", true);
+      assertThrows(GatewayException.class, () -> adapter(http).invoke(operation("orders.get"), request, "cs"));
+      verify(http, times(errors.equals(List.of(location)) ? 2 : 1))
+          .object(anyString(), anyString(), anyMap(), any());
+    }
+  }
+
+  @Test
   void tagDeltaUsesNativeMutationsAndPreservesConcurrentTags() {
     var http = mock(UpstreamHttp.class);
     var retained = JsonUtils.obj("id", ID, "tags", List.of("from-another-app"), "updatedAt", VERSION);
