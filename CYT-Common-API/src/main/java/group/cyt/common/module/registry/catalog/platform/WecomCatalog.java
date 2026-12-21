@@ -1178,7 +1178,7 @@ public final class WecomCatalog implements PlatformCatalog {
         .requestExample(object("snapshot", object("page", 1, "page_size", 50)))
         .summary("获取企业通讯录（门户快照或实时全量）")
         .description(
-            "传 snapshot 分页读取门户最近成功同步的名单，适合列表和成员选择。按调用系统授权范围返回原始 userid、姓名和部门。翻页可复用首页 version，版本变化返回 409。系统标识 finance 省略 snapshot 时默认读取授权范围内的快照，成员返回负责人标识和负责部门。其他系统省略 snapshot 时沿用实时全量契约。\n\n实时模式：一次拉全企业通讯录，返回部门树和成员资料。配了通讯录 Secret（WEWORK_CONTACT_SECRET）走 user/list 快路径，一次拿全量；没配则用应用 Secret：先 simplelist 再逐人补详情，组织大了会明显变慢（与 Portal 现网相同）。部门树始终返回全量——成员的 department_names / path 依赖完整树解析；department_id + fetch_child 只圈定成员范围。响应里的 mode 标注本次实际走了哪条路径，排查慢/权限问题时先看它。已做连接池复用 + 补详情并发（20），同样的参数 60 秒内直接返回缓存，不会重复打上游。配额只有 10/min：应用 Secret 路径一次调用会放大成 1+N 次上游请求，别当热接口用。\n规范化说明（三个通讯录操作一致）：\n- 成员：userid / name / alias / position / department_ids（主部门排第一）/ main_department / main_department_name / department_names / mobile / telephone / email / avatar / status（上游原值）/ active（1=已激活 的布尔）\n- 部门：id / name / parent_id / path（完整层级路径，如「畅韵科技/运营部/亚马逊运营部」）/ order\n- 上游噪音字段（errcode/extattr/external_profile/hide_mobile 等）不透传；需要时再申请加，避免 schema 被上游接口形状牵着走")
+            "传 snapshot 分页读取门户最近成功同步的名单，适合列表和成员选择。按调用系统授权范围返回原始 userid、姓名和部门。翻页可复用首页 version，版本变化返回 409。系统标识 finance 省略 snapshot 时默认读取授权范围内的快照，成员返回负责人标识和负责部门。marketing 使用 department_id=1 和 fetch_child=0 时只查询实时部门树，mode 为 department_tree，users 为空且 completeness.users 为 false。成员请使用 snapshot，部门结构和员工范围分别授权。其他系统省略 snapshot 时沿用实时全量契约。\n\n实时模式：一次拉全企业通讯录，返回部门树和成员资料。配了通讯录 Secret（WEWORK_CONTACT_SECRET）走 user/list 快路径，一次拿全量；没配则用应用 Secret：先 simplelist 再逐人补详情，组织大了会明显变慢（与 Portal 现网相同）。部门树始终返回全量——成员的 department_names / path 依赖完整树解析；department_id + fetch_child 只圈定成员范围。响应里的 mode 标注本次实际走了哪条路径，排查慢/权限问题时先看它。已做连接池复用 + 补详情并发（20），同样的参数 60 秒内直接返回缓存，不会重复打上游。配额只有 10/min：应用 Secret 路径一次调用会放大成 1+N 次上游请求，别当热接口用。\n规范化说明（三个通讯录操作一致）：\n- 成员：userid / name / alias / position / department_ids（主部门排第一）/ main_department / main_department_name / department_names / mobile / telephone / email / avatar / status（上游原值）/ active（1=已激活 的布尔）\n- 部门：id / name / parent_id / path（完整层级路径，如「畅韵科技/运营部/亚马逊运营部」）/ order\n- 上游噪音字段（errcode/extattr/external_profile/hide_mobile 等）不透传；需要时再申请加，避免 schema 被上游接口形状牵着走")
         .quota("10/min")
         .timeout(180)
         .since("2026-10")
@@ -1335,7 +1335,7 @@ public final class WecomCatalog implements PlatformCatalog {
                                     "description", "快照模式下该成员负责的可见部门 ID；普通成员为空数组",
                                     "items", object("type", "integer")),
                                 "departments", OaCatalog.departments("userid"),
-                                "direct_manager", OaCatalog.person("userid", "组织关系模式下可见的直属上级"),
+                                "direct_manager", OaCatalog.manager("userid"),
                                 "direct_reports", OaCatalog.reports("userid"),
                                 "alias",
                                 object("type", "string", "description", "成员别名"),
@@ -1388,7 +1388,7 @@ public final class WecomCatalog implements PlatformCatalog {
                         "type",
                         "array",
                         "description",
-                        "实时模式返回组织部门树，快照模式返回可见部门筛选项（仅 id、name）",
+                        "实时模式返回组织部门树。OA 同步快照包含授权结构中的空部门及 parent_id，根部门的 parent_id 为 0",
                         "items",
                         object(
                             "type",

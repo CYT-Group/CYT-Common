@@ -47,6 +47,36 @@ class WecomDirectoryTest {
     return JsonUtils.obj("errcode", 0, "userid", id, "name", id, "department", List.of(1), "status", 1);
   }
 
+  @Test void marketingCanReadOnlyDepartmentStructureAndNeverRequestsMembers() {
+    var adapter = adapter(false);
+    var op = registry.get("wecom.directory.list");
+    when(credentials.resolve(anyString(), eq("marketing"))).thenReturn("");
+    when(credentials.required("WEWORK_DIRECTORY_TREE_SECRET", "marketing")).thenReturn("tree-secret");
+    when(credentials.required("WEWORK_DIRECTORY_TREE_CORP_ID", "marketing")).thenReturn("tree-corp");
+    when(http.json(eq("GET"), contains("/department/list?"), anyMap(), isNull(), anyDouble()))
+        .thenReturn(JsonUtils.obj("errcode", 0, "department", List.of(
+            JsonUtils.obj("id", 1, "parentid", 0, "name", "Company", "department_leader", List.of("private")),
+            JsonUtils.obj("id", 6, "parentid", 1, "name", "Market"),
+            JsonUtils.obj("id", 40, "parentid", 6, "name", "Empty"))))
+        .thenReturn(JsonUtils.obj("department", List.of(
+            JsonUtils.obj("id", 1, "parentid", 0, "name", "Company"),
+            JsonUtils.obj("id", 6, "parentid", 9, "name", "Missing parent"))));
+    Map<String, Object> request = Map.of("department_id", 1, "fetch_child", 0);
+    var tree = JsonUtils.map(adapter.invoke(op, request, "marketing"));
+    assertEquals(6, JsonUtils.at(tree, "departments.2.parent_id"));
+    assertFalse(tree.toString().contains("private"));
+    assertEquals(List.of(), tree.get("users"));
+    assertEquals(false, JsonUtils.at(tree, "completeness.users"));
+    assertEquals(502, assertThrows(GatewayException.class, () -> adapter.invoke(op, request, "marketing")).status);
+    for (var params : List.<Map<String, Object>>of(Map.of(), Map.of("fetch_child", 1),
+        Map.of("fetch_child", 0, "department_id", 6), Map.of("fetch_child", 0, "include_department_leaders", true))) {
+      assertEquals(403, assertThrows(GatewayException.class, () -> adapter.invoke(op, params, "marketing")).status);
+    }
+    verify(http, times(2)).json(anyString(), anyString(), anyMap(), isNull(), anyDouble());
+    verify(credentials, never()).required(eq("WEWORK_SECRET"), eq("marketing"));
+    adapter.close();
+  }
+
   @Test void fallbackDetailsAreConcurrentBoundedDeduplicatedAndStable() throws Exception {
     WecomAdapter adapter = adapter(false);
     CountDownLatch firstWave = new CountDownLatch(20), release = new CountDownLatch(1);

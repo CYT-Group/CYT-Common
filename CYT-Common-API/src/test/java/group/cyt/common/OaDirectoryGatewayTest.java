@@ -127,6 +127,33 @@ class OaDirectoryGatewayTest {
         "".equals(row.get("request_summary")) && "".equals(row.get("response_summary"))));
   }
 
+  @Test void exposesSourceStatusHierarchyAndExplicitManagerNullInBothConventions() {
+    when(store.rows(GRANTS, "rd")).thenReturn(List.of(allow(OA), allow(LIST)));
+    var body = """
+        {"code":0,"data":{"page":1,"page_size":50,"has_more":false,"total":1,"version":7,
+          "synced_at":"2026-12-14T01:00:00Z","organization_included":true,
+          "departments":[{"id":1,"name":"公司","parent_id":0},{"id":6,"name":"市场部","parent_id":1}],
+          "users":[{"userid":"A","name":"甲","status":1,"active":true,
+            "departments":[{"id":6,"name":"市场部","parent_id":1}],"direct_reports":[]}]}}
+        """;
+    when(http.quietExchange(eq("POST"), anyString(), anyMap(), any(), eq(5d)))
+        .thenReturn(new UpstreamHttp.ResponseData(200, Map.of(), body.getBytes(StandardCharsets.UTF_8)))
+        .thenReturn(new UpstreamHttp.ResponseData(200, Map.of(), body.getBytes(StandardCharsets.UTF_8)))
+        .thenReturn(new UpstreamHttp.ResponseData(200, Map.of(),
+            body.replace("\"status\":1", "\"status\":4").getBytes(StandardCharsets.UTF_8)));
+    var compat = gateway.execute("rd", LIST, Map.of("snapshot", Map.of("include_organization", true)), null, "tree");
+    assertEquals(0, JsonUtils.at(compat, "data.departments.0.parent_id"));
+    assertEquals(1, JsonUtils.at(compat, "data.users.0.departments.0.parent_id"));
+    assertEquals(1, JsonUtils.at(compat, "data.users.0.status"));
+    assertEquals(true, JsonUtils.at(compat, "data.users.0.active"));
+    assertTrue(JsonUtils.write(compat).contains("\"direct_manager\":null"));
+    var oa = gateway.execute("rd", OA, Map.of(), null, "tree-oa");
+    assertEquals(1, JsonUtils.at(oa, "data.departments.1.parentId"));
+    assertTrue(JsonUtils.write(oa).contains("\"directManager\":null"));
+    assertEquals(502, assertThrows(GatewayException.class,
+        () -> gateway.execute("rd", OA, Map.of(), null, "bad-status")).status);
+  }
+
   @Test void oldUpstreamCannotSilentlyReturnAnEmptyOrganization() {
     when(store.rows(GRANTS, "rd")).thenReturn(List.of(allow(OA)));
     var body = """

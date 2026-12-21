@@ -24,7 +24,8 @@ public final class OaCatalog implements PlatformCatalog {
     catalog.operation(operation("oa.directory.list")
         .summary("查询 OA 组织通讯录")
         .description("按调用方可见部门分页。直属上级和直属下属来自 OA 员工档案，部门负责人单独维护。"
-            + "人员引用只含原始企微 userId 和姓名。上级或负责人不可见、未指定时省略。"
+            + "部门结构与员工可见范围分别授权。部门包含 id、name、parentId，根节点的 parentId 为 0。"
+            + "人员引用只含原始企微 userId 和姓名。无可见直属上级时 directManager 为 null，无可见下属时 directReports 为空数组。"
             + "精确授权后可用。续页带回 version，通讯录或可见关系变化时返回 409，请从第一页重读。")
         .category("通讯录").quota("60/min").sensitive(true).timeout(8).retries(0).tags("read", "internal")
         .since("2026-12")
@@ -61,7 +62,14 @@ public final class OaCatalog implements PlatformCatalog {
     return object("type", "array", "description", "授权范围内的部门", "items",
         object("type", "object", "properties", object(
             "id", object("type", "integer"), "name", object("type", "string"),
+            id.equals("userId") ? "parentId" : "parent_id", object("type", "integer", "description", "上级部门 ID，根部门为 0"),
             "leader", person(id, "OA 指定的可见部门负责人，仅在查询组织关系时提供"))));
+  }
+
+  static ObjectNode manager(String id) {
+    var schema = person(id, "组织关系模式下可见的直属上级，未设置或超出人员范围时为 null");
+    schema.set("type", array("object", "null"));
+    return schema;
   }
 
   static ObjectNode reports(String id) {
@@ -73,10 +81,12 @@ public final class OaCatalog implements PlatformCatalog {
     var member = person("userId", "成员");
     var fields = member.withObject("/properties");
     fields.set("departments", departments("userId"));
-    fields.set("directManager", person("userId", "OA 员工档案中的可见直属上级"));
+    fields.set("status", object("type", "integer", "description", "企微同步的原始状态，1 表示已激活"));
+    fields.set("active", object("type", "boolean", "description", "企微是否已激活"));
+    fields.set("directManager", manager("userId"));
     fields.set("directReports", reports("userId"));
     var manager = object("userId", "LiSi", "name", "李四");
-    var department = object("id", 12, "name", "销售部", "leader", manager);
+    var department = object("id", 12, "name", "销售部", "parentId", 1, "leader", manager);
     return object("type", "object",
         "required", array("users", "departments", "page", "pageSize", "total", "hasMore", "version", "syncedAt"),
         "properties", object("users", object("type", "array", "items", member),
@@ -88,6 +98,6 @@ public final class OaCatalog implements PlatformCatalog {
         "examples", array(object("page", 1, "pageSize", 1, "total", 2, "hasMore", true,
             "version", 5200000000000001L, "syncedAt", "2026-12-14T01:00:00Z", "departments", array(department),
             "users", array(object("userId", "ZhangSan", "name", "张三", "departments", array(department),
-                "directManager", manager, "directReports", array())))));
+                "status", 1, "active", true, "directManager", manager, "directReports", array())))));
   }
 }

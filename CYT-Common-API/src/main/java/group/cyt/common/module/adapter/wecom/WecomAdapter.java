@@ -121,6 +121,10 @@ public class WecomAdapter implements PlatformAdapter {
 
   @Override
   public void checkSimulationConfiguration(OperationDefinition op, String system) {
+    if (treeOnly(op, system)) {
+      treeContext(system);
+      return;
+    }
     if (WecomGroupParams.supports(op.key())) {
       groupMessages.checkConfiguration(system);
       return;
@@ -134,6 +138,13 @@ public class WecomAdapter implements PlatformAdapter {
   }
 
   public Object invoke(OperationDefinition op, Map<String, Object> p, String system) {
+    if (treeOnly(op, system)) {
+      if (!Set.of("department_id", "fetch_child").containsAll(p.keySet())
+          || JsonUtils.integer(p.get("department_id"), 1) != 1
+          || JsonUtils.integer(p.get("fetch_child"), 1) != 0)
+        throw GatewayException.forbidden("该系统实时查询仅允许根部门的部门树，成员请使用授权快照");
+      return companyTree(treeContext(system));
+    }
     if (WecomGroupParams.supports(op.key())) return groupMessages.send(op.key(), p, system);
     if (op.key().equals("wecom.wedoc.create_doc") || op.key().equals("wecom.wedoc.read_content")) {
       if (!"portal".equals(system) && !"cyt_cloud_tencent_prod".equals(system))
@@ -608,6 +619,51 @@ public class WecomAdapter implements PlatformAdapter {
     String contact = credentials.resolve(prefix + "_CONTACT_SECRET", system);
     if (contact.isBlank() && !dedicated) contact = credentials.resolve("WEWORK_CONTACT_SECRET", system);
     int agent = JsonUtils.integer(credentials.resolve(prefix + "_AGENT_ID", system), 0);
+    return withTransport(system, app, corp, secret, contact, agent);
+  }
+
+  // 结构查询没有实时成员权限。专用绑定只供 department/list，不参与其他企微操作的凭据回退。
+  private static boolean treeOnly(OperationDefinition op, String system) {
+    return "marketing".equals(system) && "wecom.directory.list".equals(op.key());
+  }
+
+  private Context treeContext(String system) {
+    return withTransport(system, system, credentials.required("WEWORK_DIRECTORY_TREE_CORP_ID", system),
+        credentials.required("WEWORK_DIRECTORY_TREE_SECRET", system), "", 0);
+  }
+
+  private Object companyTree(Context context) {
+    var rows = directoryRows(call(context, "GET", "/department/list", Map.of(), null, true).get("department"), true);
+    var departments = new ArrayList<Map<String, Object>>();
+    var parents = new HashMap<Integer, Integer>();
+    for (Object row : rows) {
+      var dept = JsonUtils.map(row);
+      int id = JsonUtils.integer(dept.get("id"), -1);
+      int parent = JsonUtils.integer(dept.get("parentid"), -1);
+      if (id <= 0 || parent < 0 || (id == 1) != (parent == 0)
+          || JsonUtils.str(dept, "name").isBlank() || parents.putIfAbsent(id, parent) != null)
+        throw incompleteTree();
+      departments.add(JsonUtils.obj("id", id, "name", dept.get("name"), "parent_id", parent));
+    }
+    if (!parents.containsKey(1)) throw incompleteTree();
+    for (int id : parents.keySet()) {
+      var seen = new HashSet<Integer>();
+      while (id != 0) {
+        if (!seen.add(id) || !parents.containsKey(id)) throw incompleteTree();
+        id = parents.get(id);
+      }
+    }
+    return JsonUtils.obj("mode", "department_tree", "app", context.app(),
+        "departments", departments, "users", List.of(),
+        "counts", JsonUtils.obj("departments", departments.size(), "users", 0),
+        "completeness", JsonUtils.obj("departments", true, "users", false, "department_leaders", false));
+  }
+
+  private static GatewayException incompleteTree() {
+    return new GatewayException(502, "upstream_error", "企微部门树缺失或层级不完整", true);
+  }
+
+  private Context withTransport(String system, String app, String corp, String secret, String contact, int agent) {
     String proxy = credentials.resolve("WEWORK_PROXY_TOKEN", system),
         base = "https://qyapi.weixin.qq.com/cgi-bin";
     if (!proxy.isBlank()) {

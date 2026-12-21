@@ -127,7 +127,8 @@ public class IntegrationController {
     if (devIdentity == null || devIdentity.isBlank()) return;
     String system = devIdentity.trim().toLowerCase(Locale.ROOT);
     if (operations.stream().anyMatch(key -> key.equals(PortalDirectoryAdapter.DEPARTMENT_LEADERS)
-        || PortalDirectoryAdapter.financeDirectory(system, key)))
+        || PortalDirectoryAdapter.financeDirectory(system, key)
+        || ("marketing".equals(system) && "wecom.directory.list".equals(key))))
       throw GatewayException.unauth("企微通讯录查询需要网关服务凭据");
   }
 

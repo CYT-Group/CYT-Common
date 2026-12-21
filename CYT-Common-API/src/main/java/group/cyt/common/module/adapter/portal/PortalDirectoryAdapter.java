@@ -111,6 +111,14 @@ public class PortalDirectoryAdapter implements PlatformAdapter {
       var member = JsonUtils.map(value);
       var user = person(member, oa);
       user.put("departments", departments(member.get("departments"), organization, oa));
+      if (member.containsKey("status") || member.containsKey("active")) {
+        if (!(member.get("status") instanceof Number status)
+            || !(member.get("active") instanceof Boolean active)
+            || status.doubleValue() != status.intValue() || active != (status.intValue() == 1))
+          throw upstream();
+        user.put("status", status.intValue());
+        user.put("active", active);
+      }
       if (!oa) {
         if (member.containsKey("is_department_leader"))
           user.put("is_department_leader", member.get("is_department_leader"));
@@ -118,8 +126,8 @@ public class PortalDirectoryAdapter implements PlatformAdapter {
           user.put("leader_department_ids", member.get("leader_department_ids"));
       }
       if (organization) {
-        if (member.get("direct_manager") != null)
-          user.put(oa ? "directManager" : "direct_manager", person(member.get("direct_manager"), oa));
+        var manager = member.get("direct_manager");
+        user.put(oa ? "directManager" : "direct_manager", manager == null ? null : person(manager, oa));
         if (!(member.get("direct_reports") instanceof java.util.List<?> reports)) throw upstream();
         user.put(oa ? "directReports" : "direct_reports", reports.stream().map(r -> person(r, oa)).toList());
       }
@@ -146,6 +154,11 @@ public class PortalDirectoryAdapter implements PlatformAdapter {
       var d = JsonUtils.map(row);
       if (!(d.get("id") instanceof Number) || !(d.get("name") instanceof String)) throw upstream();
       var department = JsonUtils.obj("id", d.get("id"), "name", d.get("name"));
+      if (d.containsKey("parent_id")) {
+        if (!(d.get("parent_id") instanceof Number parent) || parent.longValue() < 0
+            || parent.doubleValue() != parent.longValue()) throw upstream();
+        department.put(oa ? "parentId" : "parent_id", parent);
+      }
       if (organization && d.get("leader") != null) department.put("leader", person(d.get("leader"), oa));
       return department;
     }).toList();
