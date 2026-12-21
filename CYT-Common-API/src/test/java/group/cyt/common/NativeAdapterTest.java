@@ -29,7 +29,11 @@ import group.cyt.common.module.adapter.support.*;
 import group.cyt.common.module.adapter.wecom.WecomAdapter;
 import group.cyt.common.module.adapter.wecom.approval.*;
 import group.cyt.common.module.adapter.winit.WinitAdapter;
+import group.cyt.common.module.auth.service.AuthenticationService;
 import group.cyt.common.module.credential.service.CredentialService;
+import group.cyt.common.module.gateway.service.CallLogService;
+import group.cyt.common.module.gateway.service.GatewayExecutor;
+import group.cyt.common.module.grant.service.AuthorizationService;
 import group.cyt.common.module.grant.service.QuotaService;
 import group.cyt.common.module.registry.service.OperationRegistry;
 import java.nio.charset.StandardCharsets;
@@ -41,6 +45,9 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 class NativeAdapterTest {
   @Test
@@ -184,6 +191,58 @@ class NativeAdapterTest {
                     && !BusinessWorkflows.SPECS.containsKey(JsonUtils.str(c, "operation")));
   }
 
+  private void checkProductionCsDraft(
+      OperationRegistry registry, Map<String, Object> params, CredentialService credentials,
+      UpstreamHttp http, List<String> calls) {
+    var store = mock(GatewayStore.class);
+    var settings = mock(GatewaySettings.class);
+    when(settings.production()).thenReturn(true);
+    when(settings.flag("GATEWAY_APIKEY_ENABLED", true)).thenReturn(true);
+    when(store.one(contains("gateway_system_apikey"), eq("fixture"))).thenReturn(
+        JsonUtils.obj("id", 42, "system", "cs", "secret_hash", JsonUtils.sha("testvalue")));
+    when(store.one(contains("enabled FROM gateway_system"), eq("cs")))
+        .thenReturn(JsonUtils.obj("enabled", true));
+    when(store.insert(eq("gateway_idempotency"), anyMap())).thenReturn(10L);
+    var grants = mock(AuthorizationService.class);
+    var policy = new TestWritePolicy(settings);
+    var winit = new WinitAdapter(credentials, http, policy);
+    var dispatcher = new AdapterDispatcher(List.of(winit), mock(MockAdapter.class), settings,
+        registry, mock(WecomApprovalService.class), mock(BusinessWorkflows.class));
+    var gateway = new GatewayExecutor(registry, grants, mock(QuotaService.class), dispatcher, store,
+        mock(CallLogService.class), policy);
+    var operation = TestWritePolicy.WINIT_QUOTE_DRAFT;
+    var key = "rma-quote:" + params.get("reference").toString().substring(4) + "a".repeat(40);
+    var request = new MockHttpServletRequest("POST", "/integrations/winit/returns/quote-draft");
+    request.addHeader("Authorization", "Bearer cyt_fixture_testvalue");
+    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    try {
+      when(grants.check(eq("cs"), any())).thenReturn("10/min");
+      assertThrows(GatewayException.class, () -> gateway.execute("cs", operation, params, key, null));
+      assertEquals("cs", new AuthenticationService(settings, store).system(request));
+      assertThrows(GatewayException.class, () -> gateway.execute("cs", operation, params, null, null));
+      assertThrows(GatewayException.class, () -> gateway.execute("cs", operation, params,
+          "rma-quote:" + "f".repeat(64), null));
+      assertThrows(GatewayException.class, () -> policy.authorizeCsWinitDraft("other", "42", false, key, params));
+      assertThrows(GatewayException.class, () -> policy.authorizeCsWinitDraft("cs", "42", true, key, params));
+      assertThrows(GatewayException.class, () -> policy.authorizeCsWinitDraft("cs", "42", false,
+          key, JsonUtils.obj("confirm", false, "reference", params.get("reference"))));
+      for (String op : List.of("winit.returns.create", "winit.returns.void"))
+        assertThrows(GatewayException.class, () -> winit.invoke(registry.get(op), params, "cs"));
+      when(grants.check(eq("cs"), any())).thenThrow(GatewayException.forbidden("fixture")).thenReturn("10/min");
+      assertThrows(GatewayException.class, () -> gateway.execute("cs", operation, params, key, null));
+      verify(store, never()).insert(eq("gateway_idempotency"), anyMap());
+      assertTrue(calls.isEmpty());
+      var result = gateway.execute("cs", operation, params, key, null);
+      assertEquals("RT10000CN", JsonUtils.map(result.get("data")).get("rt"));
+      verify(store).insert(eq("gateway_idempotency"), argThat(row -> key.equals(row.get("key"))));
+      when(settings.production()).thenReturn(false);
+      assertFalse(policy.authorizeCsWinitDraft("cs", "42", false, key, params));
+    } finally {
+      gateway.close();
+      RequestContextHolder.resetRequestAttributes();
+    }
+  }
+
   private CredentialService credentials(Map<String, String> values) {
     var c = mock(CredentialService.class);
     when(c.resolve(anyString(), anyString()))
@@ -266,6 +325,10 @@ class NativeAdapterTest {
         verify(gate).requireTarget("winit", "USKY5");
         assertEquals(List.of("firstStep","getOrderDetails","addMerchandise","queryMerchandises",
             "secondStep","savePackageInfo"), calls);
+        var steps = List.copyOf(calls);
+        calls.clear();
+        checkProductionCsDraft(registry, params, credentials, http, calls);
+        assertEquals(steps, calls);
       } else {
         assertEquals(List.of("getOrderDetails","queryMerchandises","queryPSCListByOrderNo"), calls);
         var rates = JsonUtils.list(receipt.get("rates"));

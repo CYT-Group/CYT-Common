@@ -4,12 +4,16 @@ import group.cyt.common.core.config.GatewaySettings;
 import group.cyt.common.core.exception.GatewayException;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 @Component
 public class TestWritePolicy {
   public static final String CS_LIVE_REFUND_SYSTEM = "cs_kiiboom_refund";
   public static final String SHOPIFY_REFUND_CREATE = "shopify.refunds.create";
+  public static final String WINIT_QUOTE_DRAFT = "winit.returns.quote_draft";
+  // 与 CS request_data 保持一致，业务号由同一试算指纹的前 24 位生成。
+  private static final Pattern QUOTE_KEY = Pattern.compile("rma-quote:([0-9a-f]{24})[0-9a-f]{40}");
 
   /**
    * A platform not listed here derives {@code GATEWAY_TEST_<PLATFORM>_ACCOUNTS}. The explicit
@@ -95,6 +99,20 @@ public class TestWritePolicy {
     if (!(dynamicStores || listedStore)
         || !store.toLowerCase(Locale.ROOT).matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.myshopify\\.com"))
       throw GatewayException.forbidden("此凭据仅允许对已授权正式店铺发起 Shopify 退款");
+    return true;
+  }
+
+  /** 仅允许已通过操作授权的 CS 服务保存试算草稿。必须在占用幂等键前校验。 */
+  public boolean authorizeCsWinitDraft(
+      String system, String apiKeyId, boolean mock, String key, Map<String, Object> params) {
+    if (!settings.production()) return false;
+    if (!"cs".equals(system) || apiKeyId.isBlank() || mock)
+      throw GatewayException.forbidden("正式万邑通试算仅允许已授权的 CS 服务调用");
+    var match = QUOTE_KEY.matcher(key == null ? "" : key);
+    if (!Boolean.TRUE.equals(params.get("confirm"))
+        || !match.matches()
+        || !("CSQ-" + match.group(1)).equals(params.get("reference")))
+      throw GatewayException.invalid("请确认试算并核对草稿引用和幂等键");
     return true;
   }
 

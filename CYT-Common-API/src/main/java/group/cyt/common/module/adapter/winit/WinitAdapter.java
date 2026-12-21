@@ -489,11 +489,20 @@ public class WinitAdapter implements PlatformAdapter {
 
   // ── 分发 ──────────────────────────────────────────────────────────────
 
+  private WinitReturnQuote quote(String system) {
+    return new WinitReturnQuote((action, data) ->
+        JsonUtils.map(post("rma.returnGoodsOrder." + action, data, 12, system).get("data")));
+  }
+
+  /** CS 专用试算入口只执行草稿步骤，不接受正式下单或撤单动作。 */
+  public Object saveCsQuoteDraft(Map<String, Object> params) {
+    return quote("cs").draft(params);
+  }
+
   public Object invoke(OperationDefinition op, Map<String, Object> params, String system) {
     String key = op.key().substring("winit.".length());
     if (key.equals("returns.quote_draft") || key.equals("returns.quote_rates")) {
-      var quote = new WinitReturnQuote((action, data) ->
-          JsonUtils.map(post("rma.returnGoodsOrder." + action, data, 12, system).get("data")));
+      var quote = quote(system);
       if (key.equals("returns.quote_rates")) return quote.rates(params);
       writePolicy.requireTarget("winit", text(params.get("warehouseCode")));
       return quote.draft(params);

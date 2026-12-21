@@ -4,6 +4,8 @@ import group.cyt.common.core.config.GatewaySettings;
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.module.adapter.portal.PortalDirectoryAdapter;
 import group.cyt.common.module.adapter.support.BusinessWorkflows;
+import group.cyt.common.module.adapter.support.TestWritePolicy;
+import group.cyt.common.module.adapter.winit.WinitAdapter;
 import group.cyt.common.module.adapter.shopify.ShopifyAdapter;
 import group.cyt.common.module.adapter.lingxing.CsAmazonRefund;
 import group.cyt.common.module.adapter.lingxing.LingxingAdapter;
@@ -99,6 +101,11 @@ public class AdapterDispatcher {
 
   public Object invokeCsOrderWriteback(
       OperationDefinition op, Map<String, Object> params, String system) {
+    if (TestWritePolicy.WINIT_QUOTE_DRAFT.equals(op.key())) {
+      if (!settings.production() || mock(op) || !"cs".equals(system))
+        throw GatewayException.forbidden("未授权的万邑通试算草稿");
+      return ((WinitAdapter) adapter(op, params)).saveCsQuoteDraft(params);
+    }
     if (CsAmazonRefund.OP.equals(op.key())) {
       if (mock(op) || !"cs".equals(system)) throw GatewayException.forbidden("未授权的领星回写");
       return ((LingxingAdapter) adapter(op, params)).invokeCsAmazonRefund(params, system);
