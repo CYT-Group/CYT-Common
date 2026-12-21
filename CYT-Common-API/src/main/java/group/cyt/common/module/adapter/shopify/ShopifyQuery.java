@@ -38,8 +38,8 @@ query Order($id: ID!, $withOrigin: Boolean! = false, $withLocationDetails: Boole
     billingAddress @include(if: $withBilling) { name company address1 address2 city province zip countryCodeV2 phone }
     lineItems(first: 50) { edges { node {
       id title quantity sku image @include(if: $withNotice) { url }
-      originalUnitPriceSet { shopMoney { amount currencyCode } }
-      discountAllocations { allocatedAmountSet { shopMoney { amount currencyCode } } }
+      originalUnitPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+      discountAllocations { allocatedAmountSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } } }
       variant { title }
     } } pageInfo { hasNextPage hasPreviousPage endCursor } }
     transactionsCount { count precision }
@@ -144,8 +144,8 @@ query OrderLines($id: ID!, $after: String!) {
     id updatedAt
     lineItems(first: 50, after: $after) {
       edges { node { id title quantity sku
-        originalUnitPriceSet { shopMoney { amount currencyCode } }
-        discountAllocations { allocatedAmountSet { shopMoney { amount currencyCode } } }
+        originalUnitPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
+        discountAllocations { allocatedAmountSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } } }
         variant { title }
       } }
       pageInfo { hasNextPage hasPreviousPage endCursor }
