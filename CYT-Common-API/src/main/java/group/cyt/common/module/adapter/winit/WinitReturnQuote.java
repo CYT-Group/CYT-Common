@@ -143,17 +143,30 @@ final class WinitReturnQuote {
     return obj("rt", rt, "reference", p.get("reference"));
   }
 
+  private String findDraft(Map<String, Object> p) {
+    // A lost receipt must never turn into a second write. Only an explicit, consistent
+    // empty page is evidence of absence. Missing or malformed pagination is inconclusive.
+    var found = call.apply("list", obj("statusGroup", "DRAFT", "warehouseCode", p.get("warehouseCode"),
+        "customerOrderNos", List.of(p.get("reference")), "pageParams", obj("pageSize", 2, "pageNo", 1)));
+    int total = integer(map(found.get("pageParams")).get("totalCount"), -1);
+    if (!(found.get("list") instanceof List<?> rows) || total < 0 || rows.size() > total
+        || (rows.isEmpty() && total > 0))
+      throw GatewayException.invalid("万邑通草稿列表或总数不完整，请人工核对").code("WINIT_DRAFT_INCOMPLETE");
+    if (total == 0)
+      throw GatewayException.invalid("万邑通未查到该试算草稿").code("WINIT_DRAFT_EMPTY");
+    if (total > 1)
+      throw GatewayException.invalid("万邑通返回多条试算草稿，请人工核对").code("WINIT_DRAFT_MULTIPLE");
+    var row = map(rows.getFirst());
+    if (!p.get("reference").equals(row.get("customerOrderNo")))
+      throw GatewayException.invalid("万邑通返回的草稿引用不匹配，请人工核对").code("WINIT_DRAFT_MISMATCH");
+    return rt(row);
+  }
+
   Map<String, Object> rates(Map<String, Object> p) {
     var items = requested(p);
     String rt;
     if (str(p, "rt").isBlank()) {
-      // Lost write receipt. Look up the unique CS reference without ever replaying a write.
-      var found = call.apply("list", obj("statusGroup", "DRAFT", "warehouseCode", p.get("warehouseCode"),
-          "customerOrderNos", List.of(p.get("reference")), "pageParams", obj("pageSize", 2, "pageNo", 1)));
-      var rows = list(found.get("list"));
-      require(rows.size() == 1 && integer(map(found.get("pageParams")).get("totalCount"), -1) == 1
-          && p.get("reference").equals(map(rows.getFirst()).get("customerOrderNo")), "未找到唯一的试算草稿");
-      rt = rt(map(rows.getFirst()));
+      rt = findDraft(p);
     } else rt = rt(obj("returnGoodsOrderNo", p.get("rt")));
     var detail = order(p, rt);
     var boxes = list(detail.get("packageVos"));

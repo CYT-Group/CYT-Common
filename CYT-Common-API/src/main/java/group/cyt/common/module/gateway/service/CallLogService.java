@@ -13,6 +13,12 @@ import org.springframework.stereotype.Service;
 @Service
 public class CallLogService {
   private static final Logger log = LoggerFactory.getLogger(CallLogService.class);
+  private static final Set<String> QUOTE_STEPS = Set.of("firstStep", "getOrderDetails",
+      "addMerchandise", "queryMerchandises", "secondStep", "queryBillingSize", "savePackageInfo",
+      "list", "queryPSCListByOrderNo");
+  private static final Pattern QUOTE_FIELD = Pattern.compile(
+      "(?i)税号|(?<![a-z])vat(?:no|number)?(?![a-z])|buyerPostcode|邮编|buyerCity|buyerState|"
+          + "customerOrderNo|warehouseCode|handleStrategy|handleMethod|merchandiseCode|权限|授权");
   private static final Pattern SECRET =
       Pattern.compile(
           "(?i).*(password|secret|token|authorization|api.?key|private.?key|signature|sign|content_base64|body_base64|raw|ciphertext|field_info|birthday|hire_date).*");
@@ -27,6 +33,7 @@ public class CallLogService {
           "content",
           "snippet",
           "email",
+          "vatno",
           "to",
           "cc",
           "bcc",
@@ -134,7 +141,7 @@ public class CallLogService {
               "error_type",
               error == null ? null : error.type,
               "error_message",
-              error == null ? null : safeError(error),
+              error == null ? null : safeError(operation, error),
               "latency_ms",
               (int) Math.min(Integer.MAX_VALUE, latency),
               "request_summary",
@@ -153,8 +160,18 @@ public class CallLogService {
     }
   }
 
-  private String safeError(GatewayException error) {
+  private String safeError(String operation, GatewayException error) {
     String code = error.code;
+    if ("winit.returns.quote_draft".equals(operation) || "winit.returns.quote_rates".equals(operation)) {
+      if (code != null && code.matches("WINIT_DRAFT_(EMPTY|INCOMPLETE|MULTIPLE|MISMATCH)"))
+        return error.type + " (" + code + ")";
+      String step = JsonUtils.str(JsonUtils.map(error.detail), "quoteStep");
+      if ("upstream_error".equals(error.type) && QUOTE_STEPS.contains(step)) {
+        String number = code != null && code.matches("[0-9]{11}") ? " (" + code + ")" : "";
+        var field = QUOTE_FIELD.matcher(Objects.toString(error.getMessage(), ""));
+        return error.type + number + " " + step + (field.find() ? " " + field.group() : "");
+      }
+    }
     if (code != null && code.matches("UPSTREAM_HTTP_[1-5][0-9]{2}")) {
       Set<String> allowed = Set.of("rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded",
           "quotaExceeded", "insufficientPermissions", "forbidden", "domainPolicy", "accessNotConfigured",

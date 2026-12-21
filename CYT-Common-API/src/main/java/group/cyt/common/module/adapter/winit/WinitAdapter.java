@@ -490,8 +490,17 @@ public class WinitAdapter implements PlatformAdapter {
   // ── 分发 ──────────────────────────────────────────────────────────────
 
   private WinitReturnQuote quote(String system) {
-    return new WinitReturnQuote((action, data) ->
-        JsonUtils.map(post("rma.returnGoodsOrder." + action, data, 12, system).get("data")));
+    return new WinitReturnQuote((action, data) -> {
+      try {
+        return JsonUtils.map(post("rma.returnGoodsOrder." + action, data, 12, system).get("data"));
+      } catch (GatewayException error) {
+        if ("upstream_error".equals(error.type)) {
+          // Keep the failing step separate from vendor text, which may echo customer data.
+          throw error.detail(JsonUtils.obj("quoteStep", action));
+        }
+        throw error;
+      }
+    });
   }
 
   /** CS 专用试算入口只执行草稿步骤，不接受正式下单或撤单动作。 */

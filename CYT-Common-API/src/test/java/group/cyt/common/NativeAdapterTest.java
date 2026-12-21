@@ -329,6 +329,31 @@ class NativeAdapterTest {
         calls.clear();
         checkProductionCsDraft(registry, params, credentials, http, calls);
         assertEquals(steps, calls);
+        var german = new java.util.HashMap<>(params);
+        german.put("warehouseCode", "DEBR2");
+        german.put("vatNo", "DE-fixture");
+        doAnswer(a -> {
+          Map<String, Object> envelope = a.getArgument(3);
+          assertEquals("rma.returnGoodsOrder.firstStep", envelope.get("action"));
+          assertEquals("DE-fixture", JsonUtils.map(envelope.get("data")).get("vatNo"));
+          return Map.of("code", "02010250001", "msg", "VATNo invalid DE-fixture private-data");
+        }).when(http).json(anyString(), anyString(), anyMap(), any(), anyDouble());
+        var error = assertThrows(GatewayException.class, () -> adapter.saveCsQuoteDraft(german));
+        assertEquals(502, error.status);
+        assertEquals("02010250001", error.code);
+        var store = mock(GatewayStore.class);
+        var logs = new CallLogService(store);
+        try {
+          logs.record("trace", "cs", op.key(), "winit", 1, german, null, false, null, error);
+          logs.flush();
+          var fields = org.mockito.ArgumentCaptor.forClass(Map.class);
+          verify(store).insert(eq("gateway_call_log"), fields.capture());
+          assertEquals("upstream_error (02010250001) firstStep VATNo", fields.getValue().get("error_message"));
+          assertFalse(JsonUtils.write(fields.getValue()).contains("DE-fixture"));
+          assertFalse(JsonUtils.write(fields.getValue()).contains("private-data"));
+        } finally {
+          logs.close();
+        }
       } else {
         assertEquals(List.of("getOrderDetails","queryMerchandises","queryPSCListByOrderNo"), calls);
         var rates = JsonUtils.list(receipt.get("rates"));
@@ -344,6 +369,25 @@ class NativeAdapterTest {
         recovery.remove("rt");
         adapter.invoke(op, recovery, "fixture");
         assertEquals(List.of("list","getOrderDetails","queryMerchandises","queryPSCListByOrderNo"), calls);
+        var row = Map.of("customerOrderNo", "other");
+        for (var test : List.of(
+            Map.entry("EMPTY", Map.of("list", List.of(), "pageParams", Map.of("totalCount", 0))),
+            Map.entry("INCOMPLETE", Map.of("pageParams", Map.of("totalCount", 0))),
+            Map.entry("INCOMPLETE", Map.of("list", List.of())),
+            Map.entry("INCOMPLETE", Map.of("list", List.of(row), "pageParams", Map.of("totalCount", 0))),
+            Map.entry("INCOMPLETE", Map.of("list", List.of(), "pageParams", Map.of("totalCount", 1))),
+            Map.entry("MULTIPLE", Map.of("list", List.of(row, row), "pageParams", Map.of("totalCount", 2))),
+            Map.entry("MISMATCH", Map.of("list", List.of(row), "pageParams", Map.of("totalCount", 1))))) {
+          calls.clear();
+          doAnswer(a -> {
+            Map<String, Object> envelope = a.getArgument(3);
+            calls.add(envelope.get("action").toString());
+            return Map.of("code", "0", "data", test.getValue());
+          }).when(http).json(anyString(), anyString(), anyMap(), any(), anyDouble());
+          var error = assertThrows(GatewayException.class, () -> adapter.invoke(op, recovery, "fixture"));
+          assertEquals("WINIT_DRAFT_" + test.getKey(), error.code);
+          assertEquals(List.of("rma.returnGoodsOrder.list"), calls);
+        }
       }
       return;
     }
