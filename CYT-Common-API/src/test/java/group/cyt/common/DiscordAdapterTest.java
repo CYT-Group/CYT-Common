@@ -212,6 +212,45 @@ class DiscordAdapterTest {
   }
 
   @Test
+  void unknownChannelRemainsAnExplicitFailureAndCanRecoverOnTheNextRead() {
+    var params = Map.<String, Object>of("channel_id", C, "preview", true);
+    when(http.quietExchange(eq("GET"), anyString(), anyMap(), isNull(), anyDouble()))
+        .thenReturn(
+            response(404, Map.of("code", 10003, "message", "Unknown Channel")),
+            response(200, List.of()));
+
+    var missing =
+        assertThrows(GatewayException.class, () -> call("discord.messages.list", params));
+    assertEquals(404, missing.status);
+    assertEquals("upstream_error", missing.type);
+    assertEquals("10003", missing.code);
+    assertEquals(10003, JsonUtils.map(missing.detail).get("code"));
+    assertFalse(missing.retryable);
+    assertEquals(false, missing.payload().get("ok"));
+    assertEquals(List.of(), JsonUtils.map(call("discord.messages.list", params)).get("items"));
+    verify(http, times(2)).quietExchange(eq("GET"), anyString(), anyMap(), isNull(), anyDouble());
+  }
+
+  @Test
+  void unrecognizedNotFoundAndServerFailuresKeepGatewaySemantics() {
+    var params = Map.<String, Object>of("channel_id", C);
+    when(http.quietExchange(eq("GET"), anyString(), anyMap(), isNull(), anyDouble()))
+        .thenReturn(
+            response(404, Map.of("message", "Unknown Channel")),
+            response(503, Map.of("code", 10003)),
+            response(429, Map.of("retry_after", 1.5)));
+    var unknown = assertThrows(GatewayException.class, () -> call("discord.messages.list", params));
+    assertEquals(502, unknown.status);
+    assertFalse(unknown.retryable);
+    var outage = assertThrows(GatewayException.class, () -> call("discord.messages.list", params));
+    assertEquals(502, outage.status);
+    assertTrue(outage.retryable);
+    var limited = assertThrows(GatewayException.class, () -> call("discord.messages.list", params));
+    assertEquals(429, limited.status);
+    assertEquals(2, limited.retryAfter);
+  }
+
+  @Test
   void missingAccessPreservesDiscordCodeAndIsNeverCached() {
     when(http.quietExchange(anyString(), anyString(), anyMap(), any(), anyDouble()))
         .thenReturn(

@@ -9,12 +9,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 /** Fixed Discord endpoints, shared HTTP connections and credential-isolated metadata caching. */
 @Component
 public class DiscordClient {
   private static final String API = "https://discord.com/api/v10";
+  private static final String UNKNOWN_CHANNEL = "10003";
 
   private record Entry(long expires, String json) {}
 
@@ -91,6 +93,13 @@ public class DiscordClient {
           if (response.status() >= 400) {
             var detail = JsonUtils.map(data);
             int status = response.status();
+            // 只有 Discord 明确确认频道不可见时才返回 404。保留原错误结构供同步端退避。
+            if (HttpStatus.NOT_FOUND.value() == status
+                && UNKNOWN_CHANNEL.equals(String.valueOf(detail.get("code")))) {
+              throw new GatewayException(status, "upstream_error", "Unknown Channel", false)
+                  .code(UNKNOWN_CHANNEL)
+                  .detail(detail);
+            }
             var error =
                 new GatewayException(
                         status == 429 ? 429 : 502,
