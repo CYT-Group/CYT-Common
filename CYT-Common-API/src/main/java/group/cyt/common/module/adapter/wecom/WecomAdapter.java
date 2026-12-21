@@ -139,7 +139,8 @@ public class WecomAdapter implements PlatformAdapter {
 
   public Object invoke(OperationDefinition op, Map<String, Object> p, String system) {
     if (treeOnly(op, system)) {
-      if (!Set.of("department_id", "fetch_child").containsAll(p.keySet())
+      // 操作注册表会为省略的 app 补入 null。不得允许调用方切换应用。
+      if (!Set.of("department_id", "fetch_child", "app").containsAll(p.keySet()) || p.get("app") != null
           || JsonUtils.integer(p.get("department_id"), 1) != 1
           || JsonUtils.integer(p.get("fetch_child"), 1) != 0)
         throw GatewayException.forbidden("该系统实时查询仅允许根部门的部门树，成员请使用授权快照");

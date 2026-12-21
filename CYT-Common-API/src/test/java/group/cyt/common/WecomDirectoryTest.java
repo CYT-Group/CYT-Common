@@ -61,16 +61,17 @@ class WecomDirectoryTest {
         .thenReturn(JsonUtils.obj("department", List.of(
             JsonUtils.obj("id", 1, "parentid", 0, "name", "Company"),
             JsonUtils.obj("id", 6, "parentid", 9, "name", "Missing parent"))));
-    Map<String, Object> request = Map.of("department_id", 1, "fetch_child", 0);
+    var request = registry.validate(op, Map.of("department_id", 1, "fetch_child", 0));
+    assertNull(request.get("app"));
     var tree = JsonUtils.map(adapter.invoke(op, request, "marketing"));
     assertEquals(6, JsonUtils.at(tree, "departments.2.parent_id"));
     assertFalse(tree.toString().contains("private"));
     assertEquals(List.of(), tree.get("users"));
     assertEquals(false, JsonUtils.at(tree, "completeness.users"));
     assertEquals(502, assertThrows(GatewayException.class, () -> adapter.invoke(op, request, "marketing")).status);
-    for (var params : List.<Map<String, Object>>of(Map.of(), Map.of("fetch_child", 1),
+    for (var params : List.<Map<String, Object>>of(Map.of(), Map.of("fetch_child", 1), Map.of("fetch_child", 0, "app", "oa"),
         Map.of("fetch_child", 0, "department_id", 6), Map.of("fetch_child", 0, "include_department_leaders", true))) {
-      assertEquals(403, assertThrows(GatewayException.class, () -> adapter.invoke(op, params, "marketing")).status);
+      assertEquals(403, assertThrows(GatewayException.class, () -> adapter.invoke(op, registry.validate(op, params), "marketing")).status);
     }
     verify(http, times(2)).json(anyString(), anyString(), anyMap(), isNull(), anyDouble());
     verify(credentials, never()).required(eq("WEWORK_SECRET"), eq("marketing"));
