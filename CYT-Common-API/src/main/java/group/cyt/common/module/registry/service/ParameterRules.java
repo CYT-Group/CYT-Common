@@ -14,6 +14,15 @@ public final class ParameterRules {
 
   public static Map<String, Object> normalize(String key, Map<String, Object> input) {
     var p = new LinkedHashMap<>(input);
+    if (key.equals("winit.returns.create")) {
+      // CS 已审批的箱规按十进制文本保存。仅转换这四项，再由原有校验检查正数和必填条件。
+      for (String field : List.of("packageLength", "packageWidth", "packageHeight", "packageWeight")) {
+        if (p.get(field) instanceof String value
+            && value.length() <= 32 && value.matches("[0-9]+(?:\\.[0-9]+)?")) {
+          p.put(field, new BigDecimal(value));
+        }
+      }
+    }
     if (key.equals("wecom.directory.list") && p.containsKey("snapshot")
         && Stream.of("department_id", "fetch_child", "app", "credential_profile", "include_department_leaders")
             .anyMatch(p::containsKey))

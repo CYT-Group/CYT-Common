@@ -223,7 +223,11 @@ class NativeAdapterTest {
         "winitProductCode", "OSF521007907", "ReturnGoodsList",
         List.of(Map.of("productCode", "TEST", "productNum", 1, "handleMethod", "SA", "shelveMethod", "GOOD_SA")),
         "name", "Fixture", "address1", "Test Street", "city", "LA", "country", "US", "state", "CA",
-        "postcode", "90001", "packageWeight", 2, "packageLength", 40, "packageWidth", 20, "packageHeight", 8);
+        "postcode", "90001", "packageWeight", "1.876", "packageLength", "50.71",
+        "packageWidth", "21.71", "packageHeight", "8.51");
+    var numeric = new java.util.HashMap<>(params);
+    numeric.put("packageLength", 40);
+    assertEquals(40, registry.validate(registry.get(op), numeric).get("packageLength"));
     var request = new MockHttpServletRequest("POST", "/integrations/winit/returns/create");
     request.addHeader("Authorization", "Bearer cyt_fixture_testvalue");
     RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
@@ -235,6 +239,11 @@ class NativeAdapterTest {
       assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "21", false, key, params));
       assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "42", true, key, params));
       assertThrows(GatewayException.class, () -> gateway.execute("cs", op, params, "workflow:0", null));
+      for (var bad : List.of("NaN", "Infinity", "-1", "0", "1.2 kg", "1e500", "1,25", "", "1".repeat(33))) {
+        var invalid = new java.util.HashMap<>(params);
+        invalid.put("packageWeight", bad);
+        assertThrows(GatewayException.class, () -> gateway.execute("cs", op, invalid, key, null));
+      }
       for (var change : List.of(Map.entry("warehouseCode", "DEBR2"), Map.entry("warehouseCode", "USOTHER"),
           Map.entry("customerOrderNo", "CSQ-TEST"), Map.entry("confirm", false))) {
         var invalid = new java.util.HashMap<>(params);
@@ -253,6 +262,9 @@ class NativeAdapterTest {
         var data = JsonUtils.map(envelope.get("data"));
         assertEquals("USKY5", data.get("warehouseCode"));
         assertEquals(params.get("customerOrderNo"), data.get("customerOrderNo"));
+        for (var field : List.of("packageWeight", "packageLength", "packageWidth", "packageHeight")) {
+          assertEquals(params.get(field), data.get(field));
+        }
         assertFalse(data.containsKey("confirm"));
         return JsonUtils.obj("code", "0", "data", Map.of("returnGoodsOrderNo", "RT123CN"));
       });
