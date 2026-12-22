@@ -12,6 +12,9 @@ public class TestWritePolicy {
   public static final String CS_LIVE_REFUND_SYSTEM = "cs_kiiboom_refund";
   public static final String SHOPIFY_REFUND_CREATE = "shopify.refunds.create";
   public static final String WINIT_QUOTE_DRAFT = "winit.returns.quote_draft";
+  public static final String WINIT_RETURN_CREATE = "winit.returns.create";
+  private static final Pattern WINIT_APPROVAL_KEY = Pattern.compile("workflow:[1-9][0-9]{0,18}");
+  private static final Pattern CS_CASE_NUMBER = Pattern.compile("RMA-CS-[0-9]{8}-[0-9]{2,}");
   // 与 CS request_data 保持一致，业务号由同一试算指纹的前 24 位生成。
   private static final Pattern QUOTE_KEY = Pattern.compile("rma-quote:([0-9a-f]{24})[0-9a-f]{40}");
 
@@ -113,6 +116,39 @@ public class TestWritePolicy {
         || !match.matches()
         || !("CSQ-" + match.group(1)).equals(params.get("reference")))
       throw GatewayException.invalid("请确认试算并核对草稿引用和幂等键");
+    return true;
+  }
+
+  /**
+   * CS 在人工审批后按审批记录 ID 发起建单。仓库与调用身份在登记幂等键前核对，
+   * 避免未授权的申请占用后续重试所需的键。
+   *
+   * @param system 已认证的系统
+   * @param apiKeyId 已认证的服务密钥编号
+   * @param mock 是否模拟调用
+   * @param key CS 生成的审批幂等键
+   * @param params 已通过操作参数校验的退货资料
+   * @return 是否进入 CS 正式建单流程
+   * @throws GatewayException 身份、仓库或审批资料不符合要求
+   */
+  public boolean authorizeCsWinitCreate(
+      String system, String apiKeyId, boolean mock, String key, Map<String, Object> params) {
+    if (!settings.production()) {
+      return false;
+    }
+    if (!"cs".equals(system) || mock || apiKeyId == null || apiKeyId.isBlank()
+        || !apiKeyId.equals(settings.get("GATEWAY_CS_WINIT_CREATE_KEY_ID"))) {
+      throw GatewayException.forbidden("万邑通正式建单需要 CS 指定服务密钥");
+    }
+    String warehouse = String.valueOf(params.getOrDefault("warehouseCode", ""));
+    if (warehouse.isBlank() || !settings.csv("GATEWAY_CS_WINIT_CREATE_WAREHOUSES", "").contains(warehouse)) {
+      throw GatewayException.forbidden("CS 未开通该收货仓的万邑通正式建单权限");
+    }
+    if (!Boolean.TRUE.equals(params.get("confirm")) || key == null
+        || !WINIT_APPROVAL_KEY.matcher(key).matches()
+        || !CS_CASE_NUMBER.matcher(String.valueOf(params.get("customerOrderNo"))).matches()) {
+      throw GatewayException.invalid("请通过 CS 售后单审批后建单，并使用原审批请求号");
+    }
     return true;
   }
 

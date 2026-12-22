@@ -508,6 +508,26 @@ public class WinitAdapter implements PlatformAdapter {
     return quote("cs").draft(params);
   }
 
+  /**
+   * 仅供网关授权后的 CS 退货建单调用，固定使用创建操作。
+   *
+   * @param params 已校验收货仓和审批请求号的退货资料
+   * @param timeoutSeconds 操作超时时间，单位为秒
+   * @return 万邑通退货单号、RMA 号和退货地址
+   */
+  public Object createCsReturn(Map<String, Object> params, double timeoutSeconds) {
+    var response = post(ACTIONS.get("returns.create"), returnCreateData(params), timeoutSeconds, "cs");
+    return createdReturn(response.get("data"));
+  }
+
+  private static Map<String, Object> createdReturn(Object data) {
+    Map<String, Object> body = JsonUtils.map(data);
+    return JsonUtils.obj(
+        "return_goods_order_no", body.get("returnGoodsOrderNo"),
+        "rma_no", body.get("rmaNo"),
+        "return_address", body.get("returnAddress"));
+  }
+
   public Object invoke(OperationDefinition op, Map<String, Object> params, String system) {
     String key = op.key().substring("winit.".length());
     if (key.equals("returns.quote_draft") || key.equals("returns.quote_rates")) {
@@ -538,13 +558,7 @@ public class WinitAdapter implements PlatformAdapter {
       case "outbound.tracking" -> outboundTrackingResult(data);
       case "returns.psc" -> pscResult(data);
       case "returns.label" -> labelResult(data);
-      case "returns.create" -> {
-        Map<String, Object> body = JsonUtils.map(data);
-        yield JsonUtils.obj(
-            "return_goods_order_no", body.get("returnGoodsOrderNo"),
-            "rma_no", body.get("rmaNo"),
-            "return_address", body.get("returnAddress"));
-      }
+      case "returns.create" -> createdReturn(data);
       case "returns.void" -> voidResult(data);
       default -> throw GatewayException.config("万邑通操作未实现: " + key);
     };

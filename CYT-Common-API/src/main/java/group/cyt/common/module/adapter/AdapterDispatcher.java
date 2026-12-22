@@ -106,6 +106,12 @@ public class AdapterDispatcher {
         throw GatewayException.forbidden("未授权的万邑通试算草稿");
       return ((WinitAdapter) adapter(op, params)).saveCsQuoteDraft(params);
     }
+    if (TestWritePolicy.WINIT_RETURN_CREATE.equals(op.key())) {
+      if (!settings.production() || mock(op) || !"cs".equals(system)) {
+        throw GatewayException.forbidden("未授权的万邑通正式建单请求");
+      }
+      return ((WinitAdapter) adapter(op, params)).createCsReturn(params, op.timeoutSeconds());
+    }
     if (CsAmazonRefund.OP.equals(op.key())) {
       if (mock(op) || !"cs".equals(system)) throw GatewayException.forbidden("未授权的领星回写");
       return ((LingxingAdapter) adapter(op, params)).invokeCsAmazonRefund(params, system);

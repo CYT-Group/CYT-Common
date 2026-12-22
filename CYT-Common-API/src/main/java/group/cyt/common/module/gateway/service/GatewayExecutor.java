@@ -184,6 +184,8 @@ public class GatewayExecutor {
           || switch (key) {
         case TestWritePolicy.WINIT_QUOTE_DRAFT -> writePolicy.authorizeCsWinitDraft(
             system, AuthenticationService.authenticatedApiKeyId(), mock, idempotencyKey, validated);
+        case TestWritePolicy.WINIT_RETURN_CREATE -> writePolicy.authorizeCsWinitCreate(
+            system, AuthenticationService.authenticatedApiKeyId(), mock, idempotencyKey, validated);
         case "shopify.orders.update", "shopify.orders.release_hold" -> writePolicy.authorizeCsOrderUpdate(
                   system, JsonUtils.str(validated, "store").trim(),
                   AuthenticationService.authenticatedApiKeyId());

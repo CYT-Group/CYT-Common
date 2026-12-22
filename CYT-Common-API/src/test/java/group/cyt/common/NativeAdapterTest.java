@@ -191,6 +191,83 @@ class NativeAdapterTest {
                     && !BusinessWorkflows.SPECS.containsKey(JsonUtils.str(c, "operation")));
   }
 
+  @Test
+  void onlyApprovedCsWorkflowCanCreateInTheConfiguredReturnWarehouse() throws Exception {
+    var settings = mock(GatewaySettings.class);
+    when(settings.production()).thenReturn(true);
+    when(settings.flag("GATEWAY_APIKEY_ENABLED", true)).thenReturn(true);
+    when(settings.get("GATEWAY_CS_WINIT_CREATE_KEY_ID")).thenReturn("42");
+    when(settings.csv("GATEWAY_CS_WINIT_CREATE_WAREHOUSES", "")).thenReturn(List.of("USKY5"));
+    var store = mock(GatewayStore.class);
+    when(store.one(contains("gateway_system_apikey"), eq("fixture"))).thenReturn(
+        JsonUtils.obj("id", 42, "system", "cs", "secret_hash", JsonUtils.sha("testvalue")));
+    when(store.one(contains("enabled FROM gateway_system"), eq("cs")))
+        .thenReturn(JsonUtils.obj("enabled", true));
+    when(store.insert(eq("gateway_idempotency"), anyMap())).thenReturn(9L);
+    var policy = new TestWritePolicy(settings);
+    var http = mock(UpstreamHttp.class);
+    var account = credentials(Map.of(
+        "WINIT_APP_KEY", "fixture-key", "WINIT_TOKEN", "fixture-token", "WINIT_PLATFORM", "test",
+        "WINIT_CLIENT_ID", "fixture-client", "WINIT_CLIENT_SECRET", "fixture-secret", "WINIT_ENV", "sandbox"));
+    var winit = new WinitAdapter(account, http, policy);
+    var registry = registry();
+    var grants = mock(AuthorizationService.class);
+    var dispatcher = new AdapterDispatcher(List.of(winit), mock(MockAdapter.class), settings,
+        registry, mock(WecomApprovalService.class), mock(BusinessWorkflows.class));
+    var gateway = new GatewayExecutor(registry, grants, mock(QuotaService.class), dispatcher, store,
+        mock(CallLogService.class), policy);
+    var op = TestWritePolicy.WINIT_RETURN_CREATE;
+    var key = "workflow:91";
+    var params = JsonUtils.obj("confirm", true, "customerOrderNo", "RMA-CS-20261222-01",
+        "warehouseCode", "USKY5", "isWinitOutbound", "N", "userInfoSource", "IRI",
+        "winitProductCode", "OSF521007907", "ReturnGoodsList",
+        List.of(Map.of("productCode", "TEST", "productNum", 1, "handleMethod", "SA", "shelveMethod", "GOOD_SA")),
+        "name", "Fixture", "address1", "Test Street", "city", "LA", "country", "US", "state", "CA",
+        "postcode", "90001", "packageWeight", 2, "packageLength", 40, "packageWidth", 20, "packageHeight", 8);
+    var request = new MockHttpServletRequest("POST", "/integrations/winit/returns/create");
+    request.addHeader("Authorization", "Bearer cyt_fixture_testvalue");
+    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    try {
+      when(grants.check(eq("cs"), any())).thenReturn("10/min");
+      assertThrows(GatewayException.class, () -> gateway.execute("cs", op, params, key, null));
+      assertEquals("cs", new AuthenticationService(settings, store).system(request));
+      assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("other", "42", false, key, params));
+      assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "21", false, key, params));
+      assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "42", true, key, params));
+      assertThrows(GatewayException.class, () -> gateway.execute("cs", op, params, "workflow:0", null));
+      for (var change : List.of(Map.entry("warehouseCode", "DEBR2"), Map.entry("warehouseCode", "USOTHER"),
+          Map.entry("customerOrderNo", "CSQ-TEST"), Map.entry("confirm", false))) {
+        var invalid = new java.util.HashMap<>(params);
+        invalid.put(change.getKey(), change.getValue());
+        assertThrows(GatewayException.class, () -> gateway.execute("cs", op, invalid, key, null));
+      }
+      assertThrows(GatewayException.class, () -> winit.invoke(registry.get(op), params, "cs"));
+      assertThrows(GatewayException.class, () -> winit.invoke(registry.get("winit.returns.void"), params, "cs"));
+      when(grants.check(eq("cs"), any())).thenThrow(GatewayException.forbidden("fixture")).thenReturn("10/min");
+      assertThrows(GatewayException.class, () -> gateway.execute("cs", op, params, key, null));
+      verify(store, never()).insert(eq("gateway_idempotency"), anyMap());
+      verifyNoInteractions(http);
+      when(http.json(anyString(), anyString(), anyMap(), any(), anyDouble())).thenAnswer(call -> {
+        Map<String, Object> envelope = call.getArgument(3);
+        assertEquals("rma.returnGoodsOrder.createReturnGoodsOrder", envelope.get("action"));
+        var data = JsonUtils.map(envelope.get("data"));
+        assertEquals("USKY5", data.get("warehouseCode"));
+        assertEquals(params.get("customerOrderNo"), data.get("customerOrderNo"));
+        assertFalse(data.containsKey("confirm"));
+        return JsonUtils.obj("code", "0", "data", Map.of("returnGoodsOrderNo", "RT123CN"));
+      });
+      var response = gateway.execute("cs", op, params, key, null);
+      assertEquals("RT123CN", JsonUtils.map(response.get("data")).get("return_goods_order_no"));
+      verify(store).insert(eq("gateway_idempotency"), argThat(row -> key.equals(row.get("key"))));
+      verify(http).json(anyString(), anyString(), anyMap(), any(), anyDouble());
+      when(settings.production()).thenReturn(false);
+      assertFalse(policy.authorizeCsWinitCreate("cs", "42", false, key, params));
+    } finally {
+      gateway.close();
+      RequestContextHolder.resetRequestAttributes();
+    }
+  }
+
   private void checkProductionCsDraft(
       OperationRegistry registry, Map<String, Object> params, CredentialService credentials,
       UpstreamHttp http, List<String> calls) {
