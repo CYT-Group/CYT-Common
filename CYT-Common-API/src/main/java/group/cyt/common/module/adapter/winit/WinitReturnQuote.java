@@ -91,21 +91,50 @@ final class WinitReturnQuote {
     for (Object raw : lines) {
       var row = map(raw);
       String sku = str(row, "merchandiseCode");
-      require(expected.containsKey(sku) && seen.add(sku)
-          && integer(row.get("itemQuantity"), -1) == expected.get(sku), "试算 SKU 或数量已变化");
+      require(expected.containsKey(sku) && seen.add(sku), "试算 SKU 已变化");
+      if (str(row, "itemQuantity").isBlank())
+        throw GatewayException.invalid("万邑通试算草稿缺少商品数量").code("WINIT_DRAFT_QUANTITY_MISSING");
+      if (integer(row.get("itemQuantity"), -1) != expected.get(sku))
+        throw GatewayException.invalid("试算商品数量与退货数量不符").code("WINIT_DRAFT_QUANTITY_MISMATCH");
       if (checkStrategy)
         require(str(p, "strategy").equals(str(row, "handleStrategy")) &&
             (!"SA".equals(p.get("strategy")) || str(p, "method").equals(str(row, "handleMethod"))),
             "试算处理策略已变化");
-      var item = obj("handleStrategy", p.get("strategy"));
-      copy(row, item, "id", "merchandiseSerno", "merchandiseCode", "itemQuantity", "managementType",
-          "orderNo", "returnOrderNo", "itemSerno", "merchandiseGrade");
-      copy(p, item, "outboundOrderNo");
-      if (p.containsKey("method")) item.put("handleMethod", p.get("method"));
-      if ("NS".equals(p.get("strategy"))) item.put("templateImageType", "WINIT");
-      result.add(item);
+      result.add(row);
     }
     return result;
+  }
+
+  private static Map<String, Object> outboundItem(Map<String, Object> row, Map<String, Object> p) {
+    var item = obj("handleStrategy", p.get("strategy"));
+    copy(row, item, "id", "merchandiseSerno", "merchandiseCode", "itemQuantity", "managementType",
+        "orderNo", "returnOrderNo", "itemSerno", "merchandiseGrade");
+    copy(p, item, "outboundOrderNo");
+    if (p.containsKey("method")) item.put("handleMethod", p.get("method"));
+    if ("NS".equals(p.get("strategy"))) item.put("templateImageType", "WINIT");
+    return item;
+  }
+
+  // 非万邑通出库的商品已在草稿中，需要按原行更新。secondStep 用于选择原出库单商品。
+  static Map<String, Object> nonOutboundItem(String rt, Map<String, Object> row, Map<String, Object> p) {
+    require(!str(row, "id").isBlank() && !str(row, "merchandiseSerno").isBlank()
+        && (str(row, "returnOrderNo").isBlank() || rt.equals(str(row, "returnOrderNo"))),
+        "无法核对试算草稿商品行");
+    var item = obj("orderNo", rt, "handleStrategy", p.get("strategy"));
+    copy(row, item, "id", "merchandiseSerno", "merchandiseCode", "managementType", "itemQuantity",
+        "declareValue", "nameCn", "nameEn", "specification", "customInventoryAttribute",
+        "customInventoryAttributeName");
+    if (row.get("itemSerno") != null) {
+      item.put("originThirdPartyCode", row.get("itemSerno"));
+      item.put("thirdPartyCode", row.get("itemSerno"));
+    }
+    for (String key : SIZE) {
+      Object value = row.get("confirm" + Character.toUpperCase(key.charAt(0)) + key.substring(1));
+      if (value != null) item.put(key, value);
+    }
+    if (p.containsKey("method")) item.put("handleMethod", p.get("method"));
+    if ("NS".equals(p.get("strategy"))) copy(row, item, "defaultWinitTemplateImageType");
+    return item;
   }
 
   Map<String, Object> draft(Map<String, Object> p) {
@@ -133,8 +162,13 @@ final class WinitReturnQuote {
       }
     }
     var goods = lines(rt, items, p, false);
-    call.apply("secondStep", obj("isWinitOutbound", mode, "returnGoodsOrderNo", rt,
-        "merchandiseInfoList", goods));
+    if (outbound) {
+      call.apply("secondStep", obj("isWinitOutbound", mode, "returnGoodsOrderNo", rt,
+          "merchandiseInfoList", goods.stream().map(row -> outboundItem(row, p)).toList()));
+    } else {
+      call.apply("batchUpdateOrderMerchandise", obj("returnOrderNo", rt, "orderMerchandiseList",
+          goods.stream().map(row -> nonOutboundItem(rt, row, p)).toList()));
+    }
     Map<String, Object> size = p.containsKey("length") ? p : call.apply("queryBillingSize",
         obj("outboundOrderNo", p.get("outboundOrderNo"), "shippingNo", p.get("shippingNo")));
     var box = obj("returnGoodsOrderNo", rt, "orderNo", rt, "isWinitOutbound", mode);

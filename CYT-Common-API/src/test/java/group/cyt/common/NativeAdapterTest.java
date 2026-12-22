@@ -306,6 +306,7 @@ class NativeAdapterTest {
               "packageVos", List.of(box), "rmaDeliveryRecord", Map.of("buyerCountryCode", "US",
                   "buyerCity", "Seattle", "buyerPostcode", "98101"));
           case "queryMerchandises" -> Map.of("list", List.of(Map.of("merchandiseCode", "KB-1",
+              "id", 18, "merchandiseSerno", "M-1", "managementType", "MI", "confirmWeight", 1.8,
               "itemQuantity", 1, "handleStrategy", "SA", "handleMethod", "GOOD_SA")));
           case "queryPSCListByOrderNo" -> {
             assertEquals(Map.of("rmaOrderNo","RT10000CN"), body);
@@ -313,7 +314,22 @@ class NativeAdapterTest {
                 "totalAmount", 21.74, "totalAmountCurrency", "USD"),
                 Map.of("productCode", "USPS", "isAvailable", "N", "totalAmount", 10)));
           }
-          case "addMerchandise", "secondStep", "savePackageInfo" -> Map.of();
+          case "batchUpdateOrderMerchandise" -> {
+            assertEquals("RT10000CN", body.get("returnOrderNo"));
+            var rows = JsonUtils.list(body.get("orderMerchandiseList"));
+            assertEquals(1, rows.size());
+            var line = JsonUtils.map(rows.getFirst());
+            assertEquals("RT10000CN", line.get("orderNo"));
+            assertEquals(18, line.get("id"));
+            assertEquals("M-1", line.get("merchandiseSerno"));
+            assertEquals("KB-1", line.get("merchandiseCode"));
+            assertEquals(1, line.get("itemQuantity"));
+            assertEquals(1.8, line.get("weight"));
+            assertEquals("SA", line.get("handleStrategy"));
+            assertEquals("GOOD_SA", line.get("handleMethod"));
+            yield Map.of();
+          }
+          case "addMerchandise", "savePackageInfo" -> Map.of();
           default -> throw new AssertionError(action);
         };
         return Map.of("code", "0", "data", data);
@@ -324,7 +340,7 @@ class NativeAdapterTest {
       if (op.key().endsWith("draft")) {
         verify(gate).requireTarget("winit", "USKY5");
         assertEquals(List.of("firstStep","getOrderDetails","addMerchandise","queryMerchandises",
-            "secondStep","savePackageInfo"), calls);
+            "batchUpdateOrderMerchandise","savePackageInfo"), calls);
         var steps = List.copyOf(calls);
         calls.clear();
         checkProductionCsDraft(registry, params, credentials, http, calls);

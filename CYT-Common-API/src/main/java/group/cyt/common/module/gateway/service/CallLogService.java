@@ -14,7 +14,8 @@ import org.springframework.stereotype.Service;
 public class CallLogService {
   private static final Logger log = LoggerFactory.getLogger(CallLogService.class);
   private static final Set<String> QUOTE_STEPS = Set.of("firstStep", "getOrderDetails",
-      "addMerchandise", "queryMerchandises", "secondStep", "queryBillingSize", "savePackageInfo",
+      "addMerchandise", "queryMerchandises", "secondStep", "batchUpdateOrderMerchandise",
+      "queryBillingSize", "savePackageInfo",
       "list", "queryPSCListByOrderNo");
   private static final Pattern QUOTE_FIELD = Pattern.compile(
       "(?i)税号|(?<![a-z])vat(?:no|number)?(?![a-z])|buyerPostcode|邮编|buyerCity|buyerState|"
@@ -163,7 +164,7 @@ public class CallLogService {
   private String safeError(String operation, GatewayException error) {
     String code = error.code;
     if ("winit.returns.quote_draft".equals(operation) || "winit.returns.quote_rates".equals(operation)) {
-      if (code != null && code.matches("WINIT_DRAFT_(EMPTY|INCOMPLETE|MULTIPLE|MISMATCH)"))
+      if (code != null && code.matches("WINIT_DRAFT_(EMPTY|INCOMPLETE|MULTIPLE|MISMATCH|QUANTITY_MISSING|QUANTITY_MISMATCH)"))
         return error.type + " (" + code + ")";
       String step = JsonUtils.str(JsonUtils.map(error.detail), "quoteStep");
       if ("upstream_error".equals(error.type) && QUOTE_STEPS.contains(step)) {
