@@ -1,11 +1,14 @@
 server:
   address: ${HOST:127.0.0.1}
   port: ${PORT:8189}
+  shutdown: graceful
   error:
     include-message: never
 spring:
   application:
     name: cyt-common-api-java
+  lifecycle:
+    timeout-per-shutdown-phase: 8s
   profiles:
     default: local
   threads:
