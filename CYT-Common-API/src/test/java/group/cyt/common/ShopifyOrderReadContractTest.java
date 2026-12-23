@@ -109,6 +109,7 @@ class ShopifyOrderReadContractTest {
     assertTrue(query.contains("appTitle @include(if: $withOperator)"));
     assertTrue(query.contains("attributeToApp @include(if: $withOperator)"));
     assertTrue(query.contains("attributeToUser @include(if: $withOperator)"));
+    assertTrue(query.contains("shop @include(if: $withTimezone) { ianaTimezone }"));
     assertEquals(Map.of("id", ID, "after", "cursor"), captor.getValue().get("variables"));
     assertEquals(true, answer.get("events_only"));
   }
@@ -126,9 +127,11 @@ class ShopifyOrderReadContractTest {
         JsonUtils.obj("action", "changed", "author", Map.of("name", "private field"), "message", "private message"),
         JsonUtils.obj("action", "updated", "author", "Inventory", "attributeToApp", true, "attributeToUser", false));
     var order = JsonUtils.obj("id", ID, "events", Map.of("nodes", nodes));
-    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(response(order));
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(JsonUtils.obj("data",
+        Map.of("order", order, "shop", Map.of("ianaTimezone", "Asia/Shanghai", "name", "private"))));
     var request = JsonUtils.obj("store", STORE, "order_id", ID, "events_only", true);
     var result = adapter(http).invoke(operation("orders.get"), request, "cs");
+    assertEquals("Asia/Shanghai", JsonUtils.at(result, "timezone"));
     var events = JsonUtils.list(JsonUtils.at(result, "order.events.nodes"));
     assertEquals("周宁", JsonUtils.at(events, "0.operator"));
     assertNull(JsonUtils.at(events, "0.appTitle"));
@@ -139,6 +142,7 @@ class ShopifyOrderReadContractTest {
     assertEquals("Inventory", JsonUtils.at(events, "5.appTitle"));
     assertFalse(result.toString().contains("private"));
     var other = adapter(http).invoke(operation("orders.get"), request, "fixture");
+    assertNull(JsonUtils.at(other, "timezone"));
     for (Object row : JsonUtils.list(JsonUtils.at(other, "order.events.nodes")))
       assertEquals(Set.of("id", "action", "createdAt"), JsonUtils.map(row).keySet());
   }
@@ -162,8 +166,27 @@ class ShopifyOrderReadContractTest {
     verify(http, times(3)).object(anyString(), anyString(), anyMap(), captor.capture());
     var attempts = captor.getAllValues();
     assertEquals(true, JsonUtils.at(attempts.getFirst(), "variables.withCommentAuthor"));
-    assertEquals(Map.of("id", ID, "after", "cursor", "withOperator", true, "withCommentAuthor", false),
+    assertEquals(Map.of("id", ID, "after", "cursor", "withOperator", true, "withCommentAuthor", false, "withTimezone", true),
         attempts.get(1).get("variables"));
+  }
+
+  @Test
+  void deniedShopTimezoneRetainsEventTimeAndOperatorOnTheSamePage() {
+    var http = mock(UpstreamHttp.class);
+    var denied = Map.of("extensions", Map.of("code", "ACCESS_DENIED"), "path", List.of("shop", "ianaTimezone"));
+    var event = Map.of("id", "e1", "action", "closed", "createdAt", "2026-12-22T10:31:10Z", "author", "Alex");
+    when(http.object(anyString(), anyString(), anyMap(), any()))
+        .thenReturn(JsonUtils.obj("errors", List.of(denied)))
+        .thenReturn(response(Map.of("id", ID, "events", Map.of("nodes", List.of(event)))));
+    var request = JsonUtils.obj("store", STORE, "order_id", ID, "events_only", true, "events_after", "cursor");
+    var result = adapter(http).invoke(operation("orders.get"), request, "cs");
+    assertNull(JsonUtils.at(result, "timezone"));
+    assertEquals("Alex", JsonUtils.at(result, "order.events.nodes.0.operator"));
+    assertEquals("2026-12-22T10:31:10Z", JsonUtils.at(result, "order.events.nodes.0.createdAt"));
+    var captor = ArgumentCaptor.forClass(Map.class);
+    verify(http, times(2)).object(anyString(), anyString(), anyMap(), captor.capture());
+    assertEquals(Map.of("id", ID, "after", "cursor", "withOperator", true, "withCommentAuthor", true, "withTimezone", false),
+        captor.getValue().get("variables"));
   }
 
   @Test
@@ -191,6 +214,41 @@ class ShopifyOrderReadContractTest {
     for (Object row : result) assertEquals(Set.of("id", "action", "createdAt"), JsonUtils.map(row).keySet());
     assertEquals(page, JsonUtils.at(answer, "order.events.pageInfo"));
     assertFalse(answer.toString().contains("example.org"));
+  }
+
+  @Test
+  void onlyCsGetsTheTwoAddressesFromAnOrderEmailChange() {
+    var http = mock(UpstreamHttp.class);
+    String change = "CYT-CS updated the email for this order from "
+        + "<a href=\"mailto:private@example.org\">Old+tag@Example.org</a> to <b>new@example.org</b>.";
+    var nodes = List.of(
+        JsonUtils.obj("action", "changed", "message", change, "appTitle", "CYT-CS"),
+        JsonUtils.obj("action", "updated", "message",
+            "Staff changed this order's contact email from a@example.org to b@example.org."),
+        JsonUtils.obj("action", "edited", "message", "员工将此订单的联系邮箱从 a@example.org 修改为 b@example.org。"),
+        JsonUtils.obj("action", "mail_sent", "message", change),
+        JsonUtils.obj("action", "note_created", "message", change),
+        JsonUtils.obj("action", "updated", "message",
+            "Staff updated the email for this order from private text to private@example.org."),
+        JsonUtils.obj("action", "changed", "message", change + " private@example.org"),
+        JsonUtils.obj("action", "changed", "message", "Changed shipping method from a@example.org to b@example.org."));
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(
+        response(JsonUtils.obj("id", ID, "events", Map.of("nodes", nodes))));
+    var request = JsonUtils.obj("store", STORE, "order_id", ID, "events_only", true);
+    var answer = adapter(http).invoke(operation("orders.get"), request, "cs");
+    var events = JsonUtils.list(JsonUtils.at(answer, "order.events.nodes"));
+    assertEquals("CYT-CS", JsonUtils.at(events, "0.appTitle"));
+    assertEquals(Map.of("before", "Old+tag@Example.org", "after", "new@example.org"),
+        JsonUtils.at(events, "0.emailChange"));
+    for (var event : events.subList(1, 3)) {
+      assertEquals("email", JsonUtils.at(event, "action"));
+      assertEquals(Map.of("before", "a@example.org", "after", "b@example.org"), JsonUtils.at(event, "emailChange"));
+    }
+    for (var event : events.subList(3, events.size())) assertNull(JsonUtils.at(event, "emailChange"));
+    assertFalse(answer.toString().contains("private"));
+    assertFalse(answer.toString().contains("message"));
+    var other = adapter(http).invoke(operation("orders.get"), request, "fixture");
+    assertFalse(other.toString().contains("@"));
   }
 
   @Test

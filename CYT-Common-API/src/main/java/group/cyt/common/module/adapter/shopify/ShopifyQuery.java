@@ -5,11 +5,25 @@ enum ShopifyQuery {
   ORDER(
 """
 
-query Order($id: ID!, $withOrigin: Boolean! = false, $withLocationDetails: Boolean! = true, $withArn: Boolean! = true, $withNotice: Boolean! = false, $withBilling: Boolean! = false) {
+query Order($id: ID!, $withCheckout: Boolean! = false, $withInvoice: Boolean! = false, $withOrigin: Boolean! = false, $withLocationDetails: Boolean! = true, $withArn: Boolean! = true, $withNotice: Boolean! = false, $withBilling: Boolean! = false) {
   order(id: $id) {
     id name confirmationNumber createdAt updatedAt note tags email
     displayFinancialStatus displayFulfillmentStatus cancelReason cancelledAt
     discountCodes taxesIncluded
+    totalWeight @include(if: $withInvoice)
+    fulfillmentsCount @include(if: $withInvoice) { count precision }
+    shippingLines(first: 30) @include(if: $withCheckout) {
+      nodes { title code } pageInfo { hasNextPage }
+    }
+    discountApplications(first: 50) @include(if: $withCheckout) {
+      nodes {
+        ... on DiscountCodeApplication { code }
+        ... on AutomaticDiscountApplication { title }
+        ... on ManualDiscountApplication { title }
+        ... on ScriptDiscountApplication { title }
+      }
+      pageInfo { hasNextPage }
+    }
     statusPageUrl @include(if: $withNotice)
     subtotalPriceSet { presentmentMoney { amount currencyCode } }
     totalTipReceivedSet { presentmentMoney { amount currencyCode } }
@@ -22,6 +36,10 @@ query Order($id: ID!, $withOrigin: Boolean! = false, $withLocationDetails: Boole
     customer { id displayName email }
     fulfillments(first: 10) {
       id status displayStatus estimatedDeliveryAt trackingInfo { number company url }
+      deliveredAt @include(if: $withInvoice)
+      invoiceItems: fulfillmentLineItems(first: 50) @include(if: $withInvoice) {
+        nodes { quantity lineItem { id requiresShipping } } pageInfo { hasNextPage }
+      }
       location @include(if: $withOrigin) {
         id
         name @include(if: $withLocationDetails)
@@ -37,6 +55,8 @@ query Order($id: ID!, $withOrigin: Boolean! = false, $withLocationDetails: Boole
     shippingAddress { name address1 address2 city province zip countryCodeV2 phone }
     billingAddress @include(if: $withBilling) { name company address1 address2 city province zip countryCodeV2 phone }
     lineItems(first: 50) { edges { node {
+      requiresShipping @include(if: $withInvoice)
+      customAttributes @include(if: $withCheckout) { key value }
       id title quantity sku image @include(if: $withNotice) { url }
       originalUnitPriceSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } }
       discountAllocations { allocatedAmountSet { shopMoney { amount currencyCode } presentmentMoney { amount currencyCode } } }

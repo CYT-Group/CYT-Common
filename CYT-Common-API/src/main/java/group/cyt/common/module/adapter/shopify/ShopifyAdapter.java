@@ -13,7 +13,9 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
+import org.springframework.web.util.HtmlUtils;
 
 @Component
 public class ShopifyAdapter implements PlatformAdapter {
@@ -150,7 +152,7 @@ public class ShopifyAdapter implements PlatformAdapter {
     }
     return switch (key) {
       case "orders.get" -> Boolean.TRUE.equals(p.get("events_only"))
-          ? getOrderActivity(c, p, "cs".equals(system)) : getOrder(c, p);
+          ? getOrderActivity(c, p, "cs".equals(system)) : getOrder(c, p, "cs".equals(system));
       case "orders.tags" -> ShopifyOrderTags.read(c.store(), JsonUtils.str(p, "tag_query"),
           (document, variables) -> graphql(c, document, variables));
       case "products.get" ->
@@ -305,9 +307,16 @@ public class ShopifyAdapter implements PlatformAdapter {
         "POST", c.url(), c.headers(), JsonUtils.obj("query", query, "variables", variables));
   }
 
-  // Keep customer addresses and staff messages inside the adapter. An event type
-  // like "changed" alone does not identify which order field was edited.
-  private static Object orderActivity(Object value, boolean withOperator) {
+  private static final String CONTACT_EMAIL =
+      "([\\p{L}\\p{N}.!#$%&'*+/=?^_{|}~-]{1,64}@[\\p{L}\\p{N}-]+(?:\\.[\\p{L}\\p{N}-]+)+)";
+  // 必须匹配订单联系邮箱的完整变更描述，避免取到员工、发件人或链接属性中的邮箱。
+  private static final Pattern ORDER_EMAIL_CHANGE = Pattern.compile(
+      "(?:\\border(?:'s)?(?: (?:contact )?email(?: address)?)? from |订单的?(?:联系)?(?:邮箱|电子邮件地址)\\s*从\\s*)"
+          + CONTACT_EMAIL + "(?: to |\\s*(?:更改为|修改为|更新为|改为|改成|改到)\\s*)" + CONTACT_EMAIL + "\\s*[.。]?$",
+      Pattern.CASE_INSENSITIVE);
+
+  // 仅客服可见操作人、邮箱变更和经过筛选的事件详情。
+  private static Object orderActivity(Object value, boolean forCs) {
     if (!(value instanceof Map<?, ?>)) return null;
     var order = JsonUtils.map(value);
     var events = JsonUtils.map(order.get("events"));
@@ -316,19 +325,30 @@ public class ShopifyAdapter implements PlatformAdapter {
     for (var node : nodes) {
       var row = JsonUtils.map(node);
       String action = JsonUtils.str(row, "action");
-      if (Set.of("changed", "edited", "updated").contains(action)) {
-        String label = JsonUtils.str(row, "message").replaceAll("<[^>]*>", " ")
-            .replace("&nbsp;", " ").replaceAll("\\s+", " ").strip().toLowerCase(Locale.ROOT);
+      var event = JsonUtils.obj("id", row.get("id"), "createdAt", row.get("createdAt"));
+      if (Set.of("changed", "edited", "updated", "email").contains(action)) {
+        String message = HtmlUtils.htmlUnescape(JsonUtils.str(row, "message").replaceAll("<[^>]*>", " "))
+            .replace('\u00a0', ' ').replaceAll("\\s+", " ").strip();
+        String label = message.toLowerCase(Locale.ROOT);
         if (label.matches(".*\\b(?:updated|changed|edited|added|removed) (?:the )?(?:contact )?email(?: address)? (?:for |on |of )?(?:this |the )?order\\b.*")
-            || label.matches(".*\\b(?:updated|changed|edited) (?:the )?order(?:'s)? (?:contact )?email(?: address)? (?:from|to)\\b.*")
-            || label.matches(".*(?:更新|修改|更改)了?(?:此|该)?订单的?(?:联系)?(?:邮箱|电子邮件地址).*")) {
+            || label.matches(".*\\b(?:updated|changed|edited) (?:(?:the|this) )?order(?:'s)? (?:contact )?email(?: address)? (?:from|to)\\b.*")
+            || label.matches(".*(?:更新了?|修改了?|更改了?|将)(?:此|该)?订单的?(?:联系)?(?:邮箱|电子邮件地址).*")) {
           action = "email";
+          if (forCs) {
+            var change = ORDER_EMAIL_CHANGE.matcher(message);
+            if (change.find() && change.group(1).length() <= 254 && change.group(2).length() <= 254) {
+              event.put("emailChange", Map.of("before", change.group(1), "after", change.group(2)));
+            }
+          }
         } else if (label.matches(".*\\b(?:updated|changed|edited) (?:the )?shipping address (?:for|on|of) (?:this|the) order\\b.*")) {
           action = "address";
         }
       }
-      var event = JsonUtils.obj("id", row.get("id"), "createdAt", row.get("createdAt"), "action", action);
-      if (withOperator) addActivityOperator(row, event);
+      event.put("action", action);
+      if (forCs) {
+        addActivityOperator(row, event);
+        ShopifyActivityDetails.append(row, event);
+      }
       result.add(event);
     }
     return JsonUtils.obj("id", order.get("id"), "events",
@@ -346,15 +366,18 @@ public class ShopifyAdapter implements PlatformAdapter {
     else if (!name.isEmpty()) event.put("appTitle", name);
   }
 
-  private Object getOrderActivity(Client c, Map<String, Object> p, boolean withOperator) {
+  private Object getOrderActivity(Client c, Map<String, Object> p, boolean forCs) {
     var variables = JsonUtils.obj("id", p.get("order_id"));
     if (p.get("events_after") != null) variables.put("after", p.get("events_after"));
-    if (withOperator) {
+    if (forCs) {
       variables.put("withOperator", true);
       variables.put("withCommentAuthor", true);
+      variables.put("withTimezone", true);
     }
     String document = """
-        query OrderActivity($id: ID!, $after: String, $withOperator: Boolean! = false, $withCommentAuthor: Boolean! = false) {
+        query OrderActivity($id: ID!, $after: String, $withOperator: Boolean! = false,
+                            $withCommentAuthor: Boolean! = false, $withTimezone: Boolean! = false) {
+          shop @include(if: $withTimezone) { ianaTimezone }
           order(id: $id) {
             id
             events(first: 50, after: $after, reverse: true) {
@@ -364,6 +387,7 @@ public class ShopifyAdapter implements PlatformAdapter {
                 attributeToApp @include(if: $withOperator)
                 attributeToUser @include(if: $withOperator)
                 ... on BasicEvent { action message author @include(if: $withOperator) }
+                ... on BasicEvent @include(if: $withOperator) { secondaryMessage additionalContent }
                 ... on CommentEvent @include(if: $withCommentAuthor) { commentAuthor: author { name } }
               }
               pageInfo { hasNextPage endCursor }
@@ -372,21 +396,34 @@ public class ShopifyAdapter implements PlatformAdapter {
         }
         """;
     var response = request(c, document, variables);
-    // A store may allow order reads without read_users. Discard partial data and retry only that page.
-    var errors = JsonUtils.list(response.get("errors"));
-    if (withOperator && !errors.isEmpty() && errors.stream().allMatch(error ->
-        "ACCESS_DENIED".equals(JsonUtils.at(error, "extensions.code"))
-            && JsonUtils.list(JsonUtils.at(error, "path")).contains("commentAuthor"))) {
+    // 仅对当前页被明确拒绝的可选字段降级，不使用部分响应，也不掩盖订单权限问题。
+    for (int attempt = 0; forCs && attempt < 2; attempt++) {
+      var errors = JsonUtils.list(response.get("errors"));
+      if (errors.isEmpty()) break;
       var retry = new LinkedHashMap<>(variables);
-      retry.put("withCommentAuthor", false);
-      response = request(c, document, retry);
+      for (var error : errors) {
+        if (!"ACCESS_DENIED".equals(JsonUtils.at(error, "extensions.code"))) throw graphqlFailure();
+        var path = JsonUtils.list(JsonUtils.at(error, "path"));
+        if (path.contains("commentAuthor") && Boolean.TRUE.equals(variables.get("withCommentAuthor")))
+          retry.put("withCommentAuthor", false);
+        else if ((path.equals(List.of("shop")) || path.equals(List.of("shop", "ianaTimezone")))
+            && Boolean.TRUE.equals(variables.get("withTimezone")))
+          retry.put("withTimezone", false);
+        else throw graphqlFailure();
+      }
+      variables = retry;
+      response = request(c, document, variables);
     }
     var data = graphqlData(response);
-    return JsonUtils.obj("order", orderActivity(data.get("order"), withOperator),
+    var result = JsonUtils.obj("order", orderActivity(data.get("order"), forCs),
         "store", c.store(), "mock", false, "events_only", true);
+    if (Boolean.TRUE.equals(variables.get("withTimezone"))
+        && JsonUtils.at(data, "shop.ianaTimezone") instanceof String zone && !zone.isBlank())
+      result.put("timezone", zone.strip());
+    return result;
   }
 
-  private Object getOrder(Client c, Map<String, Object> p) {
+  private Object getOrder(Client c, Map<String, Object> p, boolean forCs) {
     var variables = JsonUtils.obj("id", p.get("order_id"));
     if (Boolean.TRUE.equals(p.get("fulfillment_origin_only"))) {
       // Read a shipped SKU's location without invoking full order enrichment.
@@ -429,6 +466,12 @@ public class ShopifyAdapter implements PlatformAdapter {
     if (Boolean.TRUE.equals(p.get("include_billing_address"))) variables.put("withBilling", true);
     // Shopify may reject optional fields one at a time. Discard the partial response
     // and retry only when every error identifies a new optional selection to omit.
+    if (forCs && !Boolean.TRUE.equals(p.get("include_fulfillment_origin"))) {
+      variables.put("withCheckout", true);
+      if (c.store().matches("epomaker(?:-[a-z]{2})?[.]myshopify[.]com")) {
+        variables.put("withInvoice", true);
+      }
+    }
     var response = request(c, ORDER.document(), variables);
     for (int attempt = 0; attempt < 2; attempt++) {
       var errors = JsonUtils.list(response.get("errors"));
