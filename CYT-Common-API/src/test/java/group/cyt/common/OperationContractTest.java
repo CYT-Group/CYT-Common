@@ -192,6 +192,7 @@ class OperationContractTest {
             || operation.key().equals("lingxing.product_reviews.list")
             || operation.key().equals("lingxing.orders.fulfillment_origin")
             || operation.key().equals("aliexpress.reviews.list")
+            || operation.key().equals("aliexpresscs.resources.list")
             || operation.key().equals("judgeme.reviews.moderate")
             || operation.key().equals("shopify.draft_orders.shipping_rates")
             || operation.key().startsWith("nas.shares.")

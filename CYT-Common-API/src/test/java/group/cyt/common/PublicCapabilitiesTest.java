@@ -127,6 +127,13 @@ class PublicCapabilitiesTest {
   }
 
   private static void removeJavaOnlyOperations(Map<String, JsonNode> actual) {
+    var csResources = actual.remove("aliexpresscs.resources.list");
+    assertNotNull(csResources, "aliexpresscs.resources.list");
+    assertEquals(JsonUtils.tree(List.of("read")), csResources.path("tags"));
+    assertTrue(csResources.path("sensitive").asBoolean());
+    assertEquals("60/min", csResources.path("quota").asText());
+    assertEquals(0, csResources.path("retry_max").asInt(-1));
+
     // Winit quoting is Java-only. Keep the write contract distinct from both reads.
     for (String key : List.of("winit.products.measurements", "winit.returns.quote_rates")) {
       var read = actual.remove(key);
