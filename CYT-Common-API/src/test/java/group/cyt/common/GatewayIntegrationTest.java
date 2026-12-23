@@ -583,6 +583,11 @@ class GatewayIntegrationTest {
         request(HttpMethod.POST, "/admin/api/custom-apis", body, token).getStatusCode().value());
   }
 
+  private void saveGrant(Map<String, Object> grant) {
+    var response = request(HttpMethod.POST, "/admin/api/grants", grant, admin());
+    assertEquals(200, response.getStatusCode().value(), () -> String.valueOf(response.getBody()));
+  }
+
   private String createSystem(String system, boolean grantAll) {
     store.insert(
         "gateway_system",
@@ -689,15 +694,18 @@ class GatewayIntegrationTest {
         request(HttpMethod.POST, "/integrations/gmail/profile/get", Map.of(), key)
             .getStatusCode()
             .value());
-    store.insert(
-        "gateway_grant",
-        JsonUtils.obj("system", "test_deny", "operation_pattern", "gmail.profile.get"));
+    saveGrant(JsonUtils.obj("system", "test_deny", "operation_pattern", "gmail.profile.get"));
     assertEquals(
         200,
         request(HttpMethod.POST, "/integrations/gmail/profile/get", Map.of(), key)
             .getStatusCode()
             .value());
-    store.update("UPDATE gateway_system_apikey SET revoked=true WHERE system='test_deny'");
+    var keyRow = store.one("SELECT id FROM gateway_system_apikey WHERE system=?", "test_deny");
+    assertEquals(
+        200,
+        request(HttpMethod.DELETE, "/admin/api/apikeys/" + keyRow.get("id"), null, admin())
+            .getStatusCode()
+            .value());
     assertEquals(
         401,
         request(HttpMethod.POST, "/integrations/gmail/profile/get", Map.of(), key)
@@ -717,10 +725,10 @@ class GatewayIntegrationTest {
                 key)
             .getStatusCode()
             .value());
-    store.insert(
-        "gateway_grant",
+    saveGrant(
         JsonUtils.obj(
-            "system", "test_grants", "operation_pattern", "gcs.objects.delete", "effect", "allow"));
+            "system", "test_grants", "operation_pattern", "gcs.objects.delete",
+            "effect", "allow", "confirm_sensitive", true));
     assertEquals(
         200,
         request(
@@ -730,8 +738,7 @@ class GatewayIntegrationTest {
                 key)
             .getStatusCode()
             .value());
-    store.insert(
-        "gateway_grant",
+    saveGrant(
         JsonUtils.obj("system", "test_grants", "operation_pattern", "gmail.*", "effect", "deny"));
     assertEquals(
         403,
@@ -835,8 +842,9 @@ class GatewayIntegrationTest {
         "request_id", "group-test-001", "mentioned_list", List.of("Member1"));
     assertEquals(401, request(HttpMethod.POST, path, body, null).getStatusCode().value());
     assertEquals(403, request(HttpMethod.POST, path, body, key).getStatusCode().value());
-    store.insert("gateway_grant", JsonUtils.obj(
-        "system", system, "operation_pattern", "wecom.group.send_text", "effect", "allow"));
+    saveGrant(JsonUtils.obj(
+        "system", system, "operation_pattern", "wecom.group.send_text",
+        "effect", "allow", "confirm_sensitive", true));
     var invalid = new LinkedHashMap<>(body);
     invalid.put("content", "群".repeat(700));
     assertEquals(422, request(HttpMethod.POST, path, invalid, key).getStatusCode().value());
@@ -1356,13 +1364,14 @@ class GatewayIntegrationTest {
         request(HttpMethod.POST, "/integrations/wecom/approvals/submit", body, key)
             .getStatusCode()
             .value());
-    store.insert(
-        "gateway_grant",
+    saveGrant(
         JsonUtils.obj(
             "system",
             system,
             "operation_pattern",
             "wecom.approvals.submit",
+            "confirm_sensitive",
+            true,
             "effect",
             "allow",
             "quota",
