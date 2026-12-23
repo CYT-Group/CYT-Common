@@ -20,9 +20,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * CS sources and confirmed Judge.me public replies.
+ * 客服数据源与 Judge.me 公开评价回复适配器。
  *
- * <p>Missing credentials fail loudly rather than returning mock data.
+ * 缺少上游凭据时明确失败，不静默回落模拟数据。
  */
 @Component
 public class CustomerSourcesAdapter implements PlatformAdapter {

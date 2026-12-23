@@ -153,11 +153,10 @@ public class LingxingAdapter implements PlatformAdapter {
   }
 
   /**
-   * appId/appSecret → access_token, cached per account.
+   * 按账号缓存并换取领星 access_token。
    *
-   * <p>The two egress routes put the credentials in <em>different</em> places: direct calls must be
-   * {@code multipart/form-data} (urlencoded gets a 415), while the relay only forwards path and
-   * query. Each is proven in production; neither is a guess.
+   * 两条出口路径传递凭据的位置不同：直连必须使用 multipart/form-data（urlencoded 会返回 415），
+   * 而中继代理仅转发路径与查询参数；两种方式均已在生产验证。
    */
   private String accessToken(Cred cred, boolean refresh, String system) {
     return tokenCache.get("lingxing:" + cred.name(), refresh, () -> fetchToken(cred, system));

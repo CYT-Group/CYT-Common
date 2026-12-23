@@ -14,13 +14,11 @@ import java.util.*;
 import org.springframework.stereotype.Component;
 
 /**
- * Winit overseas warehouse. One call carries two signatures made with two different secrets: {@code
- * sign} identifies the seller account (token), {@code client_sign} the application (client_secret).
+ * 万邑通海外仓适配器。
  *
- * <p>The upstream is case-sensitive about field names and does not complain when it fails to
- * recognise one — it answers with an empty list. So {@code data} is spelled out per operation here,
- * including the vendor's own typos ({@code OderStartDatetime}, {@code destnationWareHouseCode},
- * {@code trackingnos}), never a copy of the caller's params.
+ * 单次请求携带两份不同密钥生成的签名：sign 标识卖家账号（token），client_sign 标识应用（client_secret）。
+ * 上游对字段大小写敏感且遇到未知字段不会报错而是返回空列表，因此 data 按操作逐项显式拼装（含上游既有拼写
+ * OderStartDatetime、destnationWareHouseCode、trackingnos），绝不直接透传调用方入参。
  */
 @Component
 public class WinitAdapter implements PlatformAdapter {

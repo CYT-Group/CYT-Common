@@ -13,10 +13,9 @@ import okhttp3.*;
 import org.springframework.stereotype.Component;
 
 /**
- * ERP relay used by vendors that whitelist a fixed egress IP (Lingxing, Mabang).
+ * 固定出口 IP 中继客户端（供领星、马帮等校验来源 IP 白名单的 ERP 供应商使用）。
  *
- * <p>The relay routes on the path prefix alone: {@code {base}/{erp}/{path}} with {@code
- * X-Proxy-Token}. Vendor signing stays with the caller, so the relay never sees a secret.
+ * 中继仅按路径前缀 {base}/{erp}/{path} 配合 X-Proxy-Token 转发，供应商签名留在网关侧完成，中继不接触上游密钥。
  */
 @Component
 public class ErpProxy {

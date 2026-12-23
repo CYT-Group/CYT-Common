@@ -12,12 +12,10 @@ import java.util.*;
 import org.springframework.stereotype.Component;
 
 /**
- * Mabang ERP OpenAPI v2, reached only through the erp-proxy relay: the vendor authenticates and
- * throttles by source IP, so the caller's address is not an option at all.
+ * 马帮 ERP OpenAPI v2 适配器。
  *
- * <p>The signature is {@code HMAC-SHA256(secret, body)} over the compact JSON body, and the bytes
- * signed are the bytes sent — any difference in spacing or escaping between the two produces a
- * signature error that reads like a wrong secret.
+ * 供应商按固定出口 IP 鉴权与限流，所有请求必须通过 erp-proxy 中继发出。
+ * 签名按紧凑 JSON 请求体原始字节计算 HMAC-SHA256(secret, body)，发送字节必须与签名字节逐字节一致。
  */
 @Component
 public class MabangAdapter implements PlatformAdapter {
