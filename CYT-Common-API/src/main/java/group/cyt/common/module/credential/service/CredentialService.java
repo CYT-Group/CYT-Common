@@ -3,6 +3,7 @@ package group.cyt.common.module.credential.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import group.cyt.common.core.config.GatewaySettings;
 import group.cyt.common.core.exception.GatewayException;
+import group.cyt.common.core.persistence.GatewayCache;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.registry.service.OperationRegistry;
@@ -13,21 +14,43 @@ import java.time.Instant;
 import java.util.*;
 import javax.crypto.*;
 import javax.crypto.spec.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-/** Fernet wire format is compatible with the previous Python credential store. */
+/**
+ * 上游凭据加解密与分层解析服务。
+ *
+ * 兼容原 Python 网关 Fernet 密文格式；生产环境敏感凭据仅由 Secret Manager 环境变量注入，
+ * 非敏感公开配置存库并配合短期缓存加速读取，严格禁止将敏感凭据原文放入进程缓存。
+ *
+ * @author linjiapeng
+ * @date 2026-11-06 11:18:57
+ */
 @Service
 public class CredentialService {
   private final GatewayStore store;
   private final GatewaySettings settings;
   private final OperationRegistry registry;
+  private final GatewayCache cache;
   private volatile CredentialStorage storage;
+  private volatile Map<String, String[]> scopedTemplateMap;
+  private volatile Map<String, String> defaultPolicies;
 
   public CredentialService(
       GatewayStore store, GatewaySettings settings, OperationRegistry registry) {
+    this(store, settings, registry, GatewayCache.disabled());
+  }
+
+  @Autowired
+  public CredentialService(
+      GatewayStore store,
+      GatewaySettings settings,
+      OperationRegistry registry,
+      GatewayCache cache) {
     this.store = store;
     this.settings = settings;
     this.registry = registry;
+    this.cache = cache == null ? GatewayCache.disabled() : cache;
   }
 
   public boolean writable() {
@@ -62,14 +85,21 @@ public class CredentialService {
         "SHA-256", settings.get("CREDENTIAL_MASTER_KEY").trim().getBytes(StandardCharsets.UTF_8));
   }
 
+  /**
+   * 加密明文为兼容原 Python 网关的 Fernet 格式密文。
+   *
+   * @param plain 待加密文本
+   * @return Base64 URL 编码的 Fernet 密文
+   */
   public String encrypt(String plain) {
     try {
-      byte[] key = key(), iv = new byte[16];
+      byte[] masterKey = key();
+      byte[] iv = new byte[16];
       new SecureRandom().nextBytes(iv);
       Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
       cipher.init(
           Cipher.ENCRYPT_MODE,
-          new SecretKeySpec(Arrays.copyOfRange(key, 16, 32), "AES"),
+          new SecretKeySpec(Arrays.copyOfRange(masterKey, 16, 32), "AES"),
           new IvParameterSpec(iv));
       byte[] encrypted = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
       ByteBuffer body = ByteBuffer.allocate(25 + encrypted.length);
@@ -79,56 +109,88 @@ public class CredentialService {
           .encodeToString(
               ByteBuffer.allocate(bytes.length + 32)
                   .put(bytes)
-                  .put(JsonUtils.hmac(Arrays.copyOfRange(key, 0, 16), bytes))
+                  .put(JsonUtils.hmac(Arrays.copyOfRange(masterKey, 0, 16), bytes))
                   .array());
-    } catch (GatewayException e) {
-      throw e;
-    } catch (Exception e) {
-      throw new IllegalStateException("Credential encryption failed", e);
+    } catch (GatewayException error) {
+      throw error;
+    } catch (Exception error) {
+      throw new IllegalStateException("Credential encryption failed", error);
     }
   }
 
+  /**
+   * 验签并解密 Fernet 格式密文。
+   *
+   * @param token Fernet 密文
+   * @return 解密后的 UTF-8 明文
+   * @throws GatewayException 密文损坏、签名校验失败或主密钥不匹配时抛出 503
+   */
   public String decrypt(String token) {
     try {
-      byte[] bytes = Base64.getUrlDecoder().decode(token), key = key();
-      if (bytes.length < 73 || bytes[0] != (byte) 0x80) throw new GeneralSecurityException();
+      byte[] bytes = Base64.getUrlDecoder().decode(token);
+      byte[] masterKey = key();
+      if (bytes.length < 73 || bytes[0] != (byte) 0x80) {
+        throw new GeneralSecurityException();
+      }
       byte[] body = Arrays.copyOfRange(bytes, 0, bytes.length - 32);
       if (!MessageDigest.isEqual(
           Arrays.copyOfRange(bytes, bytes.length - 32, bytes.length),
-          JsonUtils.hmac(Arrays.copyOfRange(key, 0, 16), body)))
+          JsonUtils.hmac(Arrays.copyOfRange(masterKey, 0, 16), body))) {
         throw new GeneralSecurityException();
+      }
       Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
       cipher.init(
           Cipher.DECRYPT_MODE,
-          new SecretKeySpec(Arrays.copyOfRange(key, 16, 32), "AES"),
+          new SecretKeySpec(Arrays.copyOfRange(masterKey, 16, 32), "AES"),
           new IvParameterSpec(Arrays.copyOfRange(bytes, 9, 25)));
       return new String(
           cipher.doFinal(Arrays.copyOfRange(bytes, 25, bytes.length - 32)), StandardCharsets.UTF_8);
-    } catch (Exception e) {
+    } catch (Exception error) {
       throw GatewayException.config("凭据无法解密，请检查主密钥");
     }
   }
 
   /**
-   * Account name → the segment used inside an env var name. Adapters and the credential page must
-   * derive it here: two spellings mean the UI reports 「已配」 while every call answers 缺凭证.
+   * 将账号或系统名称归一为环境变量段，适配器和后台凭据页共用同一规则以避免拼写分叉。
+   *
+   * @param name 原始账号或系统名称
+   * @return 大写字母数字下划线标识
    */
   public static String accountKey(String name) {
     return name == null ? "" : name.strip().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "_");
   }
 
+  /** 从数据库读取单条非敏感配置，严格不缓存任何敏感凭据原文。 */
+  private String readDatabaseValue(String name) {
+    String env = settings.current();
+    boolean canCache = !sensitive(name);
+    if (canCache) {
+      Optional<String> hit = cache.peekPublicSecret(env, name);
+      if (hit != null) return hit.orElse(null);
+    }
+    var row =
+        store.one("SELECT ciphertext FROM gateway_secret WHERE env=? AND name=?", env, name);
+    if (row == null) {
+      if (canCache) cache.putPublicSecret(env, name, Optional.empty());
+      return null;
+    }
+    String value = decrypt(JsonUtils.str(row, "ciphertext"));
+    if (settings.production() && looksSensitive(value)) return null;
+    if (canCache && !looksSensitive(value)) {
+      cache.putPublicSecret(env, name, Optional.of(value));
+    }
+    return value;
+  }
+
+  public void invalidateCache(String env, String name) {
+    cache.invalidatePublicSecret(env, name);
+  }
+
   public String raw(String name) {
     boolean managed = settings.production() && sensitive(name);
     if (writable() && !managed) {
-      var row =
-          store.one(
-              "SELECT ciphertext FROM gateway_secret WHERE env=? AND name=?",
-              settings.current(),
-              name);
-      if (row != null) {
-        String value = decrypt(JsonUtils.str(row, "ciphertext"));
-        if (!settings.production() || !looksSensitive(value)) return value;
-      }
+      String value = readDatabaseValue(name);
+      if (value != null) return value;
     }
     String value = settings.get(name);
     if (!managed || !value.isBlank()) return value;
@@ -146,15 +208,8 @@ public class CredentialService {
       return new String[] {value, value.isBlank() ? "" : "secret_manager"};
     }
     if (writable()) {
-      var row =
-          store.one(
-              "SELECT ciphertext FROM gateway_secret WHERE env=? AND name=?",
-              settings.current(),
-              name);
-      if (row != null) {
-        String value = decrypt(JsonUtils.str(row, "ciphertext"));
-        if (!settings.production() || !looksSensitive(value)) return new String[] {value, "db"};
-      }
+      String value = readDatabaseValue(name);
+      if (value != null) return new String[] {value, "db"};
     }
     var value = settings.get(name);
     if (!value.isBlank()) return new String[] {value, "env"};
@@ -237,8 +292,10 @@ public class CredentialService {
       java.util.regex.Pattern.compile(
           "://[^/\\s]+@|[?&](?:token|secret|password|signature|access_token|api_key|client_secret|x-amz-signature)=");
 
-  /** 变量名 → (平台, scoped 模板, 代码默认是否按系统分)。只收录显式写了模板的变量。 */
+  /** 变量名 → (平台, scoped 模板, 代码默认是否按系统分)。首次构造后复用不可变快照。 */
   private Map<String, String[]> scopedTemplates() {
+    var cached = scopedTemplateMap;
+    if (cached != null) return cached;
     var out = new LinkedHashMap<String, String[]>();
     for (var platform : registry.contract().path("credentials"))
       for (var variable : platform.path("vars")) {
@@ -252,7 +309,9 @@ public class CredentialService {
               variable.path("per_system").asBoolean() ? "1" : "0"
             });
       }
-    return out;
+    var snapshot = Collections.unmodifiableMap(out);
+    scopedTemplateMap = snapshot;
+    return snapshot;
   }
 
   /** CRED_SPLIT_<PLATFORM> 覆盖哪些变量按系统分。null = 没配过，用代码默认。 */
@@ -293,10 +352,15 @@ public class CredentialService {
   }
 
   private String defaultPolicy(String platform) {
-    for (var p : registry.contract().path("credentials"))
-      if (p.path("platform").asText().equals(platform))
-        return p.path("scope_policy").asText("inherit");
-    return "inherit";
+    var cached = defaultPolicies;
+    if (cached == null) {
+      var policies = new HashMap<String, String>();
+      for (var p : registry.contract().path("credentials"))
+        policies.put(p.path("platform").asText(), p.path("scope_policy").asText("inherit"));
+      cached = Map.copyOf(policies);
+      defaultPolicies = cached;
+    }
+    return cached.getOrDefault(platform, "inherit");
   }
 
   /** CRED_SCOPE_<PLATFORM>=strict 可覆盖代码里的借用策略。 */
@@ -567,19 +631,33 @@ public class CredentialService {
     return out;
   }
 
+  /**
+   * 汇总凭据清单的已配置平台数、缺失项与按系统隔离统计。
+   *
+   * @param items {@link #inventory(List)} 返回的平台清单
+   * @return 汇总统计 Map
+   */
   public Map<String, Object> summary(List<Object> items) {
-    int configured = 0, missingVars = 0;
+    int configured = 0;
+    int missingVars = 0;
     var missingPlatforms = new ArrayList<String>();
     var perSystem = new ArrayList<String>();
     var strict = new ArrayList<String>();
-    for (var o : items) {
-      var i = JsonUtils.map(o);
-      var platform = JsonUtils.str(i, "platform");
-      if (JsonUtils.bool(i.get("configured"))) configured++;
-      else missingPlatforms.add(platform);
-      missingVars += JsonUtils.list(i.get("missing")).size();
-      if (!JsonUtils.list(i.get("per_system_vars")).isEmpty()) perSystem.add(platform);
-      if ("strict".equals(JsonUtils.str(i, "scope_policy"))) strict.add(platform);
+    for (var entry : items) {
+      var itemMap = JsonUtils.map(entry);
+      var platform = JsonUtils.str(itemMap, "platform");
+      if (JsonUtils.bool(itemMap.get("configured"))) {
+        configured++;
+      } else {
+        missingPlatforms.add(platform);
+      }
+      missingVars += JsonUtils.list(itemMap.get("missing")).size();
+      if (!JsonUtils.list(itemMap.get("per_system_vars")).isEmpty()) {
+        perSystem.add(platform);
+      }
+      if ("strict".equals(JsonUtils.str(itemMap, "scope_policy"))) {
+        strict.add(platform);
+      }
     }
     return JsonUtils.obj(
         "platforms", items.size(),
@@ -616,12 +694,18 @@ public class CredentialService {
     String pre = tpl.substring(0, idx);
     String suf = tpl.substring(idx + "{SYSTEM}".length());
     var names = new TreeSet<String>();
+    var dbCiphertexts = new HashMap<String, String>();
     if (writable())
       for (var row :
           store.rows(
-              "SELECT name FROM gateway_secret WHERE env=? AND name LIKE ?",
+              "SELECT name, ciphertext FROM gateway_secret WHERE env=? AND name LIKE ?",
               settings.current(),
-              pre + "%" + suf)) names.add(JsonUtils.str(row, "name"));
+              pre + "%" + suf)) {
+        String name = JsonUtils.str(row, "name");
+        names.add(name);
+        String ciphertext = JsonUtils.str(row, "ciphertext");
+        if (!ciphertext.isBlank()) dbCiphertexts.put(name, ciphertext);
+      }
     for (var key : System.getenv().keySet()) names.add(key);
     var result = new HashMap<String, String>();
     for (var full : names) {
@@ -629,7 +713,16 @@ public class CredentialService {
       if (!full.startsWith(pre) || !full.endsWith(suf) || end <= pre.length()) continue;
       String inner = full.substring(pre.length(), end);
       if (inner.isBlank()) continue;
-      String value = wanted.remove(normalizeStore(raw(full)));
+      String resolvedValue;
+      String cipher = dbCiphertexts.get(full);
+      if (cipher != null && !(settings.production() && sensitive(full))) {
+        String decrypted = decrypt(cipher);
+        resolvedValue =
+            settings.production() && looksSensitive(decrypted) ? settings.get(full) : decrypted;
+      } else {
+        resolvedValue = raw(full);
+      }
+      String value = wanted.remove(normalizeStore(resolvedValue));
       if (value != null) result.put(value, inner.toLowerCase(Locale.ROOT));
       if (wanted.isEmpty()) break;
     }
@@ -699,6 +792,7 @@ public class CredentialService {
               store.insert("gateway_secret", data);
             } else store.edit("gateway_secret", ((Number) old.get("id")).longValue(), data);
           }
+          cache.invalidatePublicSecrets(env);
           store.audit(actor, "secrets_update", env, JsonUtils.obj("names", values.keySet()));
           return null;
         });

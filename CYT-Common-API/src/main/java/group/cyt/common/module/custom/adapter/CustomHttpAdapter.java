@@ -3,6 +3,7 @@ package group.cyt.common.module.custom.adapter;
 import group.cyt.common.core.config.GatewaySettings;
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.http.*;
+import group.cyt.common.core.persistence.GatewayCache;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.PlatformAdapter;
@@ -13,8 +14,17 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+/**
+ * 自定义 HTTP 接口通用适配器。
+ *
+ * 按数据库维护的模块与接口配置执行路径/参数模板替换、上游鉴权注入、SSRF 目的地址解析与多种分页模式拉取。
+ *
+ * @author linjiapeng
+ * @date 2026-11-06 11:18:57
+ */
 @Component
 public class CustomHttpAdapter implements PlatformAdapter {
   private record HttpResult(int status, Object body) {}
@@ -26,6 +36,7 @@ public class CustomHttpAdapter implements PlatformAdapter {
   private final UpstreamHttp http;
   private final NetworkPolicy network;
   private final GatewaySettings settings;
+  private final GatewayCache cache;
 
   public CustomHttpAdapter(
       GatewayStore store,
@@ -33,11 +44,23 @@ public class CustomHttpAdapter implements PlatformAdapter {
       UpstreamHttp http,
       NetworkPolicy network,
       GatewaySettings settings) {
+    this(store, credentials, http, network, settings, GatewayCache.disabled());
+  }
+
+  @Autowired
+  public CustomHttpAdapter(
+      GatewayStore store,
+      CredentialService credentials,
+      UpstreamHttp http,
+      NetworkPolicy network,
+      GatewaySettings settings,
+      GatewayCache cache) {
     this.store = store;
     this.credentials = credentials;
     this.http = http;
     this.network = network;
     this.settings = settings;
+    this.cache = cache == null ? GatewayCache.disabled() : cache;
   }
 
   public boolean supports(String platform) {
@@ -45,14 +68,31 @@ public class CustomHttpAdapter implements PlatformAdapter {
   }
 
   public Object invoke(OperationDefinition op, Map<String, Object> params, String system) {
-    var api = store.one("SELECT * FROM gateway_custom_api WHERE key=? AND enabled=true", op.key());
+    var api =
+        cache
+            .getCustomApi(
+                "row:" + op.key(),
+                () ->
+                    Optional.ofNullable(
+                        store.one(
+                            "SELECT * FROM gateway_custom_api WHERE key=? AND enabled=true",
+                            op.key())))
+            .orElse(null);
     if (api == null) throw GatewayException.missing("自定义接口不存在或已停用");
+    String moduleKey = JsonUtils.str(api, "module_key");
     Map<String, Object> module =
-        JsonUtils.str(api, "module_key").isBlank()
+        moduleKey.isBlank()
             ? null
-            : store.one(
-                "SELECT * FROM gateway_module WHERE key=? AND enabled=true", api.get("module_key"));
-    if (!JsonUtils.str(api, "module_key").isBlank() && module == null)
+            : cache
+                .getModule(
+                    moduleKey,
+                    () ->
+                        Optional.ofNullable(
+                            store.one(
+                                "SELECT * FROM gateway_module WHERE key=? AND enabled=true",
+                                moduleKey)))
+                .orElse(null);
+    if (!moduleKey.isBlank() && module == null)
       throw GatewayException.forbidden("模块已停用");
     boolean production = settings.production();
     var config = ConfigurationService.customHttpConfig(api, module, production);

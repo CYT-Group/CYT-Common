@@ -194,6 +194,7 @@ public class CredentialController {
     return store.atomic(
         () -> {
           store.update("DELETE FROM gateway_secret WHERE env=? AND name=?", key, name);
+          secrets.invalidateCache(key, name);
           store.audit(
               AuthenticationService.actor(req), "secret_delete", key + ":" + name, Map.of());
           return JsonUtils.obj("ok", true);
