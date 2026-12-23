@@ -285,6 +285,9 @@ class CloudBuildContractTests(unittest.TestCase):
         self.assertIn('--image=${_REGISTRY}/cyt-common-migrate:$BUILD_ID', self.steps['configure-migration-job']['args'])
         self.assertIn('--image=${_REGISTRY}/cyt-common-java:$BUILD_ID', self.steps['deploy-api']['args'])
         self.assertIn('--port=8080', self.steps['deploy-api']['args'])
+        self.assertIn('cleanup-old-migration-jobs', self.steps)
+        sequence = list(self.steps)
+        self.assertLess(sequence.index('deploy-api'), sequence.index('cleanup-old-migration-jobs'))
 
     def test_runtime_updates_preserve_unrelated_service_configuration(self):
         args = self.steps['deploy-api']['args']

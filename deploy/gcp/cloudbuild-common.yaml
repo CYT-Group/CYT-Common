@@ -115,6 +115,28 @@ steps:
     name: gcr.io/google.com/cloudsdktool/google-cloud-cli:stable
     entrypoint: gcloud
     args: ['run', 'services', 'describe', '${_SERVICE}', '--project=$PROJECT_ID', '--region=${_REGION}', '--format=value(status.url)']
+  - id: cleanup-old-migration-jobs
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:stable
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        # 仅保留最近 5 个历史 Flyway 迁移 Job，避免 Cloud Run Jobs 长期堆积。
+        prefix='${_JOB_PREFIX}-'
+        current='${_JOB_PREFIX}-'"$BUILD_ID"
+        jobs=$$(gcloud run jobs list --project="$PROJECT_ID" --region='${_REGION}' \
+          --sort-by='~metadata.creationTimestamp' --format='value(metadata.name)' 2>/dev/null || true)
+        kept=0
+        for name in $$jobs; do
+          case "$$name" in
+            "$$prefix"*)
+              kept=$$((kept + 1))
+              if [ "$$kept" -gt 5 ] && [ "$$name" != "$$current" ]; then
+                gcloud run jobs delete "$$name" --project="$PROJECT_ID" --region='${_REGION}' --quiet || true
+              fi
+              ;;
+          esac
+        done
 images:
   - '${_REGISTRY}/cyt-common-java:$BUILD_ID'
   - '${_REGISTRY}/cyt-common-migrate:$BUILD_ID'
