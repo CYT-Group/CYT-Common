@@ -4,6 +4,7 @@ import static group.cyt.common.core.util.JsonUtils.*;
 
 import group.cyt.common.core.exception.GatewayException;
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.util.*;
 import java.util.function.BiFunction;
 
@@ -11,6 +12,10 @@ import java.util.function.BiFunction;
 final class WinitReturnQuote {
   private final BiFunction<String, Map<String, Object>, Map<String, Object>> call;
   private static final List<String> SIZE = List.of("length", "width", "height", "weight");
+  // Münster 市区邮编。另有独立城市 Munster（29633），不能全局去除变音符号。
+  private static final Set<String> MUENSTER_POSTCODES = Set.of(
+      "48143", "48145", "48147", "48149", "48151", "48153", "48155",
+      "48157", "48159", "48161", "48163", "48165", "48167");
 
   WinitReturnQuote(BiFunction<String, Map<String, Object>, Map<String, Object>> call) {
     this.call = call;
@@ -71,12 +76,24 @@ final class WinitReturnQuote {
         && str(p, "outboundOrderNo").equals(str(detail, "outboundOrderNo")),
         "试算草稿已变更或已提交，请核对万邑通订单");
     var region = map(detail.get("rmaDeliveryRecord"));
-    for (String key : List.of("country", "state", "city", "postcode")) {
+    for (String key : List.of("country", "state", "postcode")) {
       String field = key.equals("country") ? "buyerCountryCode" :
           "buyer" + Character.toUpperCase(key.charAt(0)) + key.substring(1);
       require(str(p, key).strip().equalsIgnoreCase(str(region, field).strip()), "试算寄件地区已变化");
     }
+    require(matchesCity(p, region), "试算寄件城市已变化");
     return detail;
+  }
+
+  // 仅在国家、州、邮编均已核对后接受万邑通回读的单向拼写变化，发送时保留原城市。
+  private static boolean matchesCity(Map<String, Object> request, Map<String, Object> region) {
+    String original = Normalizer.normalize(str(request, "city").strip(), Normalizer.Form.NFC);
+    String returned = Normalizer.normalize(str(region, "buyerCity").strip(), Normalizer.Form.NFC);
+    if (original.equalsIgnoreCase(returned)) return true;
+    return "DE".equals(str(request, "country"))
+        && MUENSTER_POSTCODES.contains(str(request, "postcode").strip())
+        && "Münster".equalsIgnoreCase(original)
+        && "Munster".equalsIgnoreCase(returned);
   }
 
   private List<Map<String, Object>> lines(String rt, Map<String, Integer> expected, Map<String, Object> p,
