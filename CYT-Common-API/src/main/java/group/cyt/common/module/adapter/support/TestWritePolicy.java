@@ -14,6 +14,7 @@ public class TestWritePolicy {
   public static final String WINIT_QUOTE_DRAFT = "winit.returns.quote_draft";
   public static final String WINIT_RETURN_CREATE = "winit.returns.create";
   private static final Pattern WINIT_APPROVAL_KEY = Pattern.compile("workflow:[1-9][0-9]{0,18}");
+  private static final Pattern WINIT_WAREHOUSE_CODE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,39}");
   private static final Pattern CS_CASE_NUMBER = Pattern.compile("RMA-CS-[0-9]{8}-[0-9]{2,}");
   // 与 CS request_data 保持一致，业务号由同一试算指纹的前 24 位生成。
   private static final Pattern QUOTE_KEY = Pattern.compile("rma-quote:([0-9a-f]{24})[0-9a-f]{40}");
@@ -140,8 +141,12 @@ public class TestWritePolicy {
         || !apiKeyId.equals(settings.get("GATEWAY_CS_WINIT_CREATE_KEY_ID"))) {
       throw GatewayException.forbidden("万邑通正式建单需要 CS 指定服务密钥");
     }
-    String warehouse = String.valueOf(params.getOrDefault("warehouseCode", ""));
-    if (warehouse.isBlank() || !settings.csv("GATEWAY_CS_WINIT_CREATE_WAREHOUSES", "").contains(warehouse)) {
+    // 只有配置项单独为 * 才放行全部收货仓。请求仍须指定一个具体仓码。
+    var warehouses = settings.csv("GATEWAY_CS_WINIT_CREATE_WAREHOUSES", "");
+    boolean allWarehouses = warehouses.size() == 1 && "*".equals(warehouses.getFirst());
+    if (!(params.get("warehouseCode") instanceof String warehouse)
+        || !WINIT_WAREHOUSE_CODE.matcher(warehouse).matches()
+        || (!allWarehouses && !warehouses.contains(warehouse))) {
       throw GatewayException.forbidden("CS 未开通该收货仓的万邑通正式建单权限");
     }
     if (!Boolean.TRUE.equals(params.get("confirm")) || key == null

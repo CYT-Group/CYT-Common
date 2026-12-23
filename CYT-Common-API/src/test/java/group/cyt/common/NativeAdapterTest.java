@@ -192,6 +192,38 @@ class NativeAdapterTest {
   }
 
   @Test
+  void allCsWinitWarehousesStillRequireOneCentreAndAnApprovedCsWorkflow() {
+    var settings = mock(GatewaySettings.class);
+    when(settings.production()).thenReturn(true);
+    when(settings.get("GATEWAY_CS_WINIT_CREATE_KEY_ID")).thenReturn("42");
+    String setting = "GATEWAY_CS_WINIT_CREATE_WAREHOUSES";
+    when(settings.csv(setting, "")).thenReturn(List.of("*"));
+    var policy = new TestWritePolicy(settings);
+    var params = JsonUtils.obj("confirm", true, "customerOrderNo", "RMA-CS-20261222-01");
+    String key = "workflow:91";
+    for (String code : List.of("USKY5", "DEBR2", "USKY3", "DE0001", "USWC", "GB01")) {
+      params.put("warehouseCode", code);
+      assertTrue(policy.authorizeCsWinitCreate("cs", "42", false, key, params));
+    }
+    assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("other", "42", false, key, params));
+    assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "21", false, key, params));
+    assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "42", true, key, params));
+    assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "42", false, "workflow:0", params));
+    params.put("confirm", false);
+    assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "42", false, key, params));
+    params.put("confirm", true);
+    for (String code : Arrays.asList(null, "", " ", "*", "USKY5,DEBR2", "A".repeat(41))) {
+      params.put("warehouseCode", code);
+      assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "42", false, key, params));
+    }
+    params.put("warehouseCode", "DEBR2");
+    when(settings.csv(setting, "")).thenReturn(List.of());
+    assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "42", false, key, params));
+    when(settings.csv(setting, "")).thenReturn(List.of("USKY5", "*"));
+    assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "42", false, key, params));
+  }
+
+  @Test
   void onlyApprovedCsWorkflowCanCreateInTheConfiguredReturnWarehouse() throws Exception {
     var settings = mock(GatewaySettings.class);
     when(settings.production()).thenReturn(true);
