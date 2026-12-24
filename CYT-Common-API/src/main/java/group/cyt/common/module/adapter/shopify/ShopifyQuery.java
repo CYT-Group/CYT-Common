@@ -53,7 +53,7 @@ query Order($id: ID!, $withCheckout: Boolean! = false, $withInvoice: Boolean! = 
       }
     }
     shippingAddress { name address1 address2 city province zip countryCodeV2 phone }
-    localizationExtensions(first: 10, purposes: [TAX]) @include(if: $withTax) { nodes { key value } }
+    localizationExtensions(first: 10, purposes: [TAX, SHIPPING]) @include(if: $withTax) { nodes { key value } }
     billingAddress @include(if: $withBilling) { name company address1 address2 city province zip countryCodeV2 phone }
     lineItems(first: 50) { edges { node {
       requiresShipping @include(if: $withInvoice)

@@ -106,7 +106,7 @@ class ShopifyOrderReadContractTest {
     var captor = ArgumentCaptor.forClass(Map.class);
     verify(http, times(2)).object(anyString(), anyString(), anyMap(), captor.capture());
     var reads = captor.getAllValues();
-    assertTrue(reads.getFirst().get("query").toString().contains("purposes: [TAX]"));
+    assertTrue(reads.getFirst().get("query").toString().contains("purposes: [TAX, SHIPPING]"));
     assertEquals(true, JsonUtils.at(reads.getFirst(), "variables.withTax"));
     assertEquals(false, JsonUtils.at(reads.getLast(), "variables.withTax"));
     assertEquals(true, JsonUtils.at(reads.getLast(), "variables.withBilling"));
