@@ -468,12 +468,14 @@ public class ShopifyAdapter implements PlatformAdapter {
     // and retry only when every error identifies a new optional selection to omit.
     if (forCs && !Boolean.TRUE.equals(p.get("include_fulfillment_origin"))) {
       variables.put("withCheckout", true);
+      // 仅客服主动打开账单详情时读取税号，不随列表同步。
+      if (Boolean.TRUE.equals(variables.get("withBilling"))) variables.put("withTax", true);
       if (c.store().matches("epomaker(?:-[a-z]{2})?[.]myshopify[.]com")) {
         variables.put("withInvoice", true);
       }
     }
     var response = request(c, ORDER.document(), variables);
-    for (int attempt = 0; attempt < 2; attempt++) {
+    for (int attempt = 0; attempt < 3; attempt++) {
       var errors = JsonUtils.list(response.get("errors"));
       if (errors.isEmpty()) break;
       var retry = new LinkedHashMap<>(variables);
@@ -494,6 +496,8 @@ public class ShopifyAdapter implements PlatformAdapter {
   private static String deniedOrderOption(Map<String, Object> error, Map<String, Object> variables) {
     if (!"ACCESS_DENIED".equals(JsonUtils.at(error, "extensions.code"))) return null;
     var path = JsonUtils.list(error.get("path"));
+    if (path.size() >= 2 && "order".equals(path.get(0)) && "localizationExtensions".equals(path.get(1))
+        && Boolean.TRUE.equals(variables.get("withTax"))) return "withTax";
     if (path.size() < 4 || !"order".equals(path.get(0)) || !(path.get(2) instanceof Number))
       return null;
     if ("transactions".equals(path.get(1)) && "shopifyPaymentsSet".equals(path.get(3))

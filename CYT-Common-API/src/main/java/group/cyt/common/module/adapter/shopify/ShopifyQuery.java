@@ -5,7 +5,7 @@ enum ShopifyQuery {
   ORDER(
 """
 
-query Order($id: ID!, $withCheckout: Boolean! = false, $withInvoice: Boolean! = false, $withOrigin: Boolean! = false, $withLocationDetails: Boolean! = true, $withArn: Boolean! = true, $withNotice: Boolean! = false, $withBilling: Boolean! = false) {
+query Order($id: ID!, $withCheckout: Boolean! = false, $withInvoice: Boolean! = false, $withOrigin: Boolean! = false, $withLocationDetails: Boolean! = true, $withArn: Boolean! = true, $withNotice: Boolean! = false, $withTax: Boolean! = false, $withBilling: Boolean! = false) {
   order(id: $id) {
     id name confirmationNumber createdAt updatedAt note tags email
     displayFinancialStatus displayFulfillmentStatus cancelReason cancelledAt
@@ -53,6 +53,7 @@ query Order($id: ID!, $withCheckout: Boolean! = false, $withInvoice: Boolean! = 
       }
     }
     shippingAddress { name address1 address2 city province zip countryCodeV2 phone }
+    localizationExtensions(first: 10, purposes: [TAX]) @include(if: $withTax) { nodes { key value } }
     billingAddress @include(if: $withBilling) { name company address1 address2 city province zip countryCodeV2 phone }
     lineItems(first: 50) { edges { node {
       requiresShipping @include(if: $withInvoice)
@@ -105,7 +106,7 @@ query Orders($first: Int!, $query: String, $after: String, $sortKey: OrderSortKe
       displayFinancialStatus displayFulfillmentStatus
       cancelReason cancelledAt closedAt returnStatus discountCodes taxesIncluded
       disputes { status initiatedAs }
-      shippingLine { deliveryCategory }
+      shippingLine { title code deliveryCategory }
       fulfillmentOrders(first: 5) @include(if: $withDelivery) {
         nodes { deliveryMethod { methodType } fulfillmentHolds { reason } }
       }

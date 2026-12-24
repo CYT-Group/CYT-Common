@@ -94,6 +94,25 @@ class ShopifyOrderReadContractTest {
   }
 
   @Test
+  void taxFieldsRequireCsBillingAndPermission() {
+    var http = mock(UpstreamHttp.class);
+    var denied = JsonUtils.obj("errors", List.of(JsonUtils.obj("path", List.of("order", "localizationExtensions"),
+        "extensions", Map.of("code", "ACCESS_DENIED"))));
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(denied,
+        response(order(List.of(line(1)), false, null)));
+    var request = params();
+    request.put("include_billing_address", true);
+    adapter(http).invoke(operation("orders.get"), request, "cs");
+    var captor = ArgumentCaptor.forClass(Map.class);
+    verify(http, times(2)).object(anyString(), anyString(), anyMap(), captor.capture());
+    var reads = captor.getAllValues();
+    assertTrue(reads.getFirst().get("query").toString().contains("purposes: [TAX]"));
+    assertEquals(true, JsonUtils.at(reads.getFirst(), "variables.withTax"));
+    assertEquals(false, JsonUtils.at(reads.getLast(), "variables.withTax"));
+    assertEquals(true, JsonUtils.at(reads.getLast(), "variables.withBilling"));
+  }
+
+  @Test
   void timelineOnlyReadsOrderEventsWithCursor() {
     var http = mock(UpstreamHttp.class);
     when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(response(Map.of("id", ID)));
