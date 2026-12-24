@@ -94,6 +94,27 @@ class ShopifyOrderReadContractTest {
   }
 
   @Test
+  void invoiceUsesAuthorizedShopTimezoneAndPackageDetailsOnlyForCs() {
+    var http = mock(UpstreamHttp.class);
+    var source = order(List.of(line(1)), false, null);
+    when(http.object(anyString(), anyString(), anyMap(), any())).thenReturn(
+        Map.of("data", Map.of("order", source, "shop", Map.of("ianaTimezone", "Asia/Shanghai"))));
+    var request = params();
+    request.put("include_billing_address", true);
+    var cs = adapter(http).invoke(operation("orders.get"), request, "cs");
+    var other = adapter(http).invoke(operation("orders.get"), request, "fixture");
+    assertEquals("Asia/Shanghai", JsonUtils.at(cs, "timezone"));
+    assertNull(JsonUtils.at(other, "timezone"));
+    var captor = ArgumentCaptor.forClass(Map.class);
+    verify(http, times(2)).object(anyString(), anyString(), anyMap(), captor.capture());
+    var reads = captor.getAllValues();
+    assertEquals(true, JsonUtils.at(reads.getFirst(), "variables.withInvoice"));
+    assertEquals(true, JsonUtils.at(reads.getFirst(), "variables.withInvoiceZone"));
+    assertNull(JsonUtils.at(reads.getLast(), "variables.withInvoice"));
+    assertNull(JsonUtils.at(reads.getLast(), "variables.withInvoiceZone"));
+  }
+
+  @Test
   void taxFieldsRequireCsBillingAndPermission() {
     var http = mock(UpstreamHttp.class);
     var denied = JsonUtils.obj("errors", List.of(JsonUtils.obj("path", List.of("order", "localizationExtensions"),

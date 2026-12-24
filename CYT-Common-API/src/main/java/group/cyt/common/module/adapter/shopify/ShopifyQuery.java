@@ -5,7 +5,8 @@ enum ShopifyQuery {
   ORDER(
 """
 
-query Order($id: ID!, $withCheckout: Boolean! = false, $withInvoice: Boolean! = false, $withOrigin: Boolean! = false, $withLocationDetails: Boolean! = true, $withArn: Boolean! = true, $withNotice: Boolean! = false, $withTax: Boolean! = false, $withBilling: Boolean! = false) {
+query Order($id: ID!, $withCheckout: Boolean! = false, $withInvoice: Boolean! = false, $withInvoiceZone: Boolean! = false, $withOrigin: Boolean! = false, $withLocationDetails: Boolean! = true, $withArn: Boolean! = true, $withNotice: Boolean! = false, $withTax: Boolean! = false, $withBilling: Boolean! = false) {
+  shop @include(if: $withInvoiceZone) { ianaTimezone }
   order(id: $id) {
     id name confirmationNumber createdAt updatedAt note tags email
     displayFinancialStatus displayFulfillmentStatus cancelReason cancelledAt
@@ -52,9 +53,12 @@ query Order($id: ID!, $withCheckout: Boolean! = false, $withInvoice: Boolean! = 
         nodes { quantity lineItem { id title variant { title } image { url } } } pageInfo { hasNextPage }
       }
     }
-    shippingAddress { name address1 address2 city province zip countryCodeV2 phone }
+    shippingAddress {
+      name address1 address2 city province zip countryCodeV2 phone
+      company @include(if: $withInvoice) country @include(if: $withInvoice)
+    }
     localizationExtensions(first: 10, purposes: [TAX, SHIPPING]) @include(if: $withTax) { nodes { key value } }
-    billingAddress @include(if: $withBilling) { name company address1 address2 city province zip countryCodeV2 phone }
+    billingAddress @include(if: $withBilling) { name company address1 address2 city province zip countryCodeV2 country phone }
     lineItems(first: 50) { edges { node {
       requiresShipping @include(if: $withInvoice)
       customAttributes @include(if: $withCheckout) { key value }

@@ -469,13 +469,17 @@ public class ShopifyAdapter implements PlatformAdapter {
     if (forCs && !Boolean.TRUE.equals(p.get("include_fulfillment_origin"))) {
       variables.put("withCheckout", true);
       // 仅客服主动打开账单详情时读取税号，不随列表同步。
-      if (Boolean.TRUE.equals(variables.get("withBilling"))) variables.put("withTax", true);
-      if (c.store().matches("epomaker(?:-[a-z]{2})?[.]myshopify[.]com")) {
+      if (Boolean.TRUE.equals(variables.get("withBilling"))) {
+        variables.put("withTax", true);
+        variables.put("withInvoiceZone", true);
+        variables.put("withInvoice", true);
+      } else if (c.store().matches("epomaker(?:-[a-z]{2})?[.]myshopify[.]com")) {
+        // 兼容仍按普通单笔查询生成发票的旧客服版本。
         variables.put("withInvoice", true);
       }
     }
     var response = request(c, ORDER.document(), variables);
-    for (int attempt = 0; attempt < 3; attempt++) {
+    for (int attempt = 0; attempt < 4; attempt++) {
       var errors = JsonUtils.list(response.get("errors"));
       if (errors.isEmpty()) break;
       var retry = new LinkedHashMap<>(variables);
@@ -487,7 +491,12 @@ public class ShopifyAdapter implements PlatformAdapter {
       variables = retry;
       response = request(c, ORDER.document(), variables);
     }
-    var result = JsonUtils.obj("order", graphqlData(response).get("order"), "mock", false);
+    var data = graphqlData(response);
+    var result = JsonUtils.obj("order", data.get("order"), "mock", false);
+    if (Boolean.TRUE.equals(variables.get("withInvoiceZone"))
+        && JsonUtils.at(data, "shop.ianaTimezone") instanceof String zone && !zone.isBlank()) {
+      result.put("timezone", zone.strip());
+    }
     if (Boolean.FALSE.equals(variables.get("withLocationDetails")))
       result.put("origin_unavailable", "location_access");
     return decorateOrderRead(result, c, "orders.get", p);
@@ -496,6 +505,8 @@ public class ShopifyAdapter implements PlatformAdapter {
   private static String deniedOrderOption(Map<String, Object> error, Map<String, Object> variables) {
     if (!"ACCESS_DENIED".equals(JsonUtils.at(error, "extensions.code"))) return null;
     var path = JsonUtils.list(error.get("path"));
+    if ((path.equals(List.of("shop")) || path.equals(List.of("shop", "ianaTimezone")))
+        && Boolean.TRUE.equals(variables.get("withInvoiceZone"))) return "withInvoiceZone";
     if (path.size() >= 2 && "order".equals(path.get(0)) && "localizationExtensions".equals(path.get(1))
         && Boolean.TRUE.equals(variables.get("withTax"))) return "withTax";
     if (path.size() < 4 || !"order".equals(path.get(0)) || !(path.get(2) instanceof Number))
