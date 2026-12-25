@@ -13,6 +13,8 @@ public final class PaypalCatalog implements PlatformCatalog {
     catalog.platform("paypal", "PayPal", "60/min");
     catalog.credentials(credentials());
     catalog.operation(disputesList());
+    catalog.operation(disputeAction(true));
+    catalog.operation(disputeAction(false));
     catalog.operation(disputesCollect());
     catalog.operation(PaymentDisputeCatalog.feed("paypal", false));
     catalog.operation(PaymentDisputeCatalog.feed("paypal", true));
@@ -21,9 +23,9 @@ public final class PaypalCatalog implements PlatformCatalog {
   private static PlatformCredentials credentials() {
     return new PlatformCredentials(
         "paypal",
-        "PayPal 争议（只读）",
+        "PayPal 争议",
         "https://developer.paypal.com/api/customer-disputes/v1/disputes-list",
-        "只读归集，不提供退款、回复或其他业务写入。多账号均需独立配置。Trustpilot API_KEY 与 ACCESS_TOKEN 至少配置一个。PayPal ENV 默认 sandbox。",
+        "多账号独立配置，ENV 默认 sandbox。回复需争议更新权限，下载客户材料需 PayPal 开通文档访问。",
         "inherit",
         false,
         false,
@@ -47,6 +49,41 @@ public final class PaypalCatalog implements PlatformCatalog {
                 "PAYPAL_{ACCOUNT}_ENV", "ENV", false, false, "", "", false, "", true),
             new PlatformCredentials.Variable(
                 "PAYPAL_{ACCOUNT}_WEBHOOK_ID", "WEBHOOK_ID", false, true, "", "", false, "", true)));
+  }
+
+  private static BuiltinOperation disputeAction(boolean reply) {
+    String summary = reply ? "确认后回复 PayPal 争议买家" : "下载 PayPal 争议买家材料";
+    String restriction = reply ? "仅限允许发送消息的询问阶段，超时后须核实，禁止自动重发。"
+        : "仅限当前案件买家提交的文件，下载需要 PayPal 授权。";
+    var fields = object(
+        "account", object("type", "string", "minLength", 1, "maxLength", 254),
+        "dispute_id", object("type", "string", "pattern", "^[A-Za-z0-9-]+$", "maxLength", 255));
+    var example = object("account", "default", "dispute_id", "PP-D-1234");
+    var required = array("account", "dispute_id");
+    var builder = operation(reply ? "paypal.disputes.send_message" : "paypal.disputes.document");
+    if (reply) {
+      fields.set("message", object("type", "string", "minLength", 1, "maxLength", 2000));
+      fields.set("confirm", object("type", "boolean", "const", true));
+      required.add("message").add("confirm");
+      example.put("message", "Thank you for the details.").put("confirm", true);
+      builder.tags("write", "idempotency_required").idempotent(true);
+    } else {
+      fields.set("document_key", object("type", "string", "pattern", "^[a-f0-9]{64}$"));
+      required.add("document_key");
+      example.put("document_key", "a".repeat(64));
+      builder.tags("read");
+    }
+    String path = "src/main/java/group/cyt/common/module/adapter/source/PaypalDisputeAction.java";
+    return builder.summary(summary).description(restriction).category("争议处理")
+        .quota(reply ? "15/min" : "30/min").timeout(30).retries(0).sensitive(true)
+        .requestExample(example)
+        .params(object("type", "object", "additionalProperties", false,
+            "properties", fields, "required", required))
+        .review(new CapabilityReview(path, summary, restriction, restriction, "recommended",
+            List.of("paypal.disputes.list"), CapabilityReview.Depth.DEEP,
+            "按商户实时复核争议及可用操作。", restriction,
+            List.of(new CapabilityReview.Evidence(path, 1, "class PaypalDisputeAction"))))
+        .build();
   }
 
   private static BuiltinOperation disputesList() {

@@ -108,6 +108,8 @@ final class CatalogDefaults {
         new Grant("cs", "judgeme.reviews.list", "60/min", "Judge.me 差评拉取"),
         new Grant("cs", "trustpilot.reviews.list", "60/min", "Trustpilot 评价拉取"),
         new Grant("cs", "paypal.disputes.list", "60/min", "PayPal 争议拉取"),
+        new Grant("cs", "paypal.disputes.document", "30/min", "下载争议买家材料"),
+        new Grant("cs", "paypal.disputes.send_message", "15/min", "人工确认后回复 PayPal 询问"),
         new Grant("cs", "stripe.disputes.list", "60/min", "Stripe 争议拉取"),
         new Grant("cs", "rd.products.list", "60/min", "研发产品主数据"),
         new Grant("rd", "shopify.products.list", "60/min", ""),

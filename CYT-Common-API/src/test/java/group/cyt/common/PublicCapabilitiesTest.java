@@ -204,6 +204,8 @@ class PublicCapabilitiesTest {
         "stripe.disputes.closure_history",
         "stripe.disputes.order_reference",
         "paypal.disputes.closures",
+        "paypal.disputes.document",
+        "paypal.disputes.send_message",
         "paypal.disputes.closure_history",
         "nas.objects.upload",
         "nas.objects.thumbnails",

@@ -1510,6 +1510,53 @@ class NativeAdapterTest {
   }
 
   @Test
+  void paypalOnlySendsForCurrentInquiryAndDownloadsBuyerFiles() throws Exception {
+    var credentials = credentials(Map.of("PAYPAL_FIXTURE_CLIENT_ID", "client",
+        "PAYPAL_FIXTURE_CLIENT_SECRET", "secret"));
+    var http = mock(UpstreamHttp.class);
+    var registry = registry();
+    var adapter = new CustomerSourcesAdapter(credentials, http);
+    String base = "https://api-m.sandbox.paypal.com";
+    String target = base + "/v1/customer/disputes/PP-1";
+    String url = base + "/v2/content/documents/DIS-1/files/1/download";
+    String privateUrl = url.replace("DIS-1", "DIS-2");
+    String unsafe = url.replace("paypal.com", "paypal.com.example.org");
+    var detail = JsonUtils.obj("dispute_id", "PP-1", "dispute_life_cycle_stage", "INQUIRY",
+        "links", List.of(Map.of("rel", "send-message", "method", "POST")),
+        "supporting_info", List.of(
+            Map.of("source", "SUBMITTED_BY_BUYER", "documents", List.of(Map.of("url", url), Map.of("url", unsafe))),
+            Map.of("source", "SUBMITTED_BY_SELLER", "documents", List.of(Map.of("url", privateUrl)))));
+    when(http.form(anyString(), anyMap(), anyMap())).thenReturn(Map.of("access_token", "token"));
+    when(http.json(eq("GET"), eq(target), anyMap(), isNull(), anyDouble())).thenReturn(detail);
+    var reply = registry.get("paypal.disputes.send_message");
+    var params = registry.validate(reply, JsonUtils.obj("account", "fixture", "dispute_id", "PP-1",
+        "confirm", true, "message", "Thank you"));
+    assertTrue(reply.idempotent());
+    assertFalse(reply.readOnly());
+    when(http.quietExchange(eq("POST"), eq(target + "/send-message"), anyMap(), any(), anyDouble()))
+        .thenReturn(new UpstreamHttp.ResponseData(200, Map.of(), "{}".getBytes()));
+    assertEquals(true, JsonUtils.map(adapter.invoke(reply, params, "fixture")).get("sent"));
+    detail.put("dispute_life_cycle_stage", "CHARGEBACK");
+    assertThrows(GatewayException.class, () -> adapter.invoke(reply, params, "fixture"));
+    detail.put("dispute_life_cycle_stage", "INQUIRY");
+    detail.put("links", List.of());
+    assertThrows(GatewayException.class, () -> adapter.invoke(reply, params, "fixture"));
+    verify(http, times(1)).quietExchange(eq("POST"), anyString(), anyMap(), any(), anyDouble());
+
+    var download = registry.get("paypal.disputes.document");
+    var request = registry.validate(download, JsonUtils.obj("account", "fixture", "dispute_id", "PP-1",
+        "document_key", JsonUtils.sha(url)));
+    when(http.quietExchange(eq("GET"), eq(url), anyMap(), isNull(), anyDouble()))
+        .thenReturn(new UpstreamHttp.ResponseData(200, Map.of(), new byte[] {1, 2, 3}));
+    assertEquals("AQID", JsonUtils.map(adapter.invoke(download, request, "fixture")).get("content_base64"));
+    for (String invalid : List.of(unsafe, privateUrl)) {
+      request.put("document_key", JsonUtils.sha(invalid));
+      assertThrows(GatewayException.class, () -> adapter.invoke(download, request, "fixture"));
+    }
+    verify(http, times(1)).quietExchange(eq("GET"), anyString(), anyMap(), isNull(), anyDouble());
+  }
+
+  @Test
   void paypalReadsDetailPerDisputeAndUsesPayPalCursor() throws Exception {
     var credentials =
         credentials(

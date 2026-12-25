@@ -72,6 +72,8 @@ public class CustomerSourcesAdapter implements PlatformAdapter {
       case "trustpilot.reviews.list" -> trustpilotReviews(account, cursor, limit, timeout, system);
       case "stripe.disputes.list" -> stripeDisputes(account, cursor, limit, timeout, system);
       case "paypal.disputes.list" -> paypalDisputes(account, cursor, limit, timeout, system);
+      case "paypal.disputes.send_message", "paypal.disputes.document" ->
+          paypalClient(account, system).execute(op.key(), params, timeout);
       case "stripe.disputes.closures", "paypal.disputes.closures" ->
           disputeEvents.inbox(op.platform(), account, params);
       case "stripe.disputes.closure_history", "paypal.disputes.closure_history" ->
@@ -544,8 +546,7 @@ public class CustomerSourcesAdapter implements PlatformAdapter {
 
   // ── paypal disputes ─────────────────────────────────────────────────────────
 
-  private Map<String, Object> paypalDisputes(
-      String account, Map<String, Object> cursor, int limit, double timeout, String system) {
+  private PaypalDisputeAction paypalClient(String account, String system) {
     String clientId = cred("paypal", account, "CLIENT_ID", true, system);
     String secret = cred("paypal", account, "CLIENT_SECRET", true, system);
     String environment = cred("paypal", account, "ENV", false, system);
@@ -570,7 +571,14 @@ public class CustomerSourcesAdapter implements PlatformAdapter {
     if (accessToken.isEmpty())
       throw new GatewayException(502, "upstream_error", "PayPal 未返回访问令牌", false);
     Map<String, String> headers = Map.of("Authorization", "Bearer " + accessToken);
+    return new PaypalDisputeAction(http, base, headers);
+  }
 
+  private Map<String, Object> paypalDisputes(
+      String account, Map<String, Object> cursor, int limit, double timeout, String system) {
+    PaypalDisputeAction client = paypalClient(account, system);
+    String base = client.base();
+    Map<String, String> headers = client.headers();
     int page = pageNumber(cursor);
     int size = Math.min(limit, 50);
     Map<String, Object> data =
