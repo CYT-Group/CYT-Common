@@ -1601,6 +1601,11 @@ class NativeAdapterTest {
         });
     var receipt = JsonUtils.map(adapter.invoke(op, params, "fixture"));
     assertEquals("PP-1", receipt.get("external_reference"));
+    detail.put("links", List.of(Map.of("rel", "provide_evidence", "method", "GET")));
+    assertEquals("paypal_evidence_unavailable",
+        assertThrows(GatewayException.class, () -> adapter.invoke(op, params, "fixture")).type);
+    detail.put("links", List.of(Map.of("rel", "provide_evidence", "method", "POST")));
+    assertEquals(receipt, JsonUtils.map(adapter.invoke(op, params, "fixture")));
     assertEquals("evidence_accepted", receipt.get("status"));
     assertEquals(1, receipt.get("warning_count"));
     detail.put("status", "UNDER_REVIEW");
@@ -1613,7 +1618,7 @@ class NativeAdapterTest {
     file.put("sha256", JsonUtils.sha("wrong"));
     params.put("attachments", List.of(file));
     assertThrows(GatewayException.class, () -> adapter.invoke(op, params, "fixture"));
-    verify(http, times(1)).quietExchange(eq("POST"), anyString(), anyMap(), any(), anyDouble());
+    verify(http, times(2)).quietExchange(eq("POST"), anyString(), anyMap(), any(), anyDouble());
   }
 
   /**

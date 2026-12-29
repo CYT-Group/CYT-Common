@@ -64,7 +64,8 @@ final class PaypalEvidence {
       throw new GatewayException(409, "paypal_evidence_preflight", "未能核实争议，未提交", false);
     }
     boolean available = JsonUtils.list(detail.get("links")).stream().map(JsonUtils::map)
-        .anyMatch(link -> "provide-evidence".equals(link.get("rel")) && "POST".equals(link.get("method")));
+        .anyMatch(link -> "POST".equals(link.get("method"))
+            && ("provide_evidence".equals(link.get("rel")) || "provide-evidence".equals(link.get("rel"))));
     if (!id.equals(detail.get("dispute_id")) || !available
         || !"WAITING_FOR_SELLER_RESPONSE".equals(detail.get("status"))) {
       throw new GatewayException(409, "paypal_evidence_unavailable", "此案当前不能提交卖家举证", false);
