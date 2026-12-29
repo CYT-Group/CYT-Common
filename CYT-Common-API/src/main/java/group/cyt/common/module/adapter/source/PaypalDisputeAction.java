@@ -46,7 +46,8 @@ record PaypalDisputeAction(UpstreamHttp http, String base, Map<String, String> h
       throw GatewayException.invalid("需要确认回复，正文限 1 至 2000 字");
     }
     boolean enabled = JsonUtils.list(detail.get("links")).stream().map(JsonUtils::map)
-        .anyMatch(link -> "send-message".equals(link.get("rel")) && "POST".equals(link.get("method")));
+        .anyMatch(link -> "POST".equals(link.get("method"))
+            && ("send_message".equals(link.get("rel")) || "send-message".equals(link.get("rel"))));
     if (!enabled || !"INQUIRY".equals(detail.get("dispute_life_cycle_stage"))
         || "RESOLVED".equals(detail.get("status"))) {
       throw new GatewayException(409, "paypal_reply_unavailable", "此争议当前无法回复", false);
