@@ -29,6 +29,7 @@ public class ShopifyStoreDirectory {
         shop {
           id
           myshopifyDomain
+          plan { publicDisplayName shopifyPlus }
           name @include(if: $includeMetadata)
           currencyCode @include(if: $includeMetadata)
           ianaTimezone @include(if: $includeMetadata)
@@ -154,6 +155,18 @@ public class ShopifyStoreDirectory {
       result.put("name", metadata.name());
       result.put("currency", metadata.currency());
       result.put("timezone", metadata.timezone());
+      // 套餐和授权按本轮查询返回，不能从历史缓存推断是否可以停发客户通知。
+      var plan = JsonUtils.map(shop.get("plan"));
+      if (authorized && plan.get("shopifyPlus") instanceof Boolean plus
+          && plan.get("publicDisplayName") instanceof String label && !label.isBlank()) {
+        result.put("plan_name", label);
+        result.put("shopify_plus", plus);
+      }
+      result.put("write_merchant_managed_fulfillment_orders",
+          handles.contains("write_merchant_managed_fulfillment_orders"));
+      result.put("write_third_party_fulfillment_orders",
+          handles.contains("write_third_party_fulfillment_orders"));
+      result.put("write_assigned_fulfillment_orders", handles.contains("write_assigned_fulfillment_orders"));
       result.put("historical_orders", handles.contains("read_all_orders"));
       result.put("read_locations", handles.contains("read_locations") || handles.contains("write_locations"));
       result.put("write_orders", ShopifyStoreAccess.hasOrderWriteScope(installation));
@@ -171,6 +184,16 @@ public class ShopifyStoreDirectory {
     var response = http.object("POST", "https://" + domain + "/admin/api/" + version + "/graphql.json",
         Map.of("X-Shopify-Access-Token", token), JsonUtils.obj("query", QUERY,
             "variables", Map.of("includeMetadata", includeMetadata)));
+    // 旧版本可能不提供套餐字段。保留既有核验，套餐缺失时交由 CS 展示为未知。
+    if (JsonUtils.list(response.get("errors")).stream()
+        .map(error -> JsonUtils.str(JsonUtils.map(error), "message"))
+        .anyMatch(message -> message.contains("publicDisplayName") || message.contains("shopifyPlus")
+            || message.contains("ShopPlan") || message.contains("plan field"))) {
+      String original = QUERY.replace("plan { publicDisplayName shopifyPlus }", "");
+      response = http.object("POST", "https://" + domain + "/admin/api/" + version + "/graphql.json",
+          Map.of("X-Shopify-Access-Token", token), JsonUtils.obj("query", original,
+              "variables", Map.of("includeMetadata", includeMetadata)));
+    }
     return JsonUtils.list(response.get("errors")).isEmpty() ? JsonUtils.map(response.get("data")) : Map.of();
   }
 
