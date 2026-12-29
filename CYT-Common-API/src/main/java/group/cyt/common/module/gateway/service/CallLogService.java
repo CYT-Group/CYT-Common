@@ -291,6 +291,7 @@ public class CallLogService {
   private static boolean isPrivateOperation(String platform, String operation, Object request) {
     return "docusign".equals(platform)
         || "paypal.disputes.send_message".equals(operation)
+        || "paypal.disputes.submit_evidence".equals(operation)
         || "paypal.disputes.document".equals(operation)
         || "shopify.orders.get".equals(operation)
         || "aliexpresscs".equals(platform)

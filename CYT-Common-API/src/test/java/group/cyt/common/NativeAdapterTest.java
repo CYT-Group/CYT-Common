@@ -1556,6 +1556,104 @@ class NativeAdapterTest {
     verify(http, times(1)).quietExchange(eq("GET"), anyString(), anyMap(), isNull(), anyDouble());
   }
 
+  /**
+   * 模拟平台卖家举证，核对材料映射、实时操作权限、摘要与受理回执。
+   *
+   * @throws Exception 测试凭据初始化失败
+   */
+  @Test
+  void paypalProvidesEvidenceWithVerifiedFilesAndReceipt() throws Exception {
+    var credentials = credentials(Map.of("PAYPAL_FIXTURE_CLIENT_ID", "client",
+        "PAYPAL_FIXTURE_CLIENT_SECRET", "secret"));
+    var http = mock(UpstreamHttp.class);
+    var registry = registry();
+    var adapter = new CustomerSourcesAdapter(credentials, http);
+    String target = "https://api-m.sandbox.paypal.com/v1/customer/disputes/PP-1";
+    var detail = JsonUtils.obj("dispute_id", "PP-1", "status", "WAITING_FOR_SELLER_RESPONSE",
+        "links", List.of(Map.of("rel", "provide-evidence", "method", "POST")));
+    when(http.form(anyString(), anyMap(), anyMap())).thenReturn(Map.of("access_token", "token"));
+    when(http.json(eq("GET"), eq(target), anyMap(), isNull(), anyDouble())).thenReturn(detail);
+    var op = registry.get("paypal.disputes.submit_evidence");
+    assertTrue(op.idempotent());
+    assertFalse(op.readOnly());
+    String content = "%PDF-1.4 test document";
+    var file = JsonUtils.obj("filename", "private.pdf", "mime_type", "application/pdf",
+        "content_base64", java.util.Base64.getEncoder().encodeToString(content.getBytes(StandardCharsets.UTF_8)),
+        "sha256", JsonUtils.sha(content));
+    var params = registry.validate(op, JsonUtils.obj("account", "fixture", "dispute_id", "PP-1",
+        "text", "Order delivered.", "request_key", "fixture-1", "confirm", true,
+        "attachments", List.of(file)));
+    var response = JsonUtils.obj("links", List.of(Map.of("rel", "self", "href", target)),
+        "warnings", List.of(Map.of("issue", "fixture")));
+    when(http.quietExchange(eq("POST"), eq(target + "/provide-evidence"), anyMap(), any(), anyDouble()))
+        .thenAnswer(call -> {
+          Map<String, String> headers = call.getArgument(2);
+          assertTrue(headers.get("Content-Type").startsWith("multipart/form-data; boundary="));
+          String payload = new String((byte[]) call.getArgument(3), StandardCharsets.UTF_8);
+          assertTrue(payload.contains("name=\"input\""));
+          assertTrue(payload.contains("\"evidence_type\":\"OTHER\""));
+          assertTrue(payload.contains("\"notes\":\"Order delivered.\""));
+          assertTrue(payload.contains("\"documents\":[{\"name\":\"evidence-1.pdf\"}]"));
+          assertTrue(payload.contains("name=\"file1\"; filename=\"evidence-1.pdf\""));
+          assertTrue(payload.contains(content));
+          assertFalse(payload.contains("private.pdf"));
+          return new UpstreamHttp.ResponseData(200, Map.of(), JsonUtils.write(response).getBytes(StandardCharsets.UTF_8));
+        });
+    var receipt = JsonUtils.map(adapter.invoke(op, params, "fixture"));
+    assertEquals("PP-1", receipt.get("external_reference"));
+    assertEquals("evidence_accepted", receipt.get("status"));
+    assertEquals(1, receipt.get("warning_count"));
+    detail.put("status", "UNDER_REVIEW");
+    assertEquals("paypal_evidence_unavailable",
+        assertThrows(GatewayException.class, () -> adapter.invoke(op, params, "fixture")).type);
+    detail.put("status", "WAITING_FOR_SELLER_RESPONSE");
+    detail.put("links", List.of());
+    assertThrows(GatewayException.class, () -> adapter.invoke(op, params, "fixture"));
+    detail.put("links", List.of(Map.of("rel", "provide-evidence", "method", "POST")));
+    file.put("sha256", JsonUtils.sha("wrong"));
+    params.put("attachments", List.of(file));
+    assertThrows(GatewayException.class, () -> adapter.invoke(op, params, "fixture"));
+    verify(http, times(1)).quietExchange(eq("POST"), anyString(), anyMap(), any(), anyDouble());
+  }
+
+  /**
+   * 无附件陈述发送 JSON，平台拒绝和不明回执分别反馈，禁止自动重发。
+   *
+   * @throws Exception 测试凭据初始化失败
+   */
+  @Test
+  void paypalEvidenceRejectsAmbiguousResponses() throws Exception {
+    var credentials = credentials(Map.of("PAYPAL_FIXTURE_CLIENT_ID", "client",
+        "PAYPAL_FIXTURE_CLIENT_SECRET", "secret"));
+    var http = mock(UpstreamHttp.class);
+    var registry = registry();
+    var adapter = new CustomerSourcesAdapter(credentials, http);
+    String target = "https://api-m.sandbox.paypal.com/v1/customer/disputes/PP-1";
+    when(http.form(anyString(), anyMap(), anyMap())).thenReturn(Map.of("access_token", "token"));
+    when(http.json(eq("GET"), eq(target), anyMap(), isNull(), anyDouble())).thenReturn(
+        JsonUtils.obj("dispute_id", "PP-1", "status", "WAITING_FOR_SELLER_RESPONSE",
+            "links", List.of(Map.of("rel", "provide-evidence", "method", "POST"))));
+    var op = registry.get("paypal.disputes.submit_evidence");
+    var params = registry.validate(op, JsonUtils.obj("account", "fixture", "dispute_id", "PP-1",
+        "text", "proof", "request_key", "fixture-2", "confirm", true, "attachments", List.of()));
+    var wrong = Map.of("links", List.of(Map.of("rel", "self", "href", target + "2")));
+    when(http.quietExchange(eq("POST"), eq(target + "/provide-evidence"), anyMap(), any(), anyDouble()))
+        .thenAnswer(call -> {
+          Map<String, String> headers = call.getArgument(2);
+          assertEquals("application/json", headers.get("Content-Type"));
+          String payload = new String((byte[]) call.getArgument(3), StandardCharsets.UTF_8);
+          assertEquals(Map.of("evidences", List.of(Map.of("notes", "proof", "evidence_type", "OTHER"))),
+              JsonUtils.read(payload));
+          return new UpstreamHttp.ResponseData(422, Map.of(), new byte[0]);
+        })
+        .thenReturn(new UpstreamHttp.ResponseData(200, Map.of(), JsonUtils.write(wrong).getBytes(StandardCharsets.UTF_8)))
+        .thenReturn(new UpstreamHttp.ResponseData(503, Map.of(), new byte[0]));
+    for (String expected : List.of("paypal_evidence_rejected", "paypal_evidence_unknown", "paypal_evidence_unknown")) {
+      assertEquals(expected, assertThrows(GatewayException.class, () -> adapter.invoke(op, params, "fixture")).type);
+    }
+    verify(http, times(3)).quietExchange(eq("POST"), anyString(), anyMap(), any(), anyDouble());
+  }
+
   @Test
   void paypalReadsDetailPerDisputeAndUsesPayPalCursor() throws Exception {
     var credentials =

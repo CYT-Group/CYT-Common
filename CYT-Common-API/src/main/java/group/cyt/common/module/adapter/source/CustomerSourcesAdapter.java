@@ -72,6 +72,8 @@ public class CustomerSourcesAdapter implements PlatformAdapter {
       case "trustpilot.reviews.list" -> trustpilotReviews(account, cursor, limit, timeout, system);
       case "stripe.disputes.list" -> stripeDisputes(account, cursor, limit, timeout, system);
       case "paypal.disputes.list" -> paypalDisputes(account, cursor, limit, timeout, system);
+      case "paypal.disputes.submit_evidence" ->
+          PaypalEvidence.submit(() -> paypalClient(account, system), params, timeout);
       case "paypal.disputes.send_message", "paypal.disputes.document" ->
           paypalClient(account, system).execute(op.key(), params, timeout);
       case "stripe.disputes.closures", "paypal.disputes.closures" ->

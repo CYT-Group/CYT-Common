@@ -15,6 +15,7 @@ public final class PaypalCatalog implements PlatformCatalog {
     catalog.operation(disputesList());
     catalog.operation(disputeAction(true));
     catalog.operation(disputeAction(false));
+    catalog.operation(submitEvidence());
     catalog.operation(disputesCollect());
     catalog.operation(PaymentDisputeCatalog.feed("paypal", false));
     catalog.operation(PaymentDisputeCatalog.feed("paypal", true));
@@ -83,6 +84,46 @@ public final class PaypalCatalog implements PlatformCatalog {
             List.of("paypal.disputes.list"), CapabilityReview.Depth.DEEP,
             "按商户实时复核争议及可用操作。", restriction,
             List.of(new CapabilityReview.Evidence(path, 1, "class PaypalDisputeAction"))))
+        .build();
+  }
+
+  /**
+   * 声明人工确认举证的写权限、幂等和脱敏边界。
+   *
+   * @return 仅受理本案陈述与受限附件的操作
+   */
+  private static BuiltinOperation submitEvidence() {
+    String summary = "向 PayPal 提交卖家举证";
+    String restriction = "仅限等待卖家响应且实时允许举证的争议，结果不明确时不得重发。";
+    String path = "src/main/java/group/cyt/common/module/adapter/source/PaypalEvidence.java";
+    var attachment = object("type", "object", "additionalProperties", false,
+        "required", array("filename", "mime_type", "content_base64", "sha256"),
+        "properties", object(
+            "filename", object("type", "string", "minLength", 1, "maxLength", 255),
+            "mime_type", object("type", "string", "enum", array("image/png", "image/jpeg", "application/pdf")),
+            "sha256", object("type", "string", "pattern", "^[a-f0-9]{64}$"),
+            "content_base64", object("type", "string", "minLength", 4, "maxLength", 11184812)));
+    var fields = object(
+        "account", object("type", "string", "minLength", 1, "maxLength", 254),
+        "dispute_id", object("type", "string", "pattern", "^[A-Za-z0-9-]{1,255}$"),
+        "text", object("type", "string", "minLength", 1, "maxLength", 2000),
+        "request_key", object("type", "string", "minLength", 1, "maxLength", 128),
+        "tracking_number", object("type", "string", "maxLength", 255),
+        "carrier", object("type", "string", "maxLength", 255),
+        "attachments", object("type", "array", "maxItems", 5, "items", attachment),
+        "confirm", object("type", "boolean", "const", true));
+    return operation("paypal.disputes.submit_evidence")
+        .summary(summary).description(restriction).category("争议处理")
+        .tags("write", "idempotency_required").idempotent(true)
+        .quota("15/min").timeout(45).retries(0).sensitive(true)
+        .requestExample(object("account", "default", "dispute_id", "PP-D-1234",
+            "text", "Order delivered.", "request_key", "example-1", "confirm", true, "attachments", array()))
+        .params(object("type", "object", "additionalProperties", false, "properties", fields,
+            "required", array("account", "dispute_id", "text", "request_key", "confirm", "attachments")))
+        .review(new CapabilityReview(path, summary, restriction, restriction, "recommended",
+            List.of("paypal.disputes.list"), CapabilityReview.Depth.DEEP,
+            "实时检查商户、案件与卖家举证链接，核对平台响应中的案件号。", restriction,
+            List.of(new CapabilityReview.Evidence(path, 1, "class PaypalEvidence"))))
         .build();
   }
 
