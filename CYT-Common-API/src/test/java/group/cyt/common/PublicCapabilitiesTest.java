@@ -186,6 +186,7 @@ class PublicCapabilitiesTest {
         "shopify.orders.cancel",
         "shopify.orders.holds",
         "shopify.orders.release_hold",
+        "shopify.draft_orders.calculate",
         "shopify.draft_orders.shipping_rates",
         "shopify.draft_orders.lookup",
         "shopify.draft_orders.copy_source",

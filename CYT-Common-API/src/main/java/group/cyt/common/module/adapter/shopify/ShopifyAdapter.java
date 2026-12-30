@@ -116,7 +116,8 @@ public class ShopifyAdapter implements PlatformAdapter {
       var service = new ShopifyOrderHolds(c.store(), (document, variables) -> graphql(c, document, variables));
       return key.equals("orders.holds") ? service.inspect(p) : service.release(p);
     }
-    if (csOrderWriteback || draftInspection || (draftsOperation && !op.readOnly())) {
+    boolean calculateDraft = key.equals("draft_orders.calculate");
+    if (csOrderWriteback || draftInspection || calculateDraft || (draftsOperation && !op.readOnly())) {
       var access = graphql(c, verifyShop
           ? "{ shop { myshopifyDomain } currentAppInstallation { accessScopes { handle } } }"
           : "{ currentAppInstallation { accessScopes { handle } } }", Map.of());
@@ -134,10 +135,13 @@ public class ShopifyAdapter implements PlatformAdapter {
     if (draftsOperation) {
       var drafts = new ShopifyDraftOrders(c.store(), (q, v) -> {
         var result = request(c, q, v);
-        if (key.equals("draft_orders.create")) ShopifyDraftOrders.checkCreateErrors(result);
+        if (key.equals("draft_orders.create") || calculateDraft) {
+          ShopifyDraftOrders.checkCreateErrors(result);
+        }
         return graphqlData(result);
       });
       return switch (key) {
+        case "draft_orders.calculate" -> drafts.calculate(p);
         case "draft_orders.shipping_rates" -> drafts.shippingRates(p);
         case "draft_orders.lookup" -> drafts.lookup(p);
         case "draft_orders.copy_source" -> drafts.source(p);

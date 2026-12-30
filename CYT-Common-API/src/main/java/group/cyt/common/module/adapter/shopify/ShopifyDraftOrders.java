@@ -10,9 +10,16 @@ import java.util.function.BiFunction;
 final class ShopifyDraftOrders {
   private static final String ADDRESS =
       "firstName lastName company address1 address2 city provinceCode zip countryCodeV2 phone";
-  private static final String RECEIPT = """
-      id name status email invoiceSentAt updatedAt tags
+  private static final String PRICES = """
+      taxesIncluded
+      totalLineItemsPriceSet { presentmentMoney { amount currencyCode } }
+      totalTaxSet { presentmentMoney { amount currencyCode } }
       totalPriceSet { presentmentMoney { amount currencyCode } }
+      """;
+  private static final String RECEIPT = PRICES + """
+      id name status ready email invoiceSentAt updatedAt tags
+      customer { id email }
+      shippingAddress { firstName lastName company address1 address2 city provinceCode zip countryCodeV2 phone }
       order { id name displayFinancialStatus }
       """;
   private static final int MAX_EDIT_LINES = 100;
@@ -162,6 +169,8 @@ final class ShopifyDraftOrders {
     var details = readDetails(reference, JsonUtils.str(draft, "id"));
     String block = editBlock(details);
     var visible = new LinkedHashMap<>(details);
+    visible.keySet().removeAll(List.of("appliedDiscount", "shippingLine", "discountCodes",
+        "acceptAutomaticDiscounts", "taxExempt", "presentmentCurrencyCode"));
     var lines = JsonUtils.map(details.get("lineItems"));
     visible.put("lineItems", JsonUtils.obj("pageInfo", lines.get("pageInfo"), "nodes",
         nodes(details, "lineItems").stream().map(row -> JsonUtils.obj(
@@ -177,6 +186,9 @@ final class ShopifyDraftOrders {
           draftOrder(id: $id) {
             %s
             note: note2
+            presentmentCurrencyCode taxExempt acceptAutomaticDiscounts discountCodes
+            shippingLine { title originalPriceSet { presentmentMoney { amount currencyCode } } }
+            appliedDiscount { title description value valueType amountSet { presentmentMoney { amount currencyCode } } }
             lineItems(first: 25, after: $after) {
               nodes {
                 id uuid name sku quantity title custom requiresShipping taxable
@@ -242,12 +254,99 @@ final class ShopifyDraftOrders {
 
   Object updateItems(Map<String, Object> p) {
     String id = JsonUtils.str(p, "draft_id");
-    var draft = readDetails(JsonUtils.str(p, "reference"), id);
+    var draft = editableDraft(p);
+    var input = editInput(p, draft, false);
+    return mutation("draftOrderUpdate", """
+        mutation CsDraftUpdateItems($id: ID!, $input: DraftOrderInput!) {
+          draftOrderUpdate(id: $id, input: $input) { draftOrder { %s } userErrors { message field } }
+        }
+        """.formatted(RECEIPT), JsonUtils.obj("id", id, "input", input));
+  }
+
+  /**
+   * 在试算与实际修改前核对草稿归属和版本。
+   * @param p 含门店内草稿编号、请求号与编辑令牌的参数
+   * @return 可编辑的当前草稿
+   * @throws GatewayException 草稿已变更或不允许编辑
+   */
+  private Map<String, Object> editableDraft(Map<String, Object> p) {
+    var draft = readDetails(JsonUtils.str(p, "reference"), JsonUtils.str(p, "draft_id"));
     String block = editBlock(draft);
     if (!block.isEmpty()) throw GatewayException.invalid(block);
     if (!editToken(draft).equals(p.get("expected_edit_token")))
       throw new GatewayException(409, "draft_changed", "草稿已变化，请重新读取商品后再编辑", false);
 
+    return draft;
+  }
+
+  /**
+   * 试算需要完整商品、折扣与配送上下文。保存仅提交实际改动，避免覆盖未编辑字段。
+   * @param params 用户提交的变更
+   * @param draft 已校验过版本的 Shopify 草稿
+   * @param previewFlag 是否用于无写入试算
+   * @return 草稿更新或试算的输入
+   * @throws GatewayException 地址不完整或未提交任何变更
+   */
+  private static Map<String, Object> editInput(Map<String, Object> params, Map<String, Object> draft,
+      boolean previewFlag) {
+    var input = new LinkedHashMap<String, Object>();
+    if (!JsonUtils.list(params.get("changes")).isEmpty() || previewFlag) {
+      input.put("lineItems", editedLines(params, draft));
+    }
+    if (params.containsKey("email")) {
+      input.put("email", params.get("email"));
+    }
+    if (params.containsKey("address")) {
+      var address = JsonUtils.map(params.get("address"));
+      if (JsonUtils.str(address, "address1").isBlank() || JsonUtils.str(address, "city").isBlank()
+          || JsonUtils.str(address, "countryCodeV2").isBlank()) {
+        throw GatewayException.invalid("请补全街道、城市和国家代码");
+      }
+      input.put("shippingAddress", shippingAddress(address));
+    }
+    if (input.isEmpty()) {
+      throw GatewayException.invalid("请先修改草稿");
+    }
+    if (previewFlag) {
+      addPricingContext(input, draft);
+    }
+    return input;
+  }
+
+  /**
+   * 补全已保存草稿的试算上下文，金额使用结算币种。
+   * @param input 已含编辑内容的试算参数
+   * @param draft Shopify 最新草稿详情
+   */
+  private static void addPricingContext(Map<String, Object> input, Map<String, Object> draft) {
+    for (String key : List.of("email", "presentmentCurrencyCode", "taxExempt", "acceptAutomaticDiscounts",
+        "discountCodes")) {
+      if (draft.get(key) != null) {
+        input.putIfAbsent(key, draft.get(key));
+      }
+    }
+    Object customerId = JsonUtils.at(draft, "customer.id");
+    if (customerId != null) {
+      input.put("purchasingEntity", Map.of("customerId", customerId));
+    }
+    if (draft.get("shippingAddress") != null) {
+      input.putIfAbsent("shippingAddress", shippingAddress(JsonUtils.map(draft.get("shippingAddress"))));
+    }
+    if (draft.get("shippingLine") != null) {
+      input.put("shippingLine", JsonUtils.obj("title", JsonUtils.at(draft, "shippingLine.title"),
+          "priceWithCurrency", JsonUtils.at(draft, "shippingLine.originalPriceSet.presentmentMoney")));
+    }
+    copyDiscount(draft, input);
+  }
+
+  /**
+   * 合并新增和替换的规格，未修改行保留原价和折扣。
+   * @param p 规格变更列表所在请求
+   * @param draft Shopify 草稿详情
+   * @return 完整的有序商品行
+   * @throws GatewayException 商品行无效、重复或超限
+   */
+  private static List<Map<String, Object>> editedLines(Map<String, Object> p, Map<String, Object> draft) {
     var existing = nodes(draft, "lineItems");
     var existingById = new LinkedHashMap<String, Map<String, Object>>();
     var usedVariants = new HashSet<Object>();
@@ -282,11 +381,7 @@ final class ShopifyDraftOrders {
       lineItems.add(replacement == null ? keepLine(line) : replacement);
     }
     lineItems.addAll(additions);
-    return mutation("draftOrderUpdate", """
-        mutation CsDraftUpdateItems($id: ID!, $input: DraftOrderInput!) {
-          draftOrderUpdate(id: $id, input: $input) { draftOrder { %s } userErrors { message field } }
-        }
-        """.formatted(RECEIPT), JsonUtils.obj("id", id, "input", JsonUtils.obj("lineItems", lineItems)));
+    return lineItems;
   }
 
   private static Map<String, Object> keepLine(Map<String, Object> line) {
@@ -302,6 +397,16 @@ final class ShopifyDraftOrders {
       input.put("variantId", JsonUtils.at(line, "variant.id"));
       if (line.get("priceOverride") != null) input.put("priceOverride", line.get("priceOverride"));
     }
+    copyDiscount(line, input);
+    return input;
+  }
+
+  /**
+   * 还原草稿或行级折扣，固定额保留原结算币种。
+   * @param line Shopify 草稿或商品行
+   * @param input 对应的输入对象
+   */
+  private static void copyDiscount(Map<String, Object> line, Map<String, Object> input) {
     var discount = JsonUtils.map(line.get("appliedDiscount"));
     if (!discount.isEmpty()) {
       var value = JsonUtils.obj("value", discount.get("value"), "valueType", discount.get("valueType"),
@@ -310,7 +415,6 @@ final class ShopifyDraftOrders {
         value.put("amountWithCurrency", JsonUtils.at(discount, "amountSet.presentmentMoney"));
       input.put("appliedDiscount", value);
     }
-    return input;
   }
 
   // Only classify pre-execution errors. A partial GraphQL response can include a
@@ -390,9 +494,7 @@ final class ShopifyDraftOrders {
     }
     var input = JsonUtils.obj("lineItems", lineItems);
     if (p.get("address") instanceof Map<?, ?> address && !address.isEmpty()) {
-      var shipping = new LinkedHashMap<>(JsonUtils.map(address));
-      if (shipping.containsKey("countryCodeV2")) shipping.put("countryCode", shipping.remove("countryCodeV2"));
-      input.put("shippingAddress", shipping);
+      input.put("shippingAddress", shippingAddress(JsonUtils.map(address)));
     }
     if (!JsonUtils.str(p, "customer_id").isBlank())
       input.put("purchasingEntity", Map.of("customerId", p.get("customer_id")));
@@ -426,24 +528,110 @@ final class ShopifyDraftOrders {
     return result("rates", JsonUtils.at(data, "draftOrderAvailableDeliveryOptions.availableShippingRates"));
   }
 
-  Object create(Map<String, Object> p) {
+  /**
+   * 将 Shopify 地址输出转换为 MailingAddressInput。
+   * @param address 原地址或客服编辑后的地址
+   * @return 独立的输入对象
+   */
+  private static Map<String, Object> shippingAddress(Map<String, Object> address) {
+    var shipping = new LinkedHashMap<>(address);
+    shipping.values().removeIf(Objects::isNull);
+    if (shipping.containsKey("countryCodeV2")) {
+      shipping.put("countryCode", shipping.remove("countryCodeV2"));
+    }
+    return shipping;
+  }
+
+  /**
+   * 新建与试算共用同一价格输入，不向试算提交追踪标签。
+   * @param p 草稿表单
+   * @return 含运费和折扣的 Shopify 输入
+   * @throws GatewayException 运费或商品信息不完整
+   */
+  private static Map<String, Object> pricingInput(Map<String, Object> p) {
     String currency = JsonUtils.str(p, "currency");
     var input = deliveryInput(p, currency);
     input.put("email", p.get("email"));
     input.put("presentmentCurrencyCode", currency);
-    input.put("note", p.get("note"));
-    input.put("tags", draftTags(p));
     String shippingTitle = JsonUtils.str(p, "shipping_title").strip();
     if (!shippingTitle.isEmpty() && p.get("shipping_price") == null)
       throw GatewayException.invalid("请填写运费，免运费请填 0");
     if (p.get("shipping_price") != null)
       input.put("shippingLine", JsonUtils.obj("title", shippingTitle.isEmpty() ? "Shipping" : shippingTitle,
           "priceWithCurrency", money(p.get("shipping_price"), currency)));
+    return input;
+  }
+
+  /**
+   * 使用 Shopify 官方试算，不保存草稿或发送账单。
+   * @param params 新草稿表单或已有草稿的待提交改动
+   * @return 含税费和总额的结算币种报价
+   * @throws GatewayException Shopify 拒绝试算或未返回结果
+   */
+  Object calculate(Map<String, Object> params) {
+    if (params.containsKey("draft_id")) {
+      if (JsonUtils.str(params, "reference").isBlank() || JsonUtils.str(params, "expected_edit_token").isBlank()) {
+        throw GatewayException.invalid("请刷新草稿后再试算");
+      }
+    } else if (JsonUtils.list(params.get("items")).isEmpty() || JsonUtils.str(params, "currency").isBlank()) {
+      throw GatewayException.invalid("试算需要商品和结算币种");
+    }
+    var input = params.containsKey("draft_id")
+        ? editInput(params, editableDraft(params), true) : pricingInput(params);
+    var data = query.apply("""
+        mutation CsDraftCalculate($input: DraftOrderInput!) {
+          draftOrderCalculate(input: $input) {
+            calculatedDraftOrder { %s }
+            userErrors { field }
+          }
+        }
+        """.formatted(PRICES), Map.of("input", input));
+    var errors = JsonUtils.list(JsonUtils.at(data, "draftOrderCalculate.userErrors"));
+    if (!errors.isEmpty()) {
+      var field = createField(JsonUtils.list(JsonUtils.at(errors.getFirst(), "field")));
+      throw GatewayException.invalid(field + "未通过 Shopify 试算，请核对后重试");
+    }
+    Object prices = JsonUtils.at(data, "draftOrderCalculate.calculatedDraftOrder");
+    if (prices == null) {
+      throw new GatewayException(502, "upstream_error", "Shopify 未返回草稿试算结果", false);
+    }
+    return result("prices", prices);
+  }
+
+  Object create(Map<String, Object> p) {
+    var input = pricingInput(p);
+    input.put("note", p.get("note"));
+    input.put("tags", draftTags(p));
     return mutation("draftOrderCreate", """
         mutation CsDraftCreate($input: DraftOrderInput!) {
           draftOrderCreate(input: $input) { draftOrder { %s } userErrors { message field } }
         }
         """.formatted(RECEIPT), Map.of("input", input));
+  }
+
+  /**
+   * 防止 Shopify 异步计税完成后，使用旧金额发送账单或确认收款。
+   * @param draft 操作前读取的 Shopify 回执
+   * @param params 客服核对过的金额和币种，旧调用未传金额时沿用版本校验
+   * @throws GatewayException 计税尚未完成或金额发生变化
+   */
+  private static void verifyPrices(Map<String, Object> draft, Map<String, Object> params) {
+    if (Boolean.FALSE.equals(draft.get("ready"))) {
+      throw GatewayException.invalid("Shopify 仍在计算草稿金额，请稍后刷新");
+    }
+    if (!params.containsKey("expected_currency")) {
+      return;
+    }
+    var fields = Map.of("expected_tax", "totalTaxSet", "expected_total", "totalPriceSet");
+    for (var field : fields.entrySet()) {
+      var money = JsonUtils.map(JsonUtils.at(draft, field.getValue() + ".presentmentMoney"));
+      String expected = JsonUtils.str(params, field.getKey());
+      String actual = JsonUtils.str(money, "amount");
+      if (!Objects.equals(params.get("expected_currency"), money.get("currencyCode"))
+          || expected.isBlank() || actual.isBlank() || new BigDecimal(expected).compareTo(new BigDecimal(actual)) != 0) {
+        throw GatewayException.invalid("草稿税费或含税总额已变化，请刷新后重新核对");
+      }
+    }
   }
 
   Object finalize(String action, Map<String, Object> p) {
@@ -453,6 +641,7 @@ final class ShopifyDraftOrders {
     if ("COMPLETED".equals(draft.get("status"))) return result("draft", draft);
     if (!Objects.equals(p.get("expected_updated_at"), draft.get("updatedAt")))
       throw GatewayException.invalid("草稿已变化，请刷新并核对后再执行");
+    verifyPrices(draft, p);
     if (action.equals("invoice")) {
       if (!JsonUtils.str(p, "email").equalsIgnoreCase(JsonUtils.str(draft, "email")))
         throw GatewayException.invalid("草稿收件邮箱已变化，请重新核对");

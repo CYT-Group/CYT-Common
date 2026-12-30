@@ -69,18 +69,31 @@ final class ShopifyDraftCatalog {
             "shipping_price", "5.00")));
     var skuChange = schema(array("variant_id", "uuid"), "variant_id", gid("ProductVariant"),
         "uuid", reference, "line_id", gid("DraftOrderLineItem"));
-    catalog.operation(write("update_items", "更新 Shopify 草稿商品规格", "draftOrderUpdate",
+    var changes = object("type", "array", "maxItems", 100, "items", skuChange);
+    catalog.operation(read("calculate", "试算 Shopify 草稿税费和含税总额", "draftOrderCalculate",
+        schema(array("store"), "store", store, "email", email, "currency", pattern("^[A-Z]{3}$"),
+            "customer_id", gid("Customer"), "address", address, "shipping_price", price,
+            "shipping_title", string(255), "discount_type", pattern("^(PERCENTAGE|FIXED_AMOUNT)$"),
+            "discount_value", price, "items", object("type","array","minItems",1,"maxItems",100,"items",item),
+            "reference", reference, "draft_id", gid("DraftOrder"),
+            "expected_edit_token", pattern("^[0-9a-f]{64}$"), "changes", changes),
+        object("store", EXAMPLE_STORE, "currency", "USD", "email", EXAMPLE_EMAIL,
+            "items", array(object("variant_id", "gid://shopify/ProductVariant/1000000003", "quantity", 1)))));
+    catalog.operation(write("update_items", "更新 Shopify 草稿商品、邮箱和收货地址", "draftOrderUpdate",
         schema(array("store", "reference", "draft_id", "confirm", "expected_edit_token", "changes"),
             "store", store, "reference", reference, "draft_id", gid("DraftOrder"), "confirm", object("const", true),
             "expected_edit_token", pattern("^[0-9a-f]{64}$"),
-            "changes", object("type", "array", "minItems", 1, "maxItems", 100, "items", skuChange)),
+            "changes", changes, "address", address, "email", email),
         object("store", EXAMPLE_STORE, "reference", EXAMPLE_REFERENCE, "draft_id", "gid://shopify/DraftOrder/1000000002",
             "confirm", true, "expected_edit_token", "a".repeat(64),
             "changes", array(object("variant_id", "gid://shopify/ProductVariant/1000000003", "uuid", EXAMPLE_REFERENCE)))));
     for (String action : List.of("invoice","complete")) {
       boolean invoice = action.equals("invoice");
       var props = object("store",store,"reference",reference,"draft_id",gid("DraftOrder"),
-          "confirm",object("const",true),"expected_updated_at",string(48));
+          "confirm",object("const",true),"expected_updated_at",string(48),
+          "expected_currency", pattern("^[A-Z]{3}$"),
+          "expected_tax", pattern("^[0-9]{1,18}([.][0-9]{1,12})?$"),
+          "expected_total", pattern("^[0-9]{1,18}([.][0-9]{1,12})?$"));
       var required = array("store","reference","draft_id","confirm","expected_updated_at");
       var requestExample = object(
           "store", EXAMPLE_STORE,

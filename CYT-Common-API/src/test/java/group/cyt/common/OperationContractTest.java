@@ -194,6 +194,7 @@ class OperationContractTest {
             || operation.key().equals("aliexpress.reviews.list")
             || operation.key().equals("aliexpresscs.resources.list")
             || operation.key().equals("judgeme.reviews.moderate")
+            || operation.key().equals("shopify.draft_orders.calculate")
             || operation.key().equals("shopify.draft_orders.shipping_rates")
             || operation.key().startsWith("nas.shares.")
             || operation.key().equals("wecom.directory.search_users")

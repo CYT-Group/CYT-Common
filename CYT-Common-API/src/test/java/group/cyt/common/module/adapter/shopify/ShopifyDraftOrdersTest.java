@@ -14,6 +14,69 @@ class ShopifyDraftOrdersTest {
   private static final String DRAFT = "gid://shopify/DraftOrder/10";
   private static final String VERSION = "2026-11-30T02:30:00Z";
 
+  /** 试算复用商品改价、原客户、新邮箱和运费，返回 Shopify 原始含税总额且不创建草稿。 */
+  @Test
+  void calculateUsesDraftInputsWithoutWriting() {
+    var prices = JsonUtils.obj("totalTaxSet", "0.51", "totalPriceSet", "6.51");
+    var service = new ShopifyDraftOrders(STORE, (document, variables) -> {
+      assertTrue(document.contains("draftOrderCalculate(input: $input)"));
+      assertTrue(document.contains("totalTaxSet { presentmentMoney"));
+      assertFalse(document.contains("draftOrderCreate"));
+      assertEquals("US", JsonUtils.at(variables, "input.shippingAddress.countryCode"));
+      assertEquals("0", JsonUtils.at(variables, "input.shippingLine.priceWithCurrency.amount"));
+      assertEquals(EMAIL, JsonUtils.at(variables, "input.email"));
+      assertEquals("gid://shopify/Customer/7", JsonUtils.at(variables, "input.purchasingEntity.customerId"));
+      var line = JsonUtils.list(JsonUtils.at(variables, "input.lineItems")).getFirst();
+      assertEquals("6", JsonUtils.at(line, "priceOverride.amount"));
+      return Map.of("draftOrderCalculate", Map.of("calculatedDraftOrder", prices, "userErrors", List.of()));
+    });
+    var params = JsonUtils.obj("currency", "USD", "email", EMAIL, "customer_id", "gid://shopify/Customer/7",
+        "address", Map.of("countryCodeV2", "US"), "shipping_price", "0",
+        "items", List.of(Map.of("variant_id", "gid://shopify/ProductVariant/3", "quantity", 1, "unit_price", "6")));
+    assertEquals(prices, JsonUtils.at(service.calculate(params), "prices"));
+    var rejected = new ShopifyDraftOrders(STORE, (document, variables) -> Map.of("draftOrderCalculate",
+        Map.of("userErrors", List.of(Map.of("field", List.of("shippingAddress"))))));
+    assertThrows(GatewayException.class, () -> rejected.calculate(params));
+  }
+
+  /** 联系方式单独修改时，试算复用原商品和运费，保存只写同一草稿上的邮箱与地址。 */
+  @Test
+  void quoteAndUpdateContactsOnSameDraft() {
+    var stored = receipt();
+    stored.put("customer", Map.of("id", "gid://shopify/Customer/7", "email", EMAIL));
+    stored.put("presentmentCurrencyCode", "USD");
+    stored.put("shippingLine", Map.of("title", "Standard", "originalPriceSet",
+        Map.of("presentmentMoney", Map.of("currencyCode", "USD", "amount", "3"))));
+    stored.put("lineItems", Map.of("nodes", List.of(Map.of("variant", Map.of("id", "gid://shopify/ProductVariant/8"),
+        "id", "gid://shopify/DraftOrderLineItem/15", "uuid", REFERENCE, "quantity", 2))));
+    var service = new ShopifyDraftOrders(STORE, (document, variables) -> {
+      if (document.contains("query Draft")) {
+        return Map.of("draftOrder", stored);
+      }
+      assertEquals("other@example.invalid", JsonUtils.at(variables, "input.email"));
+      assertEquals("US", JsonUtils.at(variables, "input.shippingAddress.countryCode"));
+      assertTrue(document.contains("totalTaxSet"));
+      if (document.contains("draftOrderCalculate")) {
+        assertEquals("3", JsonUtils.at(variables, "input.shippingLine.priceWithCurrency.amount"));
+        assertEquals("gid://shopify/Customer/7", JsonUtils.at(variables, "input.purchasingEntity.customerId"));
+        assertEquals(2, JsonUtils.at(variables, "input.lineItems.0.quantity"));
+        return Map.of("draftOrderCalculate", Map.of("calculatedDraftOrder", Map.of("taxesIncluded", true)));
+      }
+      assertEquals(DRAFT, variables.get("id"));
+      assertEquals(Set.of("email", "shippingAddress"), JsonUtils.map(variables.get("input")).keySet());
+      return Map.of("draftOrderUpdate", Map.of("draftOrder", stored, "userErrors", List.of()));
+    });
+    var args = JsonUtils.obj("reference", REFERENCE, "draft_id", DRAFT, "include_lines", true);
+    Object token = JsonUtils.at(service.inspect(args), "edit_token");
+    var params = JsonUtils.obj("draft_id", DRAFT, "reference", REFERENCE, "expected_edit_token", token,
+        "changes", List.of(), "email", "other@example.invalid",
+        "address", Map.of("countryCodeV2", "US", "address1", "Test", "city", "City"));
+    assertEquals(true, JsonUtils.at(service.calculate(params), "prices.taxesIncluded"));
+    assertEquals(DRAFT, JsonUtils.at(service.updateItems(params), "draft.id"));
+    stored.put("invoiceSentAt", VERSION);
+    assertThrows(GatewayException.class, () -> service.updateItems(params));
+  }
+
   @Test
   void shippingRatesAreReadOnlyAndUseDestination() {
     var service = new ShopifyDraftOrders(STORE, (document, variables) -> {
@@ -293,6 +356,21 @@ class ShopifyDraftOrdersTest {
     assertEquals("EUR",JsonUtils.at(result,"source.presentmentCurrencyCode"));
     assertEquals("Berlin",JsonUtils.at(result,"source.shippingAddress.city"));
     assertThrows(GatewayException.class,()->service.source(Map.of("order_id","gid://shopify/Order/45")));
+  }
+
+  /** 即使更新时间不变，税费变化也不能继续发送账单。 */
+  @Test
+  void rejectChangedTaxBeforeInvoice() {
+    var draft = receipt();
+    draft.put("totalTaxSet", Map.of("presentmentMoney", Map.of("amount", "0.51", "currencyCode", "USD")));
+    draft.put("totalPriceSet", Map.of("presentmentMoney", Map.of("amount", "6.51", "currencyCode", "USD")));
+    var service = new ShopifyDraftOrders(STORE, (document, variables) -> {
+      assertTrue(document.contains("query DraftBeforeAction"));
+      return Map.of("draftOrder", draft);
+    });
+    var params = JsonUtils.obj("draft_id", DRAFT, "reference", REFERENCE, "email", EMAIL,
+        "expected_updated_at", VERSION, "expected_currency", "USD", "expected_tax", "0", "expected_total", "6.51");
+    assertThrows(GatewayException.class, () -> service.finalize("invoice", params));
   }
 
   @Test
