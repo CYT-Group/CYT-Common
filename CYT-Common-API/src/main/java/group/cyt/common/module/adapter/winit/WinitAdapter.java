@@ -176,6 +176,9 @@ public class WinitAdapter implements PlatformAdapter {
     String code = JsonUtils.str(result, "code").strip();
     if (code.equals("0")) return result;
     String hint = ERROR_HINTS.get(code);
+    if (action.startsWith("rma.returnGoodsOrder.") || action.equals(ACTIONS.get("returns.items"))) {
+      throw WinitReturnError.failure(result, hint);
+    }
     String message = "万邑通返回 code=" + code + ": " + JsonUtils.str(result, "msg");
     if (hint != null) message += "（" + hint + "）";
     // A known code is a fixed mistake — config, parameters, or an unknown order — and retrying it
@@ -493,8 +496,11 @@ public class WinitAdapter implements PlatformAdapter {
         return JsonUtils.map(post("rma.returnGoodsOrder." + action, data, 12, system).get("data"));
       } catch (GatewayException error) {
         if ("upstream_error".equals(error.type)) {
-          // Keep the failing step separate from vendor text, which may echo customer data.
-          throw error.detail(JsonUtils.obj("quoteStep", action));
+          var detail = JsonUtils.obj("quoteStep", action);
+          if (error.code != null && error.code.matches("0[0-9]{10}")) {
+            detail.putAll(JsonUtils.map(error.detail));
+          }
+          throw error.detail(detail);
         }
         throw error;
       }

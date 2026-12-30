@@ -3,6 +3,7 @@ package group.cyt.common.module.gateway.service;
 import group.cyt.common.core.exception.GatewayException;
 import group.cyt.common.core.persistence.GatewayStore;
 import group.cyt.common.core.util.JsonUtils;
+import group.cyt.common.module.adapter.winit.WinitReturnError;
 import jakarta.annotation.PreDestroy;
 import java.sql.Timestamp;
 import java.util.ArrayList;
@@ -290,6 +291,7 @@ public class CallLogService {
 
   private static boolean isPrivateOperation(String platform, String operation, Object request) {
     return "docusign".equals(platform)
+        || (operation != null && operation.startsWith("winit.returns."))
         || "paypal.disputes.send_message".equals(operation)
         || "paypal.disputes.submit_evidence".equals(operation)
         || "paypal.disputes.document".equals(operation)
@@ -473,6 +475,18 @@ public class CallLogService {
 
   private String safeError(String operation, GatewayException error) {
     String code = error.code;
+    if (operation != null && operation.startsWith("winit.returns.")
+        && "upstream_error".equals(error.type) && code != null && code.matches("0[0-9]{10}")) {
+      var detail = JsonUtils.map(error.detail);
+      String step = JsonUtils.str(detail, "quoteStep");
+      String reason = WinitReturnError.describe(detail.get("msg"));
+      boolean quote = QUOTE_STEPS.contains(step);
+      // 必填项缺失仍按字段名记录，其他退货校验保留脱敏限值和详细原因。
+      if (!quote || (!reason.isEmpty() && !"02010250001".equals(code))) {
+        return error.type + " (" + code + ")" + (quote ? " " + step : "")
+            + (reason.isEmpty() ? "" : " " + reason);
+      }
+    }
     if ("winit.returns.quote_draft".equals(operation)
         || "winit.returns.quote_rates".equals(operation)) {
       if (code != null
