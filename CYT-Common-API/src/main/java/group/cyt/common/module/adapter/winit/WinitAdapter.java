@@ -183,7 +183,7 @@ public class WinitAdapter implements PlatformAdapter {
     if (code.equals("0")) return result;
     String hint = ERROR_HINTS.get(code);
     if (action.startsWith("rma.returnGoodsOrder.") || action.equals(ACTIONS.get("returns.items"))) {
-      throw WinitReturnError.failure(result, hint);
+      throw WinitReturnError.failure(result, hint, payload);
     }
     String message = "万邑通返回 code=" + code + ": " + JsonUtils.str(result, "msg");
     if (hint != null) message += "（" + hint + "）";

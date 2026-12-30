@@ -252,7 +252,7 @@ final class WinitReturnQuote {
       if (Boolean.TRUE.equals(rate.get("available"))) {
         rate.put("amount", row.get("totalAmount"));
         rate.put("currency", row.get("totalAmountCurrency"));
-      } else rate.put("reason", WinitReturnError.describe(row.get("unavailableReason")));
+      } else rate.put("reason", WinitReturnError.describe(row.get("unavailableReason"), p));
       rates.add(rate);
     }
     return obj("rt", rt, "reference", p.get("reference"), "rates", rates);
