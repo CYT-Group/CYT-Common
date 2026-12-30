@@ -379,9 +379,23 @@ public class WinitAdapter implements PlatformAdapter {
       for (String key : List.of("skuCode", "isActive", "isBattery", "length", "width", "height", "weight",
           "registerLength", "registerWidth", "registerHeight", "registerWeight"))
         dimensions.put(key, item.get(key));
+      if (item.get("customsDeclarationList") instanceof List<?> declarations)
+        dimensions.put("importCountries", importCountries(declarations));
       matches.add(dimensions);
     }
     return JsonUtils.obj("list", matches);
+  }
+
+  /** 仅提供进口申报的国家代码，避免将申报价格等商品资料透传给售后。 */
+  private static List<String> importCountries(List<?> declarations) {
+    Set<String> countries = new TreeSet<>();
+    for (Object entry : declarations) {
+      if (!(entry instanceof Map<?, ?> row)
+          || !"I".equalsIgnoreCase(text(row.get("countryType")).strip())) continue;
+      String code = text(row.get("countryCode")).strip().toUpperCase(Locale.ROOT);
+      if (code.matches("[A-Z]{2}")) countries.add(code);
+    }
+    return List.copyOf(countries);
   }
 
   private static Map<String, Object> pagedResult(Object data) {

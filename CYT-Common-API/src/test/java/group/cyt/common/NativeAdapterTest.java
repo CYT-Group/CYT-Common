@@ -592,7 +592,13 @@ class NativeAdapterTest {
               if (op.key().equals("winit.products.measurements")) {
                 assertEquals(Map.of("skuCode", "Sample-KB", "pageNo", "1", "pageSize", "200"), body.get("data"));
                 var product = Map.of("skuCode", "SAMPLE-KB", "isActive", "Y", "length", 51,
-                    "registerLength", 44.5, "weight", 1.8, "registerWeight", 1, "isBattery", "Y", "other", "private");
+                    "registerLength", 44.5, "weight", 1.8, "registerWeight", 1, "isBattery", "Y", "other", "private",
+                    "customsDeclarationList", List.of(
+                        Map.of("countryCode", "CN", "countryType", "E"),
+                        Map.of("countryCode", " us ", "countryType", "I", "price", 123),
+                        Map.of("countryCode", "US", "countryType", "I"),
+                        Map.of("countryCode", "DE", "countryType", "I"),
+                        Map.of("countryCode", "XXX", "countryType", "I")));
                 return JsonUtils.obj("code", "0", "data", Map.of("pageParams", Map.of("totalCount", 2),
                     "list", List.of(product, Map.of("skuCode", "Sample-KB-2"))));
               }
@@ -614,6 +620,8 @@ class NativeAdapterTest {
       assertEquals(1.8, hit.get("weight"));
       assertEquals(1, hit.get("registerWeight"));
       assertEquals("Y", hit.get("isBattery"));
+      assertEquals(List.of("DE", "US"), hit.get("importCountries"));
+      assertFalse(hit.containsKey("customsDeclarationList"));
       assertFalse(hit.containsKey("other"));
     }
     if (op.key().equals("winit.inbound.list"))
