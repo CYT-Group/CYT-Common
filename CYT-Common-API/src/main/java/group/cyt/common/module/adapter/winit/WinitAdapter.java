@@ -380,22 +380,33 @@ public class WinitAdapter implements PlatformAdapter {
           "registerLength", "registerWidth", "registerHeight", "registerWeight"))
         dimensions.put(key, item.get(key));
       if (item.get("customsDeclarationList") instanceof List<?> declarations)
-        dimensions.put("importCountries", importCountries(declarations));
+        addImportRules(dimensions, declarations);
+      if ("Y".equalsIgnoreCase(text(item.get("isBatchManager")).strip())) {
+        String attribute = text(item.get("batchAttributeType")).strip().toUpperCase(Locale.ROOT);
+        if (Set.of("PD", "ED", "ID", "PDPB", "EDPB").contains(attribute))
+          dimensions.put("requiredBatchAttribute", attribute);
+      }
       matches.add(dimensions);
     }
     return JsonUtils.obj("list", matches);
   }
 
-  /** 仅提供进口申报的国家代码，避免将申报价格等商品资料透传给售后。 */
-  private static List<String> importCountries(List<?> declarations) {
+  /** 只投影进口申报和禁止入库的国家代码，不透传申报价格或其他商品资料。 */
+  private static void addImportRules(Map<String, Object> result, List<?> declarations) {
     Set<String> countries = new TreeSet<>();
+    Set<String> prohibited = new TreeSet<>();
     for (Object entry : declarations) {
-      if (!(entry instanceof Map<?, ?> row)
-          || !"I".equalsIgnoreCase(text(row.get("countryType")).strip())) continue;
+      if (!(entry instanceof Map<?, ?> row)) continue;
+      String type = text(row.get("countryType")).strip();
+      if (type.isEmpty()) type = text(row.get("type")).strip();
+      if (!"I".equalsIgnoreCase(type)) continue;
       String code = text(row.get("countryCode")).strip().toUpperCase(Locale.ROOT);
-      if (code.matches("[A-Z]{2}")) countries.add(code);
+      if (!code.matches("[A-Z]{2}")) continue;
+      countries.add(code);
+      if ("Y".equalsIgnoreCase(text(row.get("isProhibitWarehousing")).strip())) prohibited.add(code);
     }
-    return List.copyOf(countries);
+    result.put("importCountries", List.copyOf(countries));
+    result.put("prohibitedImportCountries", List.copyOf(prohibited));
   }
 
   private static Map<String, Object> pagedResult(Object data) {

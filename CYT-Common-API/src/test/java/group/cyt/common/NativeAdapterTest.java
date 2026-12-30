@@ -591,13 +591,14 @@ class NativeAdapterTest {
                   SignatureSupport.winit(body, "fixture-client-secret"), body.get("client_sign"));
               if (op.key().equals("winit.products.measurements")) {
                 assertEquals(Map.of("skuCode", "Sample-KB", "pageNo", "1", "pageSize", "200"), body.get("data"));
-                var product = Map.of("skuCode", "SAMPLE-KB", "isActive", "Y", "length", 51,
+                var product = JsonUtils.obj("isBatchManager", "Y", "batchAttributeType", "PDPB",
+                    "skuCode", "SAMPLE-KB", "isActive", "Y", "length", 51,
                     "registerLength", 44.5, "weight", 1.8, "registerWeight", 1, "isBattery", "Y", "other", "private",
                     "customsDeclarationList", List.of(
-                        Map.of("countryCode", "CN", "countryType", "E"),
+                        Map.of("countryCode", "CN", "countryType", "E", "isProhibitWarehousing", "Y"),
                         Map.of("countryCode", " us ", "countryType", "I", "price", 123),
                         Map.of("countryCode", "US", "countryType", "I"),
-                        Map.of("countryCode", "DE", "countryType", "I"),
+                        Map.of("countryCode", "DE", "type", "I", "isProhibitWarehousing", "Y"),
                         Map.of("countryCode", "XXX", "countryType", "I")));
                 return JsonUtils.obj("code", "0", "data", Map.of("pageParams", Map.of("totalCount", 2),
                     "list", List.of(product, Map.of("skuCode", "Sample-KB-2"))));
@@ -621,6 +622,8 @@ class NativeAdapterTest {
       assertEquals(1, hit.get("registerWeight"));
       assertEquals("Y", hit.get("isBattery"));
       assertEquals(List.of("DE", "US"), hit.get("importCountries"));
+      assertEquals(List.of("DE"), hit.get("prohibitedImportCountries"));
+      assertEquals("PDPB", hit.get("requiredBatchAttribute"));
       assertFalse(hit.containsKey("customsDeclarationList"));
       assertFalse(hit.containsKey("other"));
     }

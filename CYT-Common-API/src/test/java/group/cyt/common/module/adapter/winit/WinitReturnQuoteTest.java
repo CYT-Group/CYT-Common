@@ -94,6 +94,32 @@ class WinitReturnQuoteTest {
   }
 
   @Test
+  void missingBillingSizeNeverStartsDraft() {
+    params.putAll(obj("confirm", true, "outboundOrderNo", "OUT1"));
+    var quote = new WinitReturnQuote((action, data) -> {
+      calls.add(action);
+      assertEquals("OUT1", data.get("outboundOrderNo"));
+      return obj("length", 42, "width", 25, "height", 10);
+    });
+    var error = assertThrows(GatewayException.class, () -> quote.draft(params));
+    assertEquals("WINIT_BEFORE_DRAFT_SIZE", error.code);
+    assertEquals(List.of("queryBillingSize"), calls);
+  }
+
+  @Test
+  void billingSizeIsCheckedOnceBeforeDraft() {
+    params.putAll(obj("confirm", true, "outboundOrderNo", "OUT1"));
+    var quote = new WinitReturnQuote((action, data) -> {
+      if (!"queryBillingSize".equals(action)) return respond(action, data);
+      calls.add(action);
+      return box;
+    });
+    assertEquals(RT, quote.draft(params).get("rt"));
+    assertEquals(List.of("queryBillingSize", "firstStep", "getOrderDetails", "queryMerchandises",
+        "secondStep", "savePackageInfo"), calls);
+  }
+
+  @Test
   void originalOutboundStillUsesSecondStep() {
     params.putAll(box);
     params.put("confirm", true);

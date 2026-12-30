@@ -158,6 +158,9 @@ final class WinitReturnQuote {
     require(Boolean.TRUE.equals(p.get("confirm")), "须确认保存未提交试算草稿");
     var items = requested(p);
     boolean outbound = !str(p, "outboundOrderNo").isBlank();
+    // 仅新草稿受正式面单行数上限约束，保留旧草稿只读核对能力。
+    require(items.size() <= 50, "正式面单最多支持 50 款商品");
+    var size = draftSize(p);
     String mode = outbound ? "Y" : "N";
     String warehouse = str(p, "warehouseCode");
     var start = obj("isWinitOutbound", mode, "isReturnLabel", "Y", "isPhotograph", "Y",
@@ -186,12 +189,24 @@ final class WinitReturnQuote {
       call.apply("batchUpdateOrderMerchandise", obj("returnOrderNo", rt, "orderMerchandiseList",
           goods.stream().map(row -> nonOutboundItem(rt, row, p)).toList()));
     }
-    Map<String, Object> size = p.containsKey("length") ? p : call.apply("queryBillingSize",
-        obj("outboundOrderNo", p.get("outboundOrderNo"), "shippingNo", p.get("shippingNo")));
     var box = obj("returnGoodsOrderNo", rt, "orderNo", rt, "isWinitOutbound", mode);
     SIZE.forEach(k -> box.put(k, positive(size.get(k))));
     call.apply("savePackageInfo", box);
     return obj("rt", rt, "reference", p.get("reference"));
+  }
+
+  /** 原出库单的计费尺重须在写草稿前查全。此处失败时尚未执行任何写操作。 */
+  private Map<String, Object> draftSize(Map<String, Object> params) {
+    if (params.containsKey("length")) return params;
+    try {
+      var size = call.apply("queryBillingSize",
+          obj("outboundOrderNo", params.get("outboundOrderNo"), "shippingNo", params.get("shippingNo")));
+      for (String key : SIZE) positive(size.get(key));
+      return size;
+    } catch (GatewayException error) {
+      throw GatewayException.invalid("无法核对原出库包裹计费尺重，未创建试算草稿")
+          .code("WINIT_BEFORE_DRAFT_SIZE");
+    }
   }
 
   private String findDraft(Map<String, Object> p) {
