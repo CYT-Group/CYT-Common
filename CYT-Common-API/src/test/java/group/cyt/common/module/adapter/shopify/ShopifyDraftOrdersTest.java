@@ -39,6 +39,52 @@ class ShopifyDraftOrdersTest {
     assertThrows(GatewayException.class, () -> rejected.calculate(params));
   }
 
+  /** 整单免税不更改原商品的计税属性，重新启用时明确向 Shopify 提交 false。 */
+  @Test
+  void draftTaxChoiceAppliesToQuotesAndWrites() {
+    var stored = receipt();
+    stored.put("taxExempt", true);
+    stored.put("presentmentCurrencyCode", "USD");
+    stored.put("lineItems", Map.of("nodes", List.of(Map.of("variant", Map.of("id", "gid://shopify/ProductVariant/8"),
+        "id", "gid://shopify/DraftOrderLineItem/15", "uuid", REFERENCE, "quantity", 1))));
+    var inputs = new ArrayList<Map<String, Object>>();
+    var service = new ShopifyDraftOrders(STORE, (document, variables) -> {
+      if (!document.contains("draftOrderCalculate")) {
+        assertTrue(document.contains("taxExempt"));
+      }
+      if (document.contains("query Draft")) {
+        return Map.of("draftOrder", stored);
+      }
+      inputs.add(JsonUtils.map(variables.get("input")));
+      if (document.contains("draftOrderCalculate")) {
+        assertFalse(document.contains("taxExempt"));
+        return Map.of("draftOrderCalculate", Map.of("calculatedDraftOrder", Map.of("taxesIncluded", false)));
+      }
+      String operation = document.contains("draftOrderCreate") ? "draftOrderCreate" : "draftOrderUpdate";
+      return Map.of(operation, Map.of("draftOrder", stored, "userErrors", List.of()));
+    });
+    var params = JsonUtils.obj("currency", "USD", "reference", REFERENCE, "email", EMAIL, "tax_exempt", true,
+        "items", List.of(Map.of("title", "Fee", "quantity", 1, "unit_price", "6", "taxable", true)));
+    service.calculate(params);
+    service.create(params);
+    assertEquals(true, inputs.getFirst().get("taxExempt"));
+    assertEquals(true, inputs.get(1).get("taxExempt"));
+    assertEquals(true, JsonUtils.at(inputs.get(1), "lineItems.0.taxable"));
+    var details = service.inspect(Map.of("reference", REFERENCE, "draft_id", DRAFT, "include_lines", true));
+    assertEquals(true, JsonUtils.at(details, "draft.taxExempt"));
+    var token = JsonUtils.at(details, "edit_token");
+    var edit = JsonUtils.obj("draft_id", DRAFT, "reference", REFERENCE, "expected_edit_token", token,
+        "changes", List.of(), "tax_exempt", false);
+    service.calculate(edit);
+    service.updateItems(edit);
+    assertEquals(false, inputs.get(2).get("taxExempt"));
+    assertEquals(Map.of("taxExempt", false), inputs.get(3));
+    var invoice = JsonUtils.obj("reference", REFERENCE, "draft_id", DRAFT, "email", EMAIL,
+        "expected_updated_at", VERSION, "expected_tax_exempt", false);
+    assertThrows(GatewayException.class, () -> service.finalize("invoice", invoice));
+    assertEquals(4, inputs.size());
+  }
+
   /** 联系方式单独修改时，试算复用原商品和运费，保存只写同一草稿上的邮箱与地址。 */
   @Test
   void quoteAndUpdateContactsOnSameDraft() {

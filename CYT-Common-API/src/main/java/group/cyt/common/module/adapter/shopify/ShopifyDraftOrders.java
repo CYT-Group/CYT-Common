@@ -17,7 +17,7 @@ final class ShopifyDraftOrders {
       totalPriceSet { presentmentMoney { amount currencyCode } }
       """;
   private static final String RECEIPT = PRICES + """
-      id name status ready email invoiceSentAt updatedAt tags
+      id name status ready email invoiceSentAt updatedAt tags taxExempt
       customer { id email }
       shippingAddress { firstName lastName company address1 address2 city provinceCode zip countryCodeV2 phone }
       order { id name displayFinancialStatus }
@@ -170,7 +170,7 @@ final class ShopifyDraftOrders {
     String block = editBlock(details);
     var visible = new LinkedHashMap<>(details);
     visible.keySet().removeAll(List.of("appliedDiscount", "shippingLine", "discountCodes",
-        "acceptAutomaticDiscounts", "taxExempt", "presentmentCurrencyCode"));
+        "acceptAutomaticDiscounts", "presentmentCurrencyCode"));
     var lines = JsonUtils.map(details.get("lineItems"));
     visible.put("lineItems", JsonUtils.obj("pageInfo", lines.get("pageInfo"), "nodes",
         nodes(details, "lineItems").stream().map(row -> JsonUtils.obj(
@@ -186,7 +186,7 @@ final class ShopifyDraftOrders {
           draftOrder(id: $id) {
             %s
             note: note2
-            presentmentCurrencyCode taxExempt acceptAutomaticDiscounts discountCodes
+            presentmentCurrencyCode acceptAutomaticDiscounts discountCodes
             shippingLine { title originalPriceSet { presentmentMoney { amount currencyCode } } }
             appliedDiscount { title description value valueType amountSet { presentmentMoney { amount currencyCode } } }
             lineItems(first: 25, after: $after) {
@@ -295,6 +295,9 @@ final class ShopifyDraftOrders {
     }
     if (params.containsKey("email")) {
       input.put("email", params.get("email"));
+    }
+    if (params.get("tax_exempt") instanceof Boolean exemptFlag) {
+      input.put("taxExempt", exemptFlag);
     }
     if (params.containsKey("address")) {
       var address = JsonUtils.map(params.get("address"));
@@ -552,6 +555,9 @@ final class ShopifyDraftOrders {
     String currency = JsonUtils.str(p, "currency");
     var input = deliveryInput(p, currency);
     input.put("email", p.get("email"));
+    if (p.get("tax_exempt") instanceof Boolean exemptFlag) {
+      input.put("taxExempt", exemptFlag);
+    }
     input.put("presentmentCurrencyCode", currency);
     String shippingTitle = JsonUtils.str(p, "shipping_title").strip();
     if (!shippingTitle.isEmpty() && p.get("shipping_price") == null)
@@ -618,6 +624,10 @@ final class ShopifyDraftOrders {
   private static void verifyPrices(Map<String, Object> draft, Map<String, Object> params) {
     if (Boolean.FALSE.equals(draft.get("ready"))) {
       throw GatewayException.invalid("Shopify 仍在计算草稿金额，请稍后刷新");
+    }
+    if (params.containsKey("expected_tax_exempt")
+        && !Objects.equals(params.get("expected_tax_exempt"), draft.get("taxExempt"))) {
+      throw GatewayException.invalid("草稿收税设置已变化，请刷新后重新核对");
     }
     if (!params.containsKey("expected_currency")) {
       return;

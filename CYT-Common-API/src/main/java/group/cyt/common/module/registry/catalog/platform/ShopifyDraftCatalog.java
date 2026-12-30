@@ -53,7 +53,7 @@ final class ShopifyDraftCatalog {
         schema(array("store","reference","confirm","email","currency","items"),
             "store", store, "reference", reference, "confirm", object("const", true),
             "email", email, "currency", pattern("^[A-Z]{3}$"), "customer_id", gid("Customer"),
-            "address", address, "note", string(5000), "shipping_price", price,
+            "address", address, "note", string(5000), "shipping_price", price, "tax_exempt", object("type", "boolean"),
             "shipping_title", string(255), "discount_type", pattern("^(PERCENTAGE|FIXED_AMOUNT)$"),
             "discount_value", price,
             "tags", object("type", "array", "maxItems", 249, "items", string(55)),
@@ -73,6 +73,7 @@ final class ShopifyDraftCatalog {
     catalog.operation(read("calculate", "试算 Shopify 草稿税费和含税总额", "draftOrderCalculate",
         schema(array("store"), "store", store, "email", email, "currency", pattern("^[A-Z]{3}$"),
             "customer_id", gid("Customer"), "address", address, "shipping_price", price,
+            "tax_exempt", object("type", "boolean"),
             "shipping_title", string(255), "discount_type", pattern("^(PERCENTAGE|FIXED_AMOUNT)$"),
             "discount_value", price, "items", object("type","array","minItems",1,"maxItems",100,"items",item),
             "reference", reference, "draft_id", gid("DraftOrder"),
@@ -83,7 +84,7 @@ final class ShopifyDraftCatalog {
         schema(array("store", "reference", "draft_id", "confirm", "expected_edit_token", "changes"),
             "store", store, "reference", reference, "draft_id", gid("DraftOrder"), "confirm", object("const", true),
             "expected_edit_token", pattern("^[0-9a-f]{64}$"),
-            "changes", changes, "address", address, "email", email),
+            "changes", changes, "address", address, "email", email, "tax_exempt", object("type", "boolean")),
         object("store", EXAMPLE_STORE, "reference", EXAMPLE_REFERENCE, "draft_id", "gid://shopify/DraftOrder/1000000002",
             "confirm", true, "expected_edit_token", "a".repeat(64),
             "changes", array(object("variant_id", "gid://shopify/ProductVariant/1000000003", "uuid", EXAMPLE_REFERENCE)))));
@@ -91,7 +92,7 @@ final class ShopifyDraftCatalog {
       boolean invoice = action.equals("invoice");
       var props = object("store",store,"reference",reference,"draft_id",gid("DraftOrder"),
           "confirm",object("const",true),"expected_updated_at",string(48),
-          "expected_currency", pattern("^[A-Z]{3}$"),
+          "expected_currency", pattern("^[A-Z]{3}$"), "expected_tax_exempt", object("type", "boolean"),
           "expected_tax", pattern("^[0-9]{1,18}([.][0-9]{1,12})?$"),
           "expected_total", pattern("^[0-9]{1,18}([.][0-9]{1,12})?$"));
       var required = array("store","reference","draft_id","confirm","expected_updated_at");
