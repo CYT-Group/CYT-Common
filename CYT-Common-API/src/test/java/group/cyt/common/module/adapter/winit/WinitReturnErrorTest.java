@@ -35,7 +35,7 @@ import org.mockito.ArgumentCaptor;
 class WinitReturnErrorTest {
   /** 检查实际上游请求，验证沿用审批时拆分门牌号不改变幂等入参。 */
   @Test
-  void separatesGermanDhlHouseNumberOnlyOnCsWire() {
+  void separatesDhlHouseNumberOnlyOnCsWire() {
     var credentials = mock(CredentialService.class);
     when(credentials.resolve(anyString(), eq("cs"))).thenReturn("fixture");
     var http = mock(UpstreamHttp.class);
@@ -71,6 +71,23 @@ class WinitReturnErrorTest {
       adapter.createCsReturn(request, 12);
       request.put(key, original);
     }
+    // 丹麦国际 DHL 只处理对应的寄件国，不能影响同渠道其他国家。
+    request.put("winitProductCode", "OSF521008191");
+    request.put("address1", "Østervej 39");
+    request.put("country", "FR");
+    adapter.createCsReturn(request, 12);
+    request.put("country", "DK");
+    expected.put("street", "Østervej");
+    expected.put("number", "39");
+    adapter.createCsReturn(request, 12);
+    assertEquals("Østervej 39", request.get("address1"));
+    assertFalse(request.containsKey("houseNo"));
+    expected.clear();
+    for (String street : List.of("Åvej 39, 2. th", "Østervej Lejl. 2", "Postboks 39")) {
+      request.put("address1", street);
+      adapter.createCsReturn(request, 12);
+    }
+    request.put("address1", "Åvej");
     request.put("houseNo", "7a");
     expected.put("number", "7a");
     adapter.createCsReturn(request, 12);

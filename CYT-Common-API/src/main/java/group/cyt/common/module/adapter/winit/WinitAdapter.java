@@ -23,11 +23,11 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class WinitAdapter implements PlatformAdapter {
-  // 仅匹配德国单一街名和末尾门牌号。与客服端的德国 DHL 地址校验保持一致。
-  private static final Pattern GERMAN_STREET = Pattern.compile(
-      "([A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß. ’'-]*?) +([1-9][0-9]{0,3}(?: ?[A-Za-z]|-[1-9][0-9]{0,3})?)");
+  // 与客服端 DHL 校验保持一致，仅识别单一街名和末尾门牌号。
+  private static final Pattern DHL_STREET = Pattern.compile(
+      "([A-Za-zÄÖÜäöüßÆØÅæøå][A-Za-zÄÖÜäöüßÆØÅæøå. ’'-]*?) +([1-9][0-9]{0,3}(?: ?[A-Za-z]|-[1-9][0-9]{0,3})?)");
   private static final Pattern UNIT_SUFFIX = Pattern.compile(
-      "(?i)(?:^| )(?:apt|apartment|wohnung|whg|zimmer|etage|unit|suite|stock|haus|postfach|packstation|postfiliale)\\.?$");
+      "(?i)(?:^| )(?:apt|apartment|wohnung|whg|zimmer|etage|unit|suite|stock|haus|postfach|packstation|postfiliale|sal|lejl|lejlighed|postboks)\\.?$");
   private static final String SANDBOX_ENDPOINT =
       "https://sandboxopenapi.winit.com.cn/openapi/service";
   private static final String PROD_ENDPOINT = "https://openapi.winit.com.cn/openapi/service";
@@ -527,7 +527,7 @@ public class WinitAdapter implements PlatformAdapter {
    */
   public Object createCsReturn(Map<String, Object> params, double timeoutSeconds) {
     var data = returnCreateData(params);
-    splitGermanHouseNumber(data);
+    splitDhlHouseNumber(data);
     var response = post(ACTIONS.get("returns.create"), data, timeoutSeconds, "cs");
     return createdReturn(response.get("data"));
   }
@@ -537,12 +537,14 @@ public class WinitAdapter implements PlatformAdapter {
    *
    * @param data 正式退货单的上游请求副本
    */
-  private static void splitGermanHouseNumber(Map<String, Object> data) {
-    if (!"OSF521006349".equals(data.get("winitProductCode"))
-        || !"IRI".equals(data.get("userInfoSource"))
-        || !"DE".equals(data.get("country"))
-        || !text(data.get("houseNo")).isBlank()) return;
-    var match = GERMAN_STREET.matcher(text(data.get("address1")).strip());
+  private static void splitDhlHouseNumber(Map<String, Object> data) {
+    if (!"IRI".equals(data.get("userInfoSource")) || !text(data.get("houseNo")).isBlank()) return;
+    Object channel = data.get("winitProductCode");
+    Object country = data.get("country");
+    boolean domestic = "OSF521006349".equals(channel) && "DE".equals(country);
+    boolean fromDenmark = "OSF521008191".equals(channel) && "DK".equals(country);
+    if (!domestic && !fromDenmark) return;
+    var match = DHL_STREET.matcher(text(data.get("address1")).strip());
     if (!match.matches() || UNIT_SUFFIX.matcher(match.group(1)).find()) return;
     data.put("address1", match.group(1));
     data.put("houseNo", match.group(2));
