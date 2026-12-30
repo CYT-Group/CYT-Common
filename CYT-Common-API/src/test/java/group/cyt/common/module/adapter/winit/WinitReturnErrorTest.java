@@ -20,6 +20,7 @@ import group.cyt.common.core.util.JsonUtils;
 import group.cyt.common.module.adapter.support.TestWritePolicy;
 import group.cyt.common.module.credential.service.CredentialService;
 import group.cyt.common.module.gateway.service.CallLogService;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,49 @@ import org.mockito.ArgumentCaptor;
  * @date 2026-12-30 10:51:57
  */
 class WinitReturnErrorTest {
+  /** 检查实际上游请求，验证沿用审批时拆分门牌号不改变幂等入参。 */
+  @Test
+  void separatesGermanDhlHouseNumberOnlyOnCsWire() {
+    var credentials = mock(CredentialService.class);
+    when(credentials.resolve(anyString(), eq("cs"))).thenReturn("fixture");
+    var http = mock(UpstreamHttp.class);
+    var request = new HashMap<String, Object>(Map.of(
+        "country", "DE", "userInfoSource", "IRI", "winitProductCode", "OSF521006349",
+        "address1", "Musterstraße 10", "address2", "Etage 3"));
+    var expected = new HashMap<String, Object>();
+    when(http.json(anyString(), anyString(), anyMap(), any(), anyDouble())).thenAnswer(call -> {
+      Map<String, Object> envelope = call.getArgument(3);
+      var data = JsonUtils.map(envelope.get("data"));
+      assertEquals(expected.getOrDefault("street", request.get("address1")), data.get("address1"));
+      assertEquals(expected.get("number"), data.get("houseNo"));
+      assertEquals("Etage 3", data.get("address2"));
+      return JsonUtils.obj("code", "0", "data", Map.of("returnGoodsOrderNo", "RT123CN"));
+    });
+    var adapter = new WinitAdapter(credentials, http, mock(TestWritePolicy.class));
+    for (String number : List.of("10", "12a", "12 A", "14-16")) {
+      request.put("address1", "Musterstraße " + number);
+      expected.put("street", "Musterstraße");
+      expected.put("number", number);
+      adapter.createCsReturn(request, 12);
+      assertEquals("Musterstraße " + number, request.get("address1"));
+      assertFalse(request.containsKey("houseNo"));
+    }
+    expected.clear();
+    for (String street : List.of("Weg", "Straße des 17. Juni 3", "Weg 1 Apt 3", "Postfach 47", "Weg Apt. 3")) {
+      request.put("address1", street);
+      adapter.createCsReturn(request, 12);
+    }
+    request.put("address1", "Musterstraße 10");
+    for (String key : List.of("country", "userInfoSource", "winitProductCode")) {
+      Object original = request.put(key, "other");
+      adapter.createCsReturn(request, 12);
+      request.put(key, original);
+    }
+    request.put("houseNo", "7a");
+    expected.put("number", "7a");
+    adapter.createCsReturn(request, 12);
+  }
+
   /** 模拟正式建单，嵌套拒单原因保留，客户和凭据信息不进入回执及日志。 */
   @Test
   void exposesOnlySafeCreateReasons() {

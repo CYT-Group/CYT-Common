@@ -11,6 +11,7 @@ import group.cyt.common.module.registry.model.OperationDefinition;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 /**
@@ -22,6 +23,11 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class WinitAdapter implements PlatformAdapter {
+  // 仅匹配德国单一街名和末尾门牌号。与客服端的德国 DHL 地址校验保持一致。
+  private static final Pattern GERMAN_STREET = Pattern.compile(
+      "([A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß. ’'-]*?) +([1-9][0-9]{0,3}(?: ?[A-Za-z]|-[1-9][0-9]{0,3})?)");
+  private static final Pattern UNIT_SUFFIX = Pattern.compile(
+      "(?i)(?:^| )(?:apt|apartment|wohnung|whg|zimmer|etage|unit|suite|stock|haus|postfach|packstation|postfiliale)\\.?$");
   private static final String SANDBOX_ENDPOINT =
       "https://sandboxopenapi.winit.com.cn/openapi/service";
   private static final String PROD_ENDPOINT = "https://openapi.winit.com.cn/openapi/service";
@@ -520,8 +526,26 @@ public class WinitAdapter implements PlatformAdapter {
    * @return 万邑通退货单号、RMA 号和退货地址
    */
   public Object createCsReturn(Map<String, Object> params, double timeoutSeconds) {
-    var response = post(ACTIONS.get("returns.create"), returnCreateData(params), timeoutSeconds, "cs");
+    var data = returnCreateData(params);
+    splitGermanHouseNumber(data);
+    var response = post(ACTIONS.get("returns.create"), data, timeoutSeconds, "cs");
     return createdReturn(response.get("data"));
+  }
+
+  /**
+   * 在幂等校验后只拆分发给万邑通的副本，保留原审批参数、显式门牌号和原出库资料。
+   *
+   * @param data 正式退货单的上游请求副本
+   */
+  private static void splitGermanHouseNumber(Map<String, Object> data) {
+    if (!"OSF521006349".equals(data.get("winitProductCode"))
+        || !"IRI".equals(data.get("userInfoSource"))
+        || !"DE".equals(data.get("country"))
+        || !text(data.get("houseNo")).isBlank()) return;
+    var match = GERMAN_STREET.matcher(text(data.get("address1")).strip());
+    if (!match.matches() || UNIT_SUFFIX.matcher(match.group(1)).find()) return;
+    data.put("address1", match.group(1));
+    data.put("houseNo", match.group(2));
   }
 
   private static Map<String, Object> createdReturn(Object data) {
