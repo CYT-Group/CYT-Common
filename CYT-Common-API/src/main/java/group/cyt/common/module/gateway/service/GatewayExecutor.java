@@ -358,7 +358,8 @@ public class GatewayExecutor {
                 trace,
                 startNanos,
                 validated,
-                mock);
+                mock,
+                csOrderWriteback);
         if (claim.replayResponse() != null) {
           return claim.replayResponse();
         }
@@ -672,6 +673,12 @@ public class GatewayExecutor {
     return hash;
   }
 
+  private Map<String, Object> findClaim(String system, String idempotencyKey) {
+    return store.one(
+        "SELECT operation, params_hash, state, response_json FROM gateway_idempotency WHERE system=? AND key=?",
+        system, idempotencyKey);
+  }
+
   private IdempotencyClaim claimIdempotency(
       String system,
       String key,
@@ -681,71 +688,83 @@ public class GatewayExecutor {
       String trace,
       long startNanos,
       Map<String, Object> validated,
-      boolean mock) {
-    try {
-      long id =
-          store.insert(
-              "gateway_idempotency",
-              JsonUtils.obj(
-                  "system",
-                  system,
-                  "key",
-                  idempotencyKey,
-                  "operation",
-                  key,
-                  "response_json",
-                  "{}",
-                  "params_hash",
-                  paramsHash,
-                  "state",
-                  "pending"));
-      return new IdempotencyClaim(id, null);
-    } catch (DuplicateKeyException duplicate) {
-      var existing =
-          store.one(
-              "SELECT * FROM gateway_idempotency WHERE system=? AND key=?", system, idempotencyKey);
+      boolean mock,
+      boolean csOrderWriteback) {
+    Map<String, Object> existing;
+    var approval = csOrderWriteback && TestWritePolicy.WINIT_RETURN_CREATE.equals(key)
+        ? TestWritePolicy.winitRetry(idempotencyKey) : null;
+    if (approval != null) {
+      String original = approval.group("original");
+      String attempt = approval.group("attempt");
+      // 同一审批始终共用一行。失败时保留最近已消费的核对编号，成功时由正式回执覆盖。
+      // 条件更新一次完成抢占，避免并发重发，外呼不持有数据库锁。
+      var claimed = store.one(
+          """
+          UPDATE gateway_idempotency SET state='pending', response_json=?
+          WHERE system=? AND key=? AND operation=? AND params_hash=? AND state='uncertain'
+            AND COALESCE(CAST(CAST(response_json AS jsonb)->>'retry_after' AS numeric), 0)
+                < CAST(? AS numeric)
+          RETURNING id
+          """,
+          JsonUtils.write(JsonUtils.obj("retry_after", attempt)), system, original, key, paramsHash, attempt);
+      if (claimed != null) {
+        return new IdempotencyClaim(((Number) claimed.get("id")).longValue(), null);
+      }
+      existing = findClaim(system, original);
       if (existing == null) {
-        throw duplicate;
+        throw new GatewayException(409, "idempotency_conflict", "未找到原审批建单记录，请先核对", false);
       }
-      if (!key.equals(existing.get("operation")) || !paramsHash.equals(existing.get("params_hash"))) {
-        throw new GatewayException(409, "idempotency_conflict", "同一幂等键对应了不同操作或参数", false);
+    } else {
+      try {
+        long id = store.insert("gateway_idempotency", JsonUtils.obj(
+            "system", system, "key", idempotencyKey, "operation", key,
+            "response_json", "{}", "params_hash", paramsHash, "state", "pending"));
+        return new IdempotencyClaim(id, null);
+      } catch (DuplicateKeyException duplicate) {
+        existing = findClaim(system, idempotencyKey);
+        if (existing == null) {
+          throw duplicate;
+        }
       }
-      if (!"complete".equals(JsonUtils.str(existing, "state"))) {
-        throw new GatewayException(
-            409, "idempotency_in_progress", "幂等请求正在执行或结果待确认，请先查询原调用结果", false);
-      }
-      Object replayedData = JsonUtils.parse(JsonUtils.str(existing, "response_json"));
-      logs.record(
-          trace,
-          system,
-          key,
-          platform,
-          elapsed(startNanos),
-          validated,
-          JsonUtils.obj("replayed", true),
-          mock,
-          idempotencyKey,
-          null);
-      Map<String, Object> replayResponse =
-          JsonUtils.obj(
-              "ok",
-              true,
-              "data",
-              replayedData,
-              "meta",
-              JsonUtils.obj(
-                  "trace_id",
-                  trace,
-                  "latency_ms",
-                  elapsed(startNanos),
-                  "platform",
-                  platform,
-                  "mock",
-                  mock,
-                  "idempotent_replay",
-                  true));
-      return new IdempotencyClaim(null, replayResponse);
     }
+    if (!key.equals(existing.get("operation")) || !paramsHash.equals(existing.get("params_hash"))) {
+      throw new GatewayException(409, "idempotency_conflict", "同一幂等键对应了不同操作或参数", false);
+    }
+    if (!"complete".equals(JsonUtils.str(existing, "state"))) {
+      throw new GatewayException(
+          409, "idempotency_in_progress", "幂等请求正在执行或结果待确认，请先查询原调用结果", false);
+    }
+    Object replayedData = JsonUtils.parse(JsonUtils.str(existing, "response_json"));
+    logs.record(
+        trace,
+        system,
+        key,
+        platform,
+        elapsed(startNanos),
+        validated,
+        JsonUtils.obj("replayed", true),
+        mock,
+        idempotencyKey,
+        null);
+    Map<String, Object> replayResponse =
+        JsonUtils.obj(
+            "ok",
+            true,
+            "data",
+            replayedData,
+            "meta",
+            JsonUtils.obj(
+                "trace_id",
+                trace,
+                "latency_ms",
+                elapsed(startNanos),
+                "platform",
+                platform,
+                "mock",
+                mock,
+                "idempotent_replay",
+                true));
+    return new IdempotencyClaim(null, replayResponse);
   }
 
   private Object executeWithRetry(

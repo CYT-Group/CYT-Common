@@ -4,6 +4,7 @@ import group.cyt.common.core.config.GatewaySettings;
 import group.cyt.common.core.exception.GatewayException;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
@@ -13,7 +14,8 @@ public class TestWritePolicy {
   public static final String SHOPIFY_REFUND_CREATE = "shopify.refunds.create";
   public static final String WINIT_QUOTE_DRAFT = "winit.returns.quote_draft";
   public static final String WINIT_RETURN_CREATE = "winit.returns.create";
-  private static final Pattern WINIT_APPROVAL_KEY = Pattern.compile("workflow:[1-9][0-9]{0,18}");
+  private static final Pattern WINIT_APPROVAL_KEY =
+      Pattern.compile("(?<original>workflow:[1-9][0-9]{0,18})(?::retry-after:(?<attempt>[1-9][0-9]{0,18}))?");
   private static final Pattern WINIT_WAREHOUSE_CODE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,39}");
   private static final Pattern CS_CASE_NUMBER = Pattern.compile("RMA-CS-[0-9]{8}-[0-9]{2,}");
   // 与 CS request_data 保持一致，业务号由同一试算指纹的前 24 位生成。
@@ -155,6 +157,12 @@ public class TestWritePolicy {
       throw GatewayException.invalid("请通过 CS 售后单审批后建单，并使用原审批请求号");
     }
     return true;
+  }
+
+  /** 仅正式 CS 建单使用，重试编号来自已核对且作废的本地面单记录。 */
+  public static MatchResult winitRetry(String key) {
+    var match = WINIT_APPROVAL_KEY.matcher(key);
+    return match.matches() && match.group("attempt") != null ? match.toMatchResult() : null;
   }
 
   public void requireTarget(String platform, String target) {

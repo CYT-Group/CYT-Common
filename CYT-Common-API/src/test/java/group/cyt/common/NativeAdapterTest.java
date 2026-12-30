@@ -305,6 +305,40 @@ class NativeAdapterTest {
       assertEquals("RT123CN", JsonUtils.map(response.get("data")).get("return_goods_order_no"));
       verify(store).insert(eq("gateway_idempotency"), argThat(row -> key.equals(row.get("key"))));
       verify(http).json(anyString(), anyString(), anyMap(), any(), anyDouble());
+      for (String invalid : List.of("0", "01", "-1", "", "1:retry-after:2", "1".repeat(20))) {
+        assertEquals(422, assertThrows(GatewayException.class, () ->
+            gateway.execute("cs", op, params, key + ":retry-after:" + invalid, null)).status);
+      }
+      String retry = key + ":retry-after:17";
+      assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "21", false, retry, params));
+      assertThrows(GatewayException.class, () -> policy.authorizeCsWinitCreate("cs", "42", true, retry, params));
+      var inserted = org.mockito.ArgumentCaptor.forClass(Map.class);
+      verify(store).insert(eq("gateway_idempotency"), inserted.capture());
+      String hash = (String) inserted.getValue().get("params_hash");
+      var prior = JsonUtils.obj("operation", op, "params_hash", hash, "state", "pending");
+      when(store.one(startsWith("UPDATE gateway_idempotency"), any(Object[].class))).thenReturn(null);
+      when(store.one(contains("state='uncertain'"), eq(JsonUtils.write(Map.of("retry_after", "17"))),
+          eq("cs"), eq(key), eq(op), eq(hash), eq("17"))).thenReturn(null, null, JsonUtils.obj("id", 9L), null);
+      when(store.one(contains("FROM gateway_idempotency"), eq("cs"), eq(key)))
+          .thenReturn(null, prior);
+      assertEquals("idempotency_conflict", assertThrows(GatewayException.class, () ->
+          gateway.execute("cs", op, params, retry, null)).type);
+      assertEquals("idempotency_in_progress", assertThrows(GatewayException.class, () ->
+          gateway.execute("cs", op, params, retry, null)).type);
+      prior.put("state", "uncertain");
+      assertEquals("idempotency_conflict", assertThrows(GatewayException.class, () ->
+          gateway.execute("cs", op, numeric, retry, null)).type);
+      var recovered = gateway.execute("cs", op, params, retry, null);
+      assertEquals(response.get("data"), recovered.get("data"));
+      assertEquals("idempotency_in_progress", assertThrows(GatewayException.class, () ->
+          gateway.execute("cs", op, params, retry, null)).type);
+      prior.put("state", "complete");
+      prior.put("response_json", JsonUtils.write(recovered.get("data")));
+      var replay = gateway.execute("cs", op, params, key + ":retry-after:18", null);
+      assertTrue(JsonUtils.bool(JsonUtils.map(replay.get("meta")).get("idempotent_replay")));
+      assertEquals(recovered.get("data"), replay.get("data"));
+      verify(store, times(1)).insert(eq("gateway_idempotency"), anyMap());
+      verify(http, times(2)).json(anyString(), anyString(), anyMap(), any(), anyDouble());
       when(settings.production()).thenReturn(false);
       assertFalse(policy.authorizeCsWinitCreate("cs", "42", false, key, params));
     } finally {
